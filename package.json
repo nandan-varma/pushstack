@@ -19,10 +19,10 @@
 		"test:workspace": "node --test scripts/workspace.test.mjs scripts/sync-dogfood.test.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.4",
+		"@biomejs/biome": "2.6.9",
 		"husky": "^9.1.7",
-		"lint-staged": "^17.6.0",
-		"turbo": "^2.11.10"
+		"lint-staged": "^17.6.2",
+		"turbo": "^2.11.13"
 	},
 	"lint-staged": {
 		"*.{js,jsx,ts,tsx,json,css}": "biome check --write --no-errors-on-unmatched"
