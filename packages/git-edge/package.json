@@ -50,7 +50,7 @@
 	},
 	"dependencies": {
 		"lru-cache": "^11.5.3",
-		"node-diff3": "^3.2.1",
+		"node-diff3": "^4.0.0",
 		"p-limit": "^7.3.3"
 	},
 	"peerDependencies": {
