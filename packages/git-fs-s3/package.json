@@ -76,7 +76,7 @@
 		"node": ">=22"
 	},
 	"dependencies": {
-		"fast-xml-parser": "5.12.0",
+		"fast-xml-parser": "5.12.1",
 		"lru-cache": "^11.5.3",
 		"p-limit": "^7.3.3"
 	},
