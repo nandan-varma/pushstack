@@ -59,12 +59,12 @@
 	},
 	"devDependencies": {
 		"@pushstack/tsconfig": "workspace:*",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.7",
 		"diff": "^9.0.0",
 		"git-fs-s3": "workspace:*",
-		"isomorphic-git": "^1.44.9",
-		"tsdown": "^0.23.4",
+		"isomorphic-git": "^1.44.19",
+		"tsdown": "^0.23.7",
 		"typescript": "^7.0.2",
-		"vitest": "^5.0.5"
+		"vitest": "^5.1.1"
 	}
 }
