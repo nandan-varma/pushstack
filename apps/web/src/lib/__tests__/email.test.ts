@@ -15,6 +15,7 @@ import { sendEmail } from "../email";
 describe("sendEmail", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		vi.stubEnv("EMAIL_MODE", "send");
 		vi.stubEnv("RESEND_API_KEY", "re_test");
 	});
 
@@ -22,7 +23,8 @@ describe("sendEmail", () => {
 		vi.unstubAllEnvs();
 	});
 
-	it("prints the email's links instead of sending when no API key is set outside production", async () => {
+	it("prints the email's links instead of sending in log mode", async () => {
+		vi.stubEnv("EMAIL_MODE", "log");
 		vi.stubEnv("RESEND_API_KEY", "");
 		const info = vi.spyOn(console, "info").mockImplementation(() => {});
 
@@ -33,18 +35,31 @@ describe("sendEmail", () => {
 		});
 
 		expect(mockSend).not.toHaveBeenCalled();
-		expect(info.mock.calls[0][0]).toContain(
+		expect(info.mock.calls[0]?.[0]).toContain(
 			"http://localhost:3000/verify?token=a&next=%2F",
 		);
+		info.mockRestore();
 	});
 
-	it("refuses to drop email in production without an API key", async () => {
+	it("refuses to drop email in send mode without an API key", async () => {
 		vi.stubEnv("RESEND_API_KEY", "");
-		vi.stubEnv("NODE_ENV", "production");
 
 		await expect(
 			sendEmail({ to: "user@example.com", subject: "x", html: "" }),
 		).rejects.toThrow("RESEND_API_KEY");
+	});
+
+	it("refuses an unset or unknown EMAIL_MODE instead of silently falling back", async () => {
+		vi.stubEnv("EMAIL_MODE", "");
+		await expect(
+			sendEmail({ to: "user@example.com", subject: "x", html: "" }),
+		).rejects.toThrow('EMAIL_MODE must be "send" or "log"');
+
+		vi.stubEnv("EMAIL_MODE", "sendish");
+		await expect(
+			sendEmail({ to: "user@example.com", subject: "x", html: "" }),
+		).rejects.toThrow('EMAIL_MODE must be "send" or "log"');
+		expect(mockSend).not.toHaveBeenCalled();
 	});
 
 	it("calls Resend with correct parameters", async () => {
@@ -65,6 +80,7 @@ describe("sendEmail", () => {
 	});
 
 	it("uses the configured FROM address", async () => {
+		vi.stubEnv("RESEND_EMAIL_FROM", "noreply@example.com");
 		mockSend.mockResolvedValue({ data: { id: "1" }, error: null });
 
 		await sendEmail({
@@ -74,8 +90,7 @@ describe("sendEmail", () => {
 		});
 
 		const call = mockSend.mock.calls[0][0];
-		expect(call.from).toBeTruthy();
-		expect(typeof call.from).toBe("string");
+		expect(call.from).toBe("noreply@example.com");
 	});
 
 	it("throws on Resend error", async () => {

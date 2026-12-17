@@ -13,12 +13,16 @@ vi.mock("#/db", async () => ({
 }));
 
 const { db } = await import("#/db");
-const { deviceCodes, rateLimits, tokens } = await import("#/db/app-schema");
+const { deviceCodes, tokens } = await import("#/db/app-schema");
 const { user } = await import("#/db/schema");
 const { sha256Hex } = await import("#/lib/bytes");
 const { DEVICE_GRANT_TYPE } = await import("#/lib/device-flow");
 const store = await import("../device-flow-store");
-const { RATE_LIMIT_DEVICE_CODE } = await import("../config");
+const { RATE_LIMIT_POLICIES } = await import("#/server/rate-limit-config");
+const { enforceRateLimits, resetRateLimiters } = await import(
+	"../../test/cloudflare-workers"
+);
+const RATE_LIMIT_DEVICE_CODE = RATE_LIMIT_POLICIES.deviceCode.limit;
 const { authenticateToken } = await import("../git-auth");
 const { Route: CodeRoute } = await import("../../routes/login.device.code");
 const { Route: TokenRoute } = await import(
@@ -96,9 +100,9 @@ async function allowNextPoll(deviceCode: string) {
 
 describe("device flow", () => {
 	beforeEach(async () => {
+		resetRateLimiters();
 		await db.delete(tokens);
 		await db.delete(deviceCodes);
-		await db.delete(rateLimits);
 		await db.delete(user);
 		const now = new Date();
 		await db.insert(user).values({
@@ -324,6 +328,7 @@ describe("device flow", () => {
 	});
 
 	it("refuses a device-code start past the per-IP limit with 429 and Retry-After", async () => {
+		enforceRateLimits();
 		for (let i = 0; i < RATE_LIMIT_DEVICE_CODE; i++) {
 			expect((await startLogin()).device_code).toMatch(/^[0-9a-f]{40}$/);
 		}

@@ -1,61 +1,72 @@
 ---
 title: "Deployment"
-description: "Vercel and Nitro constraints that are easy to break."
+description: "Cloudflare Workers runtime constraints that are easy to break."
 ---
 
-## Target: Vercel, not Cloudflare
+## Target: one Cloudflare Worker
 
-Deployment is Vercel through Nitro's `vercel` preset, on the Node runtime
-(Fluid compute). Cloudflare's only role is R2 object storage via its
-S3-compatible API. The app never writes to the function filesystem — git reads
-and writes go to R2 ([git-storage.md](/docs/internals/git-storage)) — but some
-dependencies still need Node (Better Auth's scrypt, the Sentry Node SDK,
-isomorphic-git's global `Buffer`), so Edge/Workers runtimes are not available.
+Production is the `pushstack` Worker (`apps/web/cloudflare.config.ts`) built
+through `@cloudflare/vite-plugin` and served on `git.nandan.fyi`; staging uses
+the `pushstack-staging` R2 bucket and no custom domain. Cloudflare also provides
+Hyperdrive (Neon Postgres), Workers Rate Limiting bindings, R2 and Workers Logs.
+The deployment stays on the Workers Paid plan only: no Containers, always-on
+processes, Workers Cache or Sentry.
 
-`nitro` is pinned to an exact version in `package.json`; do not loosen it.
+The Worker runs on workerd with compatibility date `2026-12-17` (Node
+compatibility and `process.env` population are on by default, so there is no
+`nodejs_compat` flag), `global_fetch_strictly_public`, `observability.enabled`,
+and `limits.cpuMs = 30000`.
 
-`nitro({ traceDeps: ["react*"] })` is load-bearing, not decorative. Rolldown's
-SSR bundler wraps CJS-only transitive deps (e.g. `use-sync-external-store`'s
-shim via `@tanstack/react-store`) in a shim whose internal `require("react")`
-can't be statically rewritten and falls back to a runtime `createRequire`; the
-traced bundle then has no `node_modules/react` and every SSR request fails with
-`Cannot find module 'react'`. `traceDeps` copies the package into the bundle.
-If the same failure appears for another package (stack trace in
-`rolldown-runtime-*.mjs`, routes `/__server`), add that package the same way.
+- `src/server.ts` is the Worker entry. It wraps every request in a request-scoped
+  Postgres pool over `env.HYPERDRIVE.connectionString` (`src/db/index.ts`),
+  routes gist `.git` URLs, and applies the security/`X-Robots-Tag` headers.
+- Non-string bindings live on `env` from `cloudflare:workers` (`HYPERDRIVE`,
+  `STORAGE`, the rate-limit bindings); text and secret bindings are also
+  populated in `process.env`. `EMAIL_MODE` is an explicit text binding
+  (`send` in production, `log` elsewhere); an unset or unknown value throws.
+- `vitest.config.ts` stays a separate Node Vitest config and aliases
+  `cloudflare:workers` to `src/test/cloudflare-workers.ts`; the smoke/perf
+  Vitest configs use the same alias.
 
-## Configuration
+`pnpm typecheck` runs `cf workers types` before `tsc` to generate the
+gitignored `.cloudflare/types` declarations from `cloudflare.config.ts`.
 
-Environment variables are documented in `apps/web/.env.example`; copy it to
-`apps/web/.env.local` for local work and run `pnpm db:push` before `pnpm dev`.
+## Build and deploy
 
-With the four `R2_*` variables unset, git data goes to an in-memory store, so it
-disappears on restart. That fallback is for local runs only: under
-`NODE_ENV=production` a missing configuration throws "R2 is not configured"
-rather than silently losing pushes.
+`pnpm exec cf build` runs the Vite + Cloudflare build and writes Build Output
+to `.cloudflare/output/v1`. Check a Worker change locally with
+`pnpm exec cf build` and `pnpm exec cf deploy --dry-run`; never deploy from a
+worker branch.
+
+`pnpm dev` runs the Vite dev server in workerd; it needs a local Hyperdrive
+connection string (`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`)
+and the secret bindings in the environment. `pnpm dev:local` instead runs Vite
+in Node (the Cloudflare plugin is skipped only for that serve path) on pglite
+plus on-disk git under `.pushstack-local/`, with email printed to the log,
+because Workers' virtual filesystem is per-request memory. Both paths use the
+same `src/server.ts` entry and `cloudflare:workers` binding surface (Node
+assigns `cloudflare:workers` to `src/test/cloudflare-workers.ts`).
 
 Schema changes reach the database only through `pnpm db:push`
 ([database.md](/docs/internals/database)). A deploy that adds a table the code
 writes to must push the schema to the target database *first*; otherwise the
 first request fails against a missing relation.
 
+Environment variables are documented in `apps/web/.env.example`. `DATABASE_URL`
+is for local scripts, drizzle-kit and tests only — the Worker uses `HYPERDRIVE`.
+
 ## Crawler traffic
 
-Repo views (`blob`, `blame`, `raw`, `tree`, `commit`, `archive`) render in a
-serverless function and their HTML is not CDN-cacheable (per-request CSP nonce,
-session-dependent content), so a crawler walking blame pages can exhaust a
-Hobby plan's Fluid Active CPU. `robots.txt` and an `X-Robots-Tag` header refuse
-well-behaved crawlers; the rest is blocked in the Vercel Firewall project
-settings (not in git): AI Bots denied, Bot Protection log-only — a challenge
-would break `git` and `gh` — a crawler user-agent rule, and a 120/min per-IP
-limit on those views. Generic HTTP-client agents are deliberately allowed:
-scripts use them against the REST API. `raw` and `archive` set their own
-`Cache-Control` (immutable for commit-pinned URLs, 60-second `s-maxage` for
-branches).
+Repo views render in the Worker per request (per-request CSP nonce,
+session-dependent content), so their HTML is not CDN-cacheable. `robots.txt`,
+`public/_headers` and the Worker response header send `X-Robots-Tag noindex`
+for well-behaved crawlers; Workers Rate Limiting bindings cap anonymous git,
+API, archive and device-flow traffic (ceilings in
+`src/server/rate-limit-config.ts`). Generic HTTP-client agents are deliberately
+allowed: scripts use them against the REST API. `raw` and `archive` set their
+own `Cache-Control` (immutable for commit-pinned URLs, 60-second `s-maxage`
+for branches).
 
-## Monorepo hosting
+## Docs site
 
-Two Vercel projects build from `main`: `pushstack` (root `apps/web`) and
-`pushstack-docs` (root `apps/docs`), both Node 26, both including source files
-outside the project root and building through the filtered Turbo command in
-their own `vercel.json`. The Vercel API accepts those two settings on the
-project *update* endpoint, not on create.
+`apps/docs` is deployed separately from the web Worker.

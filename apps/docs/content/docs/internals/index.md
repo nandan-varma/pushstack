@@ -29,11 +29,13 @@ Three kinds of request reach the app:
 
 ## Why isomorphic-git
 
-The target is Vercel serverless functions: no bundled native binary and an
-ephemeral filesystem, so shelling out to `git` is not an option. isomorphic-git's
-`fs` plugin is what lets git objects be read *and written* straight in R2
-without a working directory or local scratch copy. Server code uses Web APIs
-plus `node:async_hooks` only.
+The target is one Cloudflare Worker: no bundled native binary, limited isolate
+memory and an ephemeral filesystem, so shelling out to `git` is not an option.
+isomorphic-git's `fs` plugin is what lets git objects be read *and written*
+straight in R2 without a working directory or local scratch copy. Server code
+uses Web APIs and `node:async_hooks`; until the staged storage migration
+lands it still talks to the R2 S3 API, and Postgres goes through `pg` over
+Hyperdrive.
 
 ## Two storage systems
 

@@ -39,7 +39,7 @@ describe("immutable user fields", () => {
 					headers: {
 						"content-type": "application/json",
 						origin: String(auth.options.baseURL),
-						"x-forwarded-for": `192.0.2.${["repo", "users", "RePo", "UsErS"].indexOf(username) + 1}`,
+						"cf-connecting-ip": `192.0.2.${["repo", "users", "RePo", "UsErS"].indexOf(username) + 1}`,
 					},
 					body: JSON.stringify({
 						name: "Reserved",

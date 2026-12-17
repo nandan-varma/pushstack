@@ -3,8 +3,8 @@ title: "Git storage"
 description: "Git data in Cloudflare R2, written and served with no native git binary."
 ---
 
-Vercel functions have no persistent disk and cannot bundle a native `git`
-binary, so the git object model runs in JS (isomorphic-git) against an `fs`
+Serverless Worker isolates have no persistent disk and cannot bundle a native
+`git` binary, so the git object model runs in JS (isomorphic-git) against an `fs`
 backed by Cloudflare R2 (`git-fs-s3`). There is no `/tmp` working copy and no
 hydrate step: reads and writes both hit R2. Without R2 env vars (tests, local
 runs) the same stack uses an in-memory store; production refuses that.
@@ -29,8 +29,8 @@ so renaming a repository moves them with it. Uploads above 4 MB go straight to
 R2 on a presigned `PUT` (a function body is capped at 4.5 MB) under an
 `uploads/` key; finishing it `HEAD`s that object, discards it unless its size
 matches the declaration, then copies server-side, so a replayed `PUT` changes
-nothing. There are no workers, so never-finished uploads are swept
-opportunistically when a release's assets are listed or added.
+nothing. There is no background sweeper yet, so never-finished uploads are
+swept opportunistically when a release's assets are listed or added.
 
 A fork's git prefix is a server-side copy of its parent's (`CopyObject`, capped
 by `MAX_FORK_COPY_BYTES`; a larger parent is refused with `422`), taken while
@@ -72,9 +72,9 @@ next repack.
 
 Every write runs inside `withRepositoryLock` (`git-repo-lock.ts`): a lease row
 in `repo_locks` per `{ownerKey}/{repoName}`, because two concurrent pushes can
-land on two unrelated Vercel instances with no shared state. Acquire is one
-atomic `INSERT … ON CONFLICT … WHERE expires_at < now() RETURNING` (the Neon
-HTTP driver cannot hold a session lock); the 60s lease is renewed every 20s so
+land on two unrelated Worker isolates with no shared state. Acquire is one
+atomic `INSERT … ON CONFLICT … WHERE expires_at < now() RETURNING`; the 60s
+lease is renewed every 20s so
 a long repack is never taken over, and a killed holder stops renewing so the
 repo recovers within one TTL. **It is not reentrant**: a holder that calls
 another locked function times out after ~65s.

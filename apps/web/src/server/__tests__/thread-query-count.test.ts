@@ -132,11 +132,11 @@ describe("database queries per thread read", () => {
 			"web pulls list": 1,
 			"web issue view": 2,
 			"web pull view": 4,
-			"api issues list": 6,
-			"api issues list page 2": 4,
-			"api pulls list": 6,
-			"api issue view": 4,
-			"api pull view": 9,
+			"api issues list": 4,
+			"api issues list page 2": 3,
+			"api pulls list": 5,
+			"api issue view": 3,
+			"api pull view": 8,
 		});
 	});
 });

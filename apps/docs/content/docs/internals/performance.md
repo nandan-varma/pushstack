@@ -62,12 +62,12 @@ call sites, `grep` for every place with the same shape.
 
 A request middleware runs each request in a `perfContext`, so it has one id
 (`X-Request-Id`, also `X-GitHub-Request-Id` on `/api/v3`). Nested contexts
-become steps of the outer request, and `logError` tags Sentry events with it.
-`perfStep` times an awaited sub-call, `perfR2` also tallies R2 calls and time,
-`perfNote` adds a note, and `db/index.ts` records every statement's text (never
-its parameters). On request end the whole tree prints as one block; a request
-slower than `SLOW_REQUEST_MS` also logs a warning and a Sentry breadcrumb, and
-`/api/debug/perf` shows the last 50 trees in dev.
+become steps of the outer request, and `logError`/`logWarn` emit structured
+JSON lines carrying it. `perfStep` times an awaited sub-call, `perfR2` also
+tallies R2 calls and time, `perfNote` adds a note, and `db/index.ts` records
+every statement's text (never its parameters). On request end the whole tree
+prints as one block; a request slower than `SLOW_REQUEST_MS` also logs a
+warning, and `/api/debug/perf` shows the last 50 trees in dev.
 
 It is off in production — on with `PUSHSTACK_PERF_LOG=1` on the server, or
 `localStorage["pushstack:perf-log"]` in a browser (Settings → Developer) — so
@@ -128,6 +128,6 @@ Heavy, conditionally rendered dependencies are `React.lazy` with `Suspense` at
 every call site: `MarkdownRenderer` on the repo home and in `CommentCard`,
 `CodeViewer` on the blob page. `apps/web/vite.config.ts` marks `src/db/` and
 `src/server/` side-effect free so unused exports drop out of the client bundle,
-and server-only imports (Sentry's middlewares, openpgp) are dynamic so the SDK
-stays out of the main chunk and out of module init. Check the build's chunk
-output rather than trusting an import list.
+and server-only imports (openpgp, auth middleware) are dynamic so they stay out
+of the main chunk and out of module init. Check the build's chunk output rather
+than trusting an import list.

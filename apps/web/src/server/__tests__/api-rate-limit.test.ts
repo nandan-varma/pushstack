@@ -3,18 +3,30 @@
  *
  * Request limits for /api/v3 and git smart HTTP: GitHub's X-RateLimit-* headers,
  * the 403 body, per-user vs per-IP keying, window rollover, fail-open, and
- * GET /rate_limit. The real dispatcher and git handler over pglite.
+ * GET /rate_limit. The limiter is backed by Workers Rate Limiting bindings
+ * (the Node shim enforces the same fixed-window contract); app data is still
+ * the real dispatcher and git handler over pglite.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.hoisted(() => {
-	process.env.RATE_LIMIT_API_ANONYMOUS = "3";
-	process.env.RATE_LIMIT_API_AUTHENTICATED = "4";
-	process.env.RATE_LIMIT_API_WRITE = "2";
-	process.env.RATE_LIMIT_GIT_READ_ANONYMOUS = "2";
-	process.env.RATE_LIMIT_GIT_READ_AUTHENTICATED = "3";
-	process.env.RATE_LIMIT_GIT_WRITE = "1";
-	process.env.RATE_LIMIT_AUTH_FAILURES = "2";
+vi.mock("#/server/rate-limit-config", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../rate-limit-config")>();
+	const scaled = (
+		key: keyof typeof actual.RATE_LIMIT_POLICIES,
+		limit: number,
+	) => ({ ...actual.RATE_LIMIT_POLICIES[key], limit });
+	return {
+		...actual,
+		RATE_LIMIT_POLICIES: {
+			...actual.RATE_LIMIT_POLICIES,
+			apiAnonymous: scaled("apiAnonymous", 3),
+			apiAuthenticated: scaled("apiAuthenticated", 4),
+			apiWrite: scaled("apiWrite", 2),
+			gitAnonymous: scaled("gitAnonymous", 2),
+			gitAuthenticated: scaled("gitAuthenticated", 3),
+			gitWrite: scaled("gitWrite", 1),
+		},
+	};
 });
 vi.mock("#/db", async () => ({
 	db: await (await import("../../test/pglite-db")).createTestDb(),
@@ -29,11 +41,25 @@ const { createUsers, signIn } = await import("../../test/app-harness");
 const { handleApiRequest } = await import("../api");
 const { serveGitRequest } = await import("../git-http");
 const { createRepository } = await import("../repositories");
-const { db } = await import("../../db");
-const { sql } = await import("drizzle-orm");
 const { mintToken } = await import("../../test/api-client");
 const perfLog = await import("../perf-log");
+
+interface RateLimitBody {
+	resources: {
+		core: { limit: number; used: number; remaining: number; reset: number };
+		core_write: { limit: number; used: number };
+	};
+	rate?: unknown;
+}
+
+async function json<T = Record<string, unknown>>(
+	response: Response,
+): Promise<T> {
+	return (await response.json()) as T;
+}
 const { resetRateLimitMemory } = await import("../rate-limit");
+const { enforceRateLimits, getTestRateLimitBinding, resetRateLimiters } =
+	await import("../../test/cloudflare-workers");
 
 const users = await createUsers("alice", "bob");
 const API = "http://localhost:3000/api/v3";
@@ -47,7 +73,7 @@ function api(
 	init: RequestInit & { ip?: string; token?: string } = {},
 ) {
 	const headers = new Headers(init.headers);
-	if (init.ip) headers.set("x-forwarded-for", `${init.ip}, 10.0.0.1`);
+	if (init.ip) headers.set("cf-connecting-ip", init.ip);
 	if (init.token) headers.set("authorization", `token ${init.token}`);
 	return handleApiRequest(new Request(`${API}${path}`, { ...init, headers }));
 }
@@ -59,9 +85,10 @@ beforeAll(async () => {
 	await createRepository({ data: { name: "pub", visibility: "public" } });
 });
 
-beforeEach(async () => {
-	await db.execute(sql`delete from rate_limits`);
+beforeEach(() => {
+	resetRateLimiters();
 	resetRateLimitMemory();
+	enforceRateLimits();
 });
 
 describe("/api/v3 limits", () => {
@@ -88,7 +115,9 @@ describe("/api/v3 limits", () => {
 		expect(refused.status).toBe(403);
 		expect(refused.headers.get("x-ratelimit-remaining")).toBe("0");
 		expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(0);
-		const body = await refused.json();
+		const body = await json<{ message: string; documentation_url: string }>(
+			refused,
+		);
 		expect(body.message).toBe("API rate limit exceeded for 2.2.2.2.");
 		expect(body.documentation_url).toContain("docs.github.com");
 		expect((await api("/users/alice", { ip: "3.3.3.3" })).status).toBe(200);
@@ -102,7 +131,7 @@ describe("/api/v3 limits", () => {
 		}
 		const aliceRefused = await api("/user", { ip: "9.9.9.9", token: alice });
 		expect(aliceRefused.status).toBe(403);
-		expect((await aliceRefused.json()).message).toBe(
+		expect((await json<{ message: string }>(aliceRefused)).message).toBe(
 			"API rate limit exceeded for user ID alice-id.",
 		);
 		const bobOk = await api("/user", { ip: "9.9.9.9", token: bob });
@@ -137,16 +166,18 @@ describe("/api/v3 limits", () => {
 		expect(read.headers.get("x-ratelimit-limit")).toBe("4");
 	});
 
-	it("refuses a known-exhausted caller from memory, without the database", async () => {
+	it("refuses a known-exhausted caller from memory, without calling the binding again", async () => {
 		for (let i = 0; i < 3; i++) await api("/users/alice", { ip: "5.5.5.5" });
 		expect((await api("/users/alice", { ip: "5.5.5.5" })).status).toBe(403);
-		await db.execute(sql`delete from rate_limits`);
+		const callsAfterDenial =
+			getTestRateLimitBinding("RL_API_ANONYMOUS").calls.length;
 		const denied = await api("/users/alice", { ip: "5.5.5.5" });
 		expect(denied.status).toBe(403);
 		expect(denied.headers.get("x-ratelimit-remaining")).toBe("0");
 		expect(Number(denied.headers.get("retry-after"))).toBeGreaterThan(0);
-		const rows = await db.execute(sql`select 1 from rate_limits`);
-		expect(rows.rows).toHaveLength(0);
+		expect(getTestRateLimitBinding("RL_API_ANONYMOUS").calls).toHaveLength(
+			callsAfterDenial,
+		);
 	});
 
 	it("never returns handler output for an over-limit read that ran concurrently", async () => {
@@ -155,28 +186,31 @@ describe("/api/v3 limits", () => {
 		resetRateLimitMemory();
 		const refused = await api("/repos/alice/pub", { ip: "6.6.6.6" });
 		expect(refused.status).toBe(403);
-		expect((await refused.json()).message).toContain("rate limit exceeded");
+		expect((await json<{ message: string }>(refused)).message).toContain(
+			"rate limit exceeded",
+		);
 	});
 
 	it("starts a new window once the old one has elapsed", async () => {
 		for (let i = 0; i < 3; i++) await api("/users/alice", { ip: "4.4.4.4" });
 		expect((await api("/users/alice", { ip: "4.4.4.4" })).status).toBe(403);
-		await db.execute(
-			sql`update rate_limits set window_started_at = now() - interval '2 hours'`,
-		);
-		resetRateLimitMemory();
-		const again = await api("/users/alice", { ip: "4.4.4.4" });
-		expect(again.status).toBe(200);
-		expect(again.headers.get("x-ratelimit-used")).toBe("1");
+		const now = Date.now();
+		const clock = vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+		try {
+			const again = await api("/users/alice", { ip: "4.4.4.4" });
+			expect(again.status).toBe(200);
+			expect(again.headers.get("x-ratelimit-used")).toBe("1");
+		} finally {
+			clock.mockRestore();
+		}
 	});
 
 	it("fails open and logs when the limiter errors", async () => {
 		const warn = vi.spyOn(perfLog, "logWarn").mockImplementation(() => {});
-		const execute = vi
-			.spyOn(db, "execute")
-			.mockRejectedValueOnce(new Error("db down"));
+		getTestRateLimitBinding("RL_API_ANONYMOUS").failWith = new Error(
+			"binding down",
+		);
 		const response = await api("/users/alice", { ip: "5.5.5.5" });
-		execute.mockRestore();
 		expect(response.status).toBe(200);
 		expect(response.headers.get("x-ratelimit-limit")).toBeNull();
 		expect(warn).toHaveBeenCalledWith(
@@ -189,9 +223,11 @@ describe("/api/v3 limits", () => {
 
 	it("GET /rate_limit reports the buckets without counting itself", async () => {
 		await api("/users/alice", { ip: "6.6.6.6" });
+		const callsBefore =
+			getTestRateLimitBinding("RL_API_ANONYMOUS").calls.length;
 		for (let i = 0; i < 2; i++) {
 			const response = await api("/rate_limit", { ip: "6.6.6.6" });
-			const body = await response.json();
+			const body = await json<RateLimitBody>(response);
 			expect(response.status).toBe(200);
 			expect(body.resources.core).toMatchObject({
 				limit: 3,
@@ -202,7 +238,12 @@ describe("/api/v3 limits", () => {
 			expect(body.resources.core.reset).toBeGreaterThan(Date.now() / 1000);
 			expect(response.headers.get("x-ratelimit-remaining")).toBe("2");
 		}
-		const authed = await (await api("/rate_limit", { token: bob })).json();
+		expect(getTestRateLimitBinding("RL_API_ANONYMOUS").calls).toHaveLength(
+			callsBefore,
+		);
+		const authed = await json<RateLimitBody>(
+			await api("/rate_limit", { token: bob }),
+		);
 		expect(authed.resources.core).toMatchObject({ limit: 4, used: 0 });
 		expect(authed.resources.core_write.limit).toBe(2);
 	});
@@ -211,18 +252,21 @@ describe("/api/v3 limits", () => {
 		for (let i = 0; i < 4; i++) await api("/users/alice", { ip: "7.7.7.7" });
 		const response = await api("/rate_limit", { ip: "7.7.7.7" });
 		expect(response.status).toBe(200);
-		expect((await response.json()).resources.core.remaining).toBe(0);
+		expect(
+			(await json<{ resources: { core: { remaining: number } } }>(response))
+				.resources.core.remaining,
+		).toBe(0);
 	});
 });
 
 describe("failed credentials", () => {
-	it("cost a clean authenticated request exactly one limiter query", async () => {
-		const execute = vi.spyOn(db, "execute");
+	it("cost a clean authenticated request exactly one limiter call", async () => {
 		const response = await api("/user", { ip: "10.9.9.9", token: alice });
-		const limiterCalls = execute.mock.calls.length;
-		execute.mockRestore();
 		expect(response.status).toBe(200);
-		expect(limiterCalls).toBe(1);
+		expect(getTestRateLimitBinding("RL_API_AUTHENTICATED").calls).toHaveLength(
+			1,
+		);
+		expect(getTestRateLimitBinding("RL_AUTH_FAILURE").calls).toHaveLength(0);
 	});
 
 	it("are counted per IP and then refused before any lookup", async () => {
@@ -232,7 +276,7 @@ describe("failed credentials", () => {
 		}
 		const refused = await api("/user", { ip, token: alice });
 		expect(refused.status).toBe(403);
-		expect((await refused.json()).message).toContain(ip);
+		expect((await json<{ message: string }>(refused)).message).toContain(ip);
 		expect((await api("/users/alice", { ip })).status).toBe(200);
 		expect((await api("/user", { ip: "10.1.1.2", token: alice })).status).toBe(
 			200,
@@ -242,7 +286,7 @@ describe("failed credentials", () => {
 	it("also bound bad git credentials per IP", async () => {
 		const bad = {
 			authorization: `Basic ${btoa("x:pst_nope")}`,
-			"x-vercel-forwarded-for": "10.2.2.2",
+			"cf-connecting-ip": "10.2.2.2",
 		};
 		const refs = () =>
 			serveGitRequest(
@@ -265,7 +309,7 @@ describe("git smart HTTP limits", () => {
 		);
 
 	it("403s anonymous clones per IP with a plain-text body and headers", async () => {
-		const ip = { "x-forwarded-for": "8.8.8.8" };
+		const ip = { "cf-connecting-ip": "8.8.8.8" };
 		expect((await refs(ip)).status).toBe(200);
 		const second = await refs(ip);
 		expect(second.status).toBe(200);
@@ -278,13 +322,13 @@ describe("git smart HTTP limits", () => {
 		expect(await refused.text()).toContain(
 			"API rate limit exceeded for 8.8.8.8",
 		);
-		expect((await refs({ "x-forwarded-for": "8.8.4.4" })).status).toBe(200);
+		expect((await refs({ "cf-connecting-ip": "8.8.4.4" })).status).toBe(200);
 	});
 
 	it("keys authenticated reads by user and meters pushes separately", async () => {
 		const basic = (token: string) => ({
 			authorization: `Basic ${btoa(`x:${token}`)}`,
-			"x-forwarded-for": "8.8.1.1",
+			"cf-connecting-ip": "8.8.1.1",
 		});
 		for (let i = 0; i < 3; i++)
 			expect((await refs(basic(alice))).status).toBe(200);
