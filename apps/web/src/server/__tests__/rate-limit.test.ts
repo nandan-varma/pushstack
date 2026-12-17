@@ -1,103 +1,130 @@
 /**
  * @vitest-environment node
  *
- * The rate limiter's counters live in the database (src/server/rate-limit.ts)
- * rather than in Better Auth's default per-instance `Map`, so that the window
- * is shared by every serverless instance. These tests run the real storage
- * against pglite — real SQL, real atomic upsert — and then assert the auth
- * config actually uses it, since silently falling back to the Map is exactly
- * the regression this guards.
+ * Better Auth's rate-limit storage is backed by Workers Rate Limiting bindings
+ * (the Node shim implements the same fixed-window success contract), not a
+ * per-instance Map or Postgres counters. These tests exercise the storage's
+ * mapping of Better Auth's rules and its fail-open behavior.
  */
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
 	db: await (await import("../../test/pglite-db")).createTestDb(),
 }));
 
-const RULE = { window: 60, max: 3 };
+const { enforceRateLimits, getTestRateLimitBinding, resetRateLimiters } =
+	await import("../../test/cloudflare-workers");
+const { resetRateLimitMemory, identityFor, rateLimitStorage } = await import(
+	"../rate-limit"
+);
 
-beforeAll(async () => {
-	process.env.BETTER_AUTH_SECRET ??=
-		"test-better-auth-secret-with-32-plus-characters";
+beforeEach(() => {
+	resetRateLimiters();
+	resetRateLimitMemory();
+	enforceRateLimits();
 });
 
-beforeEach(async () => {
-	const { sql } = await import("drizzle-orm");
-	const { db } = await import("../../db");
-	await db.execute(sql`delete from rate_limits`);
-});
+const AUTH_RULE = { window: 60, max: 20 };
 
 describe("rateLimitStorage", () => {
-	it("allows exactly `max` requests in a window, then refuses with a retryAfter", async () => {
-		const { rateLimitStorage } = await import("../rate-limit");
-
-		for (let attempt = 1; attempt <= RULE.max; attempt++) {
+	it("allows exactly max requests in a window, then refuses with a retryAfter", async () => {
+		for (let attempt = 1; attempt <= AUTH_RULE.max; attempt++) {
 			await expect(
-				rateLimitStorage.consume("ip:1.2.3.4:/sign-in/email", RULE),
+				rateLimitStorage.consume("ip:1.2.3.4:/sign-in/email", AUTH_RULE),
 			).resolves.toEqual({ allowed: true, retryAfter: null });
 		}
 
 		const refused = await rateLimitStorage.consume(
 			"ip:1.2.3.4:/sign-in/email",
-			RULE,
+			AUTH_RULE,
 		);
 		expect(refused.allowed).toBe(false);
 		expect(refused.retryAfter).toBeGreaterThan(0);
-		expect(refused.retryAfter).toBeLessThanOrEqual(RULE.window);
+		expect(refused.retryAfter).toBeLessThanOrEqual(AUTH_RULE.window);
+		expect(getTestRateLimitBinding("RL_AUTH").calls).toHaveLength(
+			AUTH_RULE.max + 1,
+		);
 	});
 
 	it("counts each key separately", async () => {
-		const { rateLimitStorage } = await import("../rate-limit");
-
-		for (let attempt = 1; attempt <= RULE.max; attempt++) {
-			await rateLimitStorage.consume("ip:1.1.1.1:/sign-in/email", RULE);
+		for (let attempt = 1; attempt <= AUTH_RULE.max; attempt++) {
+			await rateLimitStorage.consume("ip:1.1.1.1:/sign-in/email", AUTH_RULE);
 		}
 
 		await expect(
-			rateLimitStorage.consume("ip:2.2.2.2:/sign-in/email", RULE),
+			rateLimitStorage.consume("ip:2.2.2.2:/sign-in/email", AUTH_RULE),
 		).resolves.toEqual({ allowed: true, retryAfter: null });
 	});
 
-	it("keeps the counter in a table, so every instance reads the same window", async () => {
-		const { sql } = await import("drizzle-orm");
-		const { db } = await import("../../db");
-		const { rateLimitStorage } = await import("../rate-limit");
-
-		await rateLimitStorage.consume("ip:9.9.9.9:/sign-up/email", RULE);
-		await rateLimitStorage.consume("ip:9.9.9.9:/sign-up/email", RULE);
-
-		const result = await db.execute<{ count: number }>(
-			sql`select count from rate_limits where key = ${"ip:9.9.9.9:/sign-up/email"}`,
-		);
-		expect(result.rows[0]?.count).toBe(2);
+	it("routes Better Auth's sensitive 10-second rule to its 10s binding", async () => {
+		const sensitive = { window: 10, max: 3 };
+		for (let attempt = 1; attempt <= 3; attempt++) {
+			await expect(
+				rateLimitStorage.consume("ip:3.3.3.3:/sign-up/email", sensitive),
+			).resolves.toEqual({ allowed: true, retryAfter: null });
+		}
+		await expect(
+			rateLimitStorage.consume("ip:3.3.3.3:/sign-up/email", sensitive),
+		).resolves.toEqual({ allowed: false, retryAfter: 10 });
+		expect(getTestRateLimitBinding("RL_AUTH_SENSITIVE").calls).toHaveLength(4);
+		expect(getTestRateLimitBinding("RL_AUTH").calls).toHaveLength(0);
 	});
 
-	it("lets the caller back in once the window has elapsed", async () => {
-		const { sql } = await import("drizzle-orm");
-		const { db } = await import("../../db");
-		const { rateLimitStorage } = await import("../rate-limit");
-		const key = "ip:5.5.5.5:/sign-in/email";
+	it("refuses an unconfigured rule loudly", async () => {
+		await expect(
+			rateLimitStorage.consume("ip:4.4.4.4:/x", { window: 15, max: 2 }),
+		).rejects.toThrow("No Workers Rate Limiting binding configured");
+	});
 
-		for (let attempt = 1; attempt <= RULE.max; attempt++) {
-			await rateLimitStorage.consume(key, RULE);
+	it("fails open with a warning when the binding throws", async () => {
+		const perfLog = await import("../perf-log");
+		const warn = vi.spyOn(perfLog, "logWarn").mockImplementation(() => {});
+		getTestRateLimitBinding("RL_AUTH").failWith = new Error("binding down");
+		try {
+			await expect(
+				rateLimitStorage.consume("ip:5.5.5.5:/sign-in/email", AUTH_RULE),
+			).resolves.toEqual({ allowed: true, retryAfter: null });
+			expect(warn).toHaveBeenCalledWith(
+				"rate-limit",
+				expect.stringContaining("failed"),
+				expect.any(Error),
+			);
+		} finally {
+			warn.mockRestore();
 		}
-		expect((await rateLimitStorage.consume(key, RULE)).allowed).toBe(false);
-
-		await db.execute(
-			sql`update rate_limits set window_started_at = now() - interval '10 minutes'`,
-		);
-
-		await expect(rateLimitStorage.consume(key, RULE)).resolves.toEqual({
-			allowed: true,
-			retryAfter: null,
-		});
 	});
 
 	it("is the storage the auth config actually uses", async () => {
 		const { auth } = await import("../../lib/auth");
-		const { rateLimitStorage } = await import("../rate-limit");
 
 		expect(auth.options.rateLimit?.customStorage).toBe(rateLimitStorage);
 		expect(auth.options.rateLimit?.enabled).toBe(true);
+		expect(auth.options.advanced?.ipAddress?.ipAddressHeaders).toEqual([
+			"cf-connecting-ip",
+		]);
+	});
+});
+
+describe("client identity", () => {
+	it("trusts only CF-Connecting-IP, never forwarding headers", () => {
+		const spoofed = new Request("https://git.test/", {
+			headers: {
+				"x-forwarded-for": "1.2.3.4, 10.0.0.1",
+				"x-vercel-forwarded-for": "5.6.7.8",
+				"x-real-ip": "9.9.9.9",
+			},
+		});
+		expect(identityFor(spoofed, null)).toEqual({ kind: "ip", id: "unknown" });
+
+		const edge = new Request("https://git.test/", {
+			headers: {
+				"cf-connecting-ip": " 203.0.113.7 ",
+				"x-forwarded-for": "1.2.3.4",
+			},
+		});
+		expect(identityFor(edge, null)).toEqual({
+			kind: "ip",
+			id: "203.0.113.7",
+		});
 	});
 });

@@ -7,6 +7,10 @@ import * as authSchema from "#/db/schema";
 import { addLogin, loginTaken } from "#/server/logins-store";
 import { logError } from "#/server/perf-log";
 import { rateLimitStorage } from "#/server/rate-limit";
+import {
+	AUTH_RATE_LIMIT_MAX,
+	AUTH_RATE_LIMIT_WINDOW_SECONDS,
+} from "#/server/rate-limit-config";
 import { sendEmail } from "./email";
 import { isReservedName } from "./reserved-names";
 import { MAX_USERNAME_LENGTH, STORAGE_NAME_RE } from "./storage-name";
@@ -17,18 +21,8 @@ if (!authSecret) {
 	throw new Error("BETTER_AUTH_SECRET environment variable is required");
 }
 
-// Vercel sets this per deployment. Add only the exact preview origin instead
-// of a wildcard so authenticated preview testing works without widening the
-// production CSRF trust boundary to arbitrary Vercel projects.
-const vercelPreviewUrl = process.env.VERCEL_URL
-	? `https://${process.env.VERCEL_URL}`
-	: undefined;
-const configuredAppUrl =
-	process.env.BETTER_AUTH_URL ?? "https://git.nandan.fyi";
-// Better Auth also uses baseURL when issuing cookies. A preview must use its
-// own host here; otherwise login succeeds server-side but the browser cannot
-// receive the session cookie for the preview origin.
-const APP_URL = vercelPreviewUrl ?? configuredAppUrl;
+// Better Auth uses baseURL when issuing cookies and checking trusted origins.
+const APP_URL = process.env.BETTER_AUTH_URL ?? "https://git.nandan.fyi";
 
 function escapeHtml(text: string): string {
 	return text
@@ -127,9 +121,7 @@ export const auth = betterAuth({
 	},
 	secret: authSecret,
 	baseURL: APP_URL,
-	trustedOrigins: [configuredAppUrl, vercelPreviewUrl].filter(
-		(origin): origin is string => Boolean(origin),
-	),
+	trustedOrigins: [APP_URL],
 	session: {
 		expiresIn: 60 * 60 * 24 * 7,
 		updateAge: 60 * 60 * 24,
@@ -140,14 +132,16 @@ export const auth = betterAuth({
 	},
 	rateLimit: {
 		enabled: true,
-		window: 60,
-		max: 20,
-		// Counters in Postgres rather than Better Auth's default per-instance
-		// Map — a limit that multiplies by the number of warm serverless
-		// instances is not a limit. See server/rate-limit.ts.
+		window: AUTH_RATE_LIMIT_WINDOW_SECONDS,
+		max: AUTH_RATE_LIMIT_MAX,
+		// Counters in Workers Rate Limiting bindings rather than Better Auth's
+		// per-instance Map. See server/rate-limit.ts.
 		customStorage: rateLimitStorage,
 	},
 	advanced: {
+		ipAddress: {
+			ipAddressHeaders: ["cf-connecting-ip"],
+		},
 		cookiePrefix: "pushstack",
 		useSecureCookies: true,
 		crossSubDomainCookies: {

@@ -2,12 +2,13 @@
  * @vitest-environment node
  *
  * The after-response seam: inline where no request context exists (dev and
- * tests), registered with the platform's `waitUntil` when one does.
+ * tests), handed to the Workers runtime's waitUntil when one does.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setWaitUntilHandler } from "../../test/cloudflare-workers";
 import { afterResponse } from "../after-response";
 
-const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
+afterEach(() => setWaitUntilHandler(null));
 
 describe("afterResponse", () => {
 	it("awaits inline without a request context", async () => {
@@ -21,32 +22,22 @@ describe("afterResponse", () => {
 
 	it("hands the task to waitUntil when the runtime provides one", async () => {
 		const registered: Promise<unknown>[] = [];
-		const holder = globalThis as Record<symbol, unknown>;
-		const previous = holder[REQUEST_CONTEXT];
-		holder[REQUEST_CONTEXT] = {
-			get: () => ({
-				waitUntil: (task: Promise<unknown>) => {
-					registered.push(task);
-				},
-			}),
-		};
-		try {
-			let release = () => {};
-			const gate = new Promise<void>((resolve) => {
-				release = resolve;
-			});
-			let finished = false;
-			await afterResponse(async () => {
-				await gate;
-				finished = true;
-			});
-			expect(finished).toBe(false);
-			expect(registered).toHaveLength(1);
-			release();
-			await registered[0];
-			expect(finished).toBe(true);
-		} finally {
-			holder[REQUEST_CONTEXT] = previous;
-		}
+		setWaitUntilHandler((task) => {
+			registered.push(task);
+		});
+		let release = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let finished = false;
+		await afterResponse(async () => {
+			await gate;
+			finished = true;
+		});
+		expect(finished).toBe(false);
+		expect(registered).toHaveLength(1);
+		release();
+		await registered[0];
+		expect(finished).toBe(true);
 	});
 });

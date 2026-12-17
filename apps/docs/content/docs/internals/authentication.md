@@ -31,7 +31,7 @@ Credentials are never logged.
 
 Scopes map by name (`tokenScopesFromGitHub` in `lib/device-flow.ts`): `repo` becomes `repo:write`; other GitHub names are dropped because nothing here grants them, and the REST `X-OAuth-Scopes` header echoes the same name as for any token.
 
-Limits use the `/api/v3` counters (`rate-limit.ts`, knobs in `config.ts`). Starts are counted per client IP before the body is read and fail **open**, because a start guesses nothing. User-code attempts are counted per signed-in user and per client IP and fail **closed** with a 60-second retry, since brute force is the threat and the page needs the database anyway. Polls are gated by one conditional `UPDATE` admitting a poll only when the previous one is at least `interval` old, with the interval step computed in SQL so concurrent polls each count. Device bodies are capped at `MAX_DEVICE_REQUEST_BYTES` declared or streamed.
+Limits use Workers Rate Limiting bindings (`rate-limit.ts`, policies in `rate-limit-config.ts`, bindings in `cloudflare.config.ts`). Starts are counted per client IP before the body is read and fail **open**, because a start guesses nothing. User-code attempts are counted per signed-in user and per client IP and fail **closed** with a 60-second retry, since brute force is the threat and the page needs the database anyway. Polls are gated by one conditional `UPDATE` admitting a poll only when the previous one is at least `interval` old, with the interval step computed in SQL so concurrent polls each count. Device bodies are capped at `MAX_DEVICE_REQUEST_BYTES` declared or streamed.
 
 ## OAuth apps and the authorization code
 

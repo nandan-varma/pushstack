@@ -1,5 +1,5 @@
 {
-	"include": ["**/*.ts", "**/*.tsx"],
+	"include": ["**/*.ts", "**/*.tsx", ".cloudflare/types"],
 	"exclude": ["node_modules", ".output", "dist"],
 	"compilerOptions": {
 		"jsx": "react-jsx",

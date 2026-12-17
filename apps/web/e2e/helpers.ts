@@ -1,5 +1,5 @@
-import { neon } from "@neondatabase/serverless";
 import type { Page } from "@playwright/test";
+import { Client } from "pg";
 
 // Shared across every e2e spec that needs a real, disposable user: registers
 // go through the actual Postgres database (see auth.spec.ts's original
@@ -8,7 +8,7 @@ import type { Page } from "@playwright/test";
 // These helpers DELETE rows, and `.env.local` is the file a developer is most
 // likely to have pointed at a real database, so the client refuses a non-local
 // host unless `E2E_ALLOW_REMOTE_DB=1` is set deliberately.
-export function dbClient() {
+function databaseUrl() {
 	const url = process.env.DATABASE_URL;
 	if (!url) {
 		throw new Error("DATABASE_URL is not set — cannot verify test user email");
@@ -30,19 +30,56 @@ export function dbClient() {
 				"E2E_ALLOW_REMOTE_DB=1 to run against this one on purpose.",
 		);
 	}
-	return neon(url);
+	return url;
+}
+
+async function withClient<T>(fn: (client: Client) => Promise<T>): Promise<T> {
+	const client = new Client({ connectionString: databaseUrl() });
+	await client.connect();
+	try {
+		return await fn(client);
+	} finally {
+		await client.end();
+	}
+}
+
+/** Tagged template over pg, preserving the old neon-on-row-array shape. */
+export function dbClient() {
+	return async (strings: TemplateStringsArray, ...values: unknown[]) => {
+		let text = "";
+		const params: unknown[] = [];
+		strings.forEach((part, index) => {
+			text += part;
+			if (index < values.length) {
+				params.push(values[index]);
+				text += `$${params.length}`;
+			}
+		});
+		const result = await withClient((client) => client.query(text, params));
+		return result.rows;
+	};
 }
 
 export async function verifyUserEmail(email: string) {
-	const sql = dbClient();
-	await sql`UPDATE "user" SET "emailVerified" = true WHERE email = ${email}`;
+	await withClient((client) =>
+		client.query('UPDATE "user" SET "emailVerified" = true WHERE email = $1', [
+			email,
+		]),
+	);
 }
 
 export async function deleteTestUser(email: string) {
-	const sql = dbClient();
-	await sql`DELETE FROM "session" WHERE "userId" IN (SELECT id FROM "user" WHERE email = ${email})`;
-	await sql`DELETE FROM "account" WHERE "userId" IN (SELECT id FROM "user" WHERE email = ${email})`;
-	await sql`DELETE FROM "user" WHERE email = ${email}`;
+	await withClient(async (client) => {
+		await client.query(
+			'DELETE FROM "session" WHERE "userId" IN (SELECT id FROM "user" WHERE email = $1)',
+			[email],
+		);
+		await client.query(
+			'DELETE FROM "account" WHERE "userId" IN (SELECT id FROM "user" WHERE email = $1)',
+			[email],
+		);
+		await client.query('DELETE FROM "user" WHERE email = $1', [email]);
+	});
 }
 
 /**

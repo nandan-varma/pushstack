@@ -21,6 +21,9 @@ const { call, mintToken, post, patch } = await import("../../test/api-client");
 const { db } = await import("#/db");
 const { repositoryCollaborators } = await import("#/db/app-schema");
 const { invalidateRepositoryAccess } = await import("../repo-access");
+const { enforceRateLimits, resetRateLimiters } = await import(
+	"../../test/cloudflare-workers"
+);
 
 const users = await createUsers("alice", "bob", "carol");
 let alice: string;
@@ -162,18 +165,23 @@ describe("POST /repos/{owner}/{repo}/forks", () => {
 	});
 
 	it("is limited per user per window", async () => {
-		const source = await call("/repos/alice/proj");
-		expect(source.status).toBe(200);
-		let last = 0;
-		for (let i = 0; i < 40; i++) {
-			const response = await call(
-				"/repos/alice/proj/forks",
-				post(alice, { name: `burst-${i}` }),
-			);
-			last = response.status;
-			if (last === 403) break;
+		enforceRateLimits();
+		try {
+			const source = await call("/repos/alice/proj");
+			expect(source.status).toBe(200);
+			let last = 0;
+			for (let i = 0; i < 40; i++) {
+				const response = await call(
+					"/repos/alice/proj/forks",
+					post(alice, { name: `burst-${i}` }),
+				);
+				last = response.status;
+				if (last === 403) break;
+			}
+			expect(last).toBe(403);
+		} finally {
+			resetRateLimiters();
 		}
-		expect(last).toBe(403);
 	});
 
 	it("needs a signed-in caller", async () => {

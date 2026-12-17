@@ -5,7 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
  *
  * Checks real DB connectivity (the one dependency every request needs)
  * rather than just returning a static 200, so a monitor actually catches a
- * dead Neon connection instead of reporting healthy while every real route 500s.
+ * dead database connection instead of reporting healthy while every real route 500s.
  * `?shallow=1` skips the DB check: frequent DB pings keep Neon's compute from
  * auto-suspending, so point high-frequency monitors there instead.
  */

@@ -160,8 +160,7 @@ async function demoteLatest(repoId: number, exceptId?: number) {
 
 /**
  * Puts `make_latest` back on the releases `demoteLatest` cleared, when the
- * write that demoted them failed. There are no transactions on the Neon HTTP
- * driver, so this compensates. A failed restore is logged, not thrown: if the
+ * write that demoted them failed. A failed restore is logged, not thrown: if the
  * database fails both writes, the repository can be left with no latest release
  * until one is set. Concurrent creates are not serialized, so two can still
  * clear the others before either inserts and leave two latest releases.

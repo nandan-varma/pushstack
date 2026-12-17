@@ -537,8 +537,8 @@ export function handleApiRequest(request: Request): Promise<Response> {
 		: url.pathname;
 	const method = request.method === "HEAD" ? "GET" : request.method;
 	const matched = matchApiRoute(method, pathname);
-	// One request id from here on: the perf tree, logs, Sentry and the
-	// response header (GitHub's X-GitHub-Request-Id) all carry it.
+	// One request id from here on: the perf tree, logs and the response header
+	// (GitHub's X-GitHub-Request-Id) all carry it.
 	return perfContext(
 		`api ${method} ${matched?.pattern ?? "(no route)"}`,
 		async () => {

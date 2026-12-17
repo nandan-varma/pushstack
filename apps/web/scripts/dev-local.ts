@@ -2,11 +2,14 @@
  * `pnpm dev:local`: run PushStack with no cloud accounts. Git objects live on
  * disk (git-fs-s3's FileObjectStore) and the database is an on-disk
  * pglite (src/db/index.ts), both under `.pushstack-local/` (override with
- * PUSHSTACK_LOCAL_DIR). Emails print to the terminal (src/lib/email.ts).
+ * PUSHSTACK_LOCAL_DIR). Vite runs in Node for this path because Workers'
+ * virtual filesystem is per-request memory, so pglite/disk git cannot live
+ * inside workerd. Emails print to the terminal (src/lib/email.ts).
  *
- * Variables from `.env.local` that would reach real services — R2, Resend,
- * Sentry — are blanked here, so this never touches production even when
- * `.env.local` points at it. Delete `.pushstack-local/` to start over.
+ * Variables from `.env.local` that would reach real services — R2, Resend —
+ * are blanked here, and email is forced to log mode, so this never touches
+ * production even when `.env.local` points at it. Delete `.pushstack-local/`
+ * to start over.
  */
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -24,8 +27,6 @@ const blank = [
 	"R2_ACCESS_KEY_ID",
 	"R2_SECRET_ACCESS_KEY",
 	"RESEND_API_KEY",
-	"VITE_SENTRY_DSN",
-	"SENTRY_AUTH_TOKEN",
 ];
 // `PORT` lets several worktrees run their own local server side by side.
 const port = process.env.PORT || "3000";
@@ -34,6 +35,8 @@ const env: NodeJS.ProcessEnv = {
 	...Object.fromEntries(blank.map((name) => [name, ""])),
 	PUSHSTACK_LOCAL_DIR: localDir,
 	BETTER_AUTH_URL: `http://localhost:${port}`,
+	EMAIL_MODE: "log",
+	RESEND_EMAIL_FROM: "pushstack@nandanvarma.com",
 	BETTER_AUTH_SECRET:
 		process.env.BETTER_AUTH_SECRET ||
 		"pushstack-local-dev-secret-not-for-production",

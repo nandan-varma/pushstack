@@ -42,6 +42,15 @@ try {
 // Application stores import Vite raw-text templates; the offline setup process
 // reads those same files without starting a second Vite server.
 const rawTextHooks = registerHooks({
+	resolve(specifier, context, nextResolve) {
+		if (specifier === "cloudflare:workers") {
+			return {
+				url: new URL("../src/test/cloudflare-workers.ts", import.meta.url).href,
+				shortCircuit: true,
+			};
+		}
+		return nextResolve(specifier, context);
+	},
 	load(url, context, nextLoad) {
 		if (url.startsWith("file:") && new URL(url).search === "?raw") {
 			return {

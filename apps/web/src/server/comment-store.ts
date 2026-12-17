@@ -83,9 +83,8 @@ export async function createCommentForUser(
 		})
 		.returning();
 	if (!comment) throw new Error("Comment insert returned no row");
-	// The Neon HTTP driver has no transactions: compensate a failed write by
-	// removing its comment and the activity row it recorded. A retry is
-	// duplicate-free when cleanup succeeds.
+	// Compensate a failed write by removing its comment and the activity row it
+	// recorded. A retry is duplicate-free when cleanup succeeds.
 	let activityId: number | undefined;
 	try {
 		await recordCrossReferences(

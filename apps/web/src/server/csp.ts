@@ -74,21 +74,6 @@ export async function contentSecurityPolicy(
 	else scriptSources.push("'unsafe-inline'");
 	scriptSources.push(await themeScriptSource());
 
-	// The browser SDK posts error envelopes straight to Sentry's origin, which
-	// must be in connect-src or every client-captured error is dropped silently.
-	const sentryDsn = process.env.VITE_SENTRY_DSN ?? "";
-	// With no DSN there is no ingest origin to allow, so connect-src keeps only
-	// the app's own origins.
-	let sentryOrigin = "";
-	if (sentryDsn) {
-		try {
-			sentryOrigin = new URL(sentryDsn).origin;
-		} catch {
-			// A malformed DSN is Sentry's own problem to report; the policy just
-			// doesn't need an extra origin for it.
-		}
-	}
-
 	return [
 		"default-src 'self'",
 		`script-src ${scriptSources.join(" ")}`,
@@ -97,7 +82,7 @@ export async function contentSecurityPolicy(
 		// script-execution one.
 		"img-src 'self' data: blob: https:",
 		"font-src 'self' https://fonts.gstatic.com",
-		`connect-src 'self'${sentryOrigin ? ` ${sentryOrigin}` : ""}`,
+		"connect-src 'self'",
 		"frame-ancestors 'none'",
 		"base-uri 'self'",
 		"object-src 'none'",

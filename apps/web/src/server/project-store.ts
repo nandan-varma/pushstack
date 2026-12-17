@@ -7,8 +7,8 @@
  * A public project is readable, but its items are readable only as far as the
  * repository holding each item is readable (`repo-access.ts`), so an
  * unreadable issue or pull request is omitted rather than merely hidden.
- * Neon's HTTP driver has no interactive transactions, so a create that fans
- * out to several rows cleans up what it wrote when a later step fails.
+ * A create that fans out to several rows cleans up what it wrote when a later
+ * step fails.
  */
 import {
 	and,

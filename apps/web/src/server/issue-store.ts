@@ -28,9 +28,9 @@ export const issueLabelsSchema = z
 	.max(MAX_LABELS_PER_THREAD);
 
 /**
- * Create an issue with its labels and assignees. All-or-nothing: the Neon HTTP
- * driver has no interactive transactions, so any failure after the row exists
- * deletes it again (cascading to labels and assignees). A retry then creates
+ * Create an issue with its labels and assignees. All-or-nothing: any failure
+ * after the row exists deletes it again (cascading to labels and assignees).
+ * A retry then creates
  * one issue when cleanup succeeds; cleanup failures are logged.
  */
 export async function createIssueForUser(

@@ -76,30 +76,10 @@ describe("contentSecurityPolicy", () => {
 		expect(policy.get("default-src")).toBe("'self'");
 	});
 
-	it("allows the Sentry ingest origin in connect-src when a DSN is configured", async () => {
-		const previous = process.env.VITE_SENTRY_DSN;
-		process.env.VITE_SENTRY_DSN = "https://abc123.ingest.sentry.io/42";
-		try {
-			expect(
-				directives(await contentSecurityPolicy("n")).get("connect-src"),
-			).toContain("https://abc123.ingest.sentry.io");
-		} finally {
-			if (previous === undefined) delete process.env.VITE_SENTRY_DSN;
-			else process.env.VITE_SENTRY_DSN = previous;
-		}
-	});
-
-	it("survives a malformed DSN without emitting a bogus origin", async () => {
-		const previous = process.env.VITE_SENTRY_DSN;
-		process.env.VITE_SENTRY_DSN = "not a url";
-		try {
-			expect(
-				directives(await contentSecurityPolicy("n")).get("connect-src"),
-			).toBe("'self'");
-		} finally {
-			if (previous === undefined) delete process.env.VITE_SENTRY_DSN;
-			else process.env.VITE_SENTRY_DSN = previous;
-		}
+	it("only allows same-origin connections", async () => {
+		expect(
+			directives(await contentSecurityPolicy("n")).get("connect-src"),
+		).toBe("'self'");
 	});
 });
 

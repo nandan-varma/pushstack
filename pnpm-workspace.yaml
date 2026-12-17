@@ -3,6 +3,7 @@ packages:
   - "packages/*"
 allowBuilds:
   esbuild: true
+  workerd: true
 permissions:
   drizzle-kit:
     skills: false

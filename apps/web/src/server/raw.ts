@@ -74,7 +74,7 @@ function stream(bytes: Uint8Array): ReadableStream<Uint8Array> {
 export async function serveRawFile(request: Request): Promise<Response> {
 	// A malformed percent-escape (`%`, `%E0%A4%A`) makes `decodeURIComponent`
 	// throw `URIError`, and the route handler has no catch, so it would surface
-	// as a 500 and Sentry noise for a trivially crafted URL. This route promises
+	// as a 500 and log noise for a trivially crafted URL. This route promises
 	// 404 for anything it cannot serve, and api/index.ts returns 404 here too.
 	let decoded: string[];
 	try {

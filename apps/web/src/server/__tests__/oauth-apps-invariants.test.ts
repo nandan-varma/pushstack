@@ -6,7 +6,7 @@
  * endpoint's rate limits (fail closed). Each test is written so that removing
  * only the invariant it names makes it fail.
  */
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
@@ -18,8 +18,10 @@ const { oauthApps, oauthCodes, tokens } = await import("#/db/app-schema");
 const { user } = await import("#/db/schema");
 const { sha256Hex } = await import("#/lib/bytes");
 const store = await import("../oauth-apps-store");
-const { RATE_LIMIT_OAUTH_TOKEN_CLIENT, RATE_LIMIT_OAUTH_TOKEN_IP } =
-	await import("../config");
+const { RATE_LIMIT_POLICIES } = await import("#/server/rate-limit-config");
+const { hitRateLimit } = await import("../rate-limit");
+const { enforceRateLimits, getTestRateLimitBinding, resetRateLimiters } =
+	await import("../../test/cloudflare-workers");
 const { Route: TokenRoute } = await import(
 	"../../routes/login.oauth.access_token"
 );
@@ -94,7 +96,8 @@ const codeRow = async (code: string) =>
 	});
 
 beforeEach(async () => {
-	await db.execute(sql`delete from rate_limits`);
+	resetRateLimiters();
+	enforceRateLimits();
 	await db.delete(tokens);
 	await db.delete(oauthCodes);
 	await db.delete(oauthApps);
@@ -185,13 +188,12 @@ describe("expiry of a code", () => {
 describe("token endpoint rate limits", () => {
 	it("refuses an exchange once the caller's IP bucket is spent, before the secret is checked", async () => {
 		const app = await registerApp();
-		await db.execute(sql`
-			insert into rate_limits (key, count, window_started_at)
-			values ('gh:oauth-token-ip:ip:9.9.9.9', ${RATE_LIMIT_OAUTH_TOKEN_IP}, now())
-		`);
+		for (let i = 0; i < RATE_LIMIT_POLICIES.oauthTokenIp.limit; i++) {
+			await hitRateLimit("oauth-token-ip", { kind: "ip", id: "9.9.9.9" });
+		}
 		const response = await tokenPost({
 			request: exchangeRequest(exchangeFields(app, "0".repeat(40)), {
-				"x-forwarded-for": "9.9.9.9",
+				"cf-connecting-ip": "9.9.9.9",
 			}),
 		});
 		expect(response.status).toBe(429);
@@ -200,32 +202,30 @@ describe("token endpoint rate limits", () => {
 
 	it("refuses an exchange once the client id's bucket is spent, from any address", async () => {
 		const app = await registerApp();
-		await db.execute(sql`
-			insert into rate_limits (key, count, window_started_at)
-			values (${`gh:oauth-token-client:ip:${app.clientId}`}, ${RATE_LIMIT_OAUTH_TOKEN_CLIENT}, now())
-		`);
+		for (let i = 0; i < RATE_LIMIT_POLICIES.oauthTokenClient.limit; i++) {
+			await hitRateLimit("oauth-token-client", {
+				kind: "ip",
+				id: app.clientId,
+			});
+		}
 		const response = await tokenPost({
 			request: exchangeRequest(exchangeFields(app, "0".repeat(40)), {
-				"x-forwarded-for": "8.8.8.8",
+				"cf-connecting-ip": "8.8.8.8",
 			}),
 		});
 		expect(response.status).toBe(429);
 	});
 
-	it("fails closed: an exchange the counter cannot record is refused", async () => {
+	it("fails closed: an exchange the limiter cannot count is refused", async () => {
 		const app = await registerApp();
 		const code = await approve(app);
-		const broken = vi
-			.spyOn(db, "execute")
-			.mockRejectedValue(new Error("database unavailable"));
-		try {
-			const response = await tokenPost({
-				request: exchangeRequest(exchangeFields(app, code)),
-			});
-			expect(response.status).toBe(429);
-		} finally {
-			broken.mockRestore();
-		}
+		getTestRateLimitBinding("RL_OAUTH_TOKEN_IP").failWith = new Error(
+			"rate limiter unavailable",
+		);
+		const response = await tokenPost({
+			request: exchangeRequest(exchangeFields(app, code)),
+		});
+		expect(response.status).toBe(429);
 		expect(await db.select().from(tokens)).toHaveLength(0);
 	});
 });

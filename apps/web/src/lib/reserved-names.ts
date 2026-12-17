@@ -10,6 +10,7 @@
 const RESERVED = new Set([
 	"about",
 	"api",
+	"_headers",
 	"assets",
 	"auth",
 	"dashboard",
