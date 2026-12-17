@@ -10,7 +10,9 @@
 		"preview": "vite preview",
 		"typecheck": "fumadocs-mdx && tsc --noEmit",
 		"test": "node --test scripts/*.test.mjs",
-		"lint": "biome check ."
+		"lint": "biome check .",
+		"deploy": "cf deploy",
+		"cf-typegen": "cf workers types"
 	},
 	"dependencies": {
 		"@tailwindcss/vite": "^4.3.3",
@@ -19,18 +21,19 @@
 		"fumadocs-core": "^16.17.9",
 		"fumadocs-mdx": "^15.4.10",
 		"fumadocs-ui": "^16.17.9",
-		"nitro": "3.0.260903-beta",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1",
 		"tailwindcss": "^4.3.3"
 	},
 	"devDependencies": {
+		"@cloudflare/vite-plugin": "^2.1.1",
 		"@pushstack/tsconfig": "workspace:*",
 		"@types/mdx": "^2.0.14",
 		"@types/node": "^26.6.6",
 		"@types/react": "^19.3.0",
 		"@types/react-dom": "^19.3.0",
 		"@vitejs/plugin-react": "^6.1.2",
+		"cf": "^1.1.0",
 		"typescript": "^7.0.2",
 		"vite": "^8.4.4"
 	}
