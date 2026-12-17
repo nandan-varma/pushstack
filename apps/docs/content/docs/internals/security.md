@@ -95,7 +95,6 @@ The access and repository-by-name caches collapse a page load's parallel reads o
 `pnpm audit` and `pnpm audit --prod` report zero unreviewed vulnerabilities. Upgrade or remove the package responsible for a vulnerable transitive dependency instead of forcing an unsupported version into its graph; broad overrides and advisory exclusions have broken things here before ([why](/docs/internals/security-history#dependency-vulnerabilities)). An exception needs a released fix that does not exist, a path that never sees request input, and its removal condition; the workspace test fails on any other entry in `pnpm-workspace.yaml`.
 
 - `GHSA-fc5q-39xc-vjpf` (picomatch ReDoS) is ignored in `auditConfig.ignoreGhsas`: every released picomatch is affected and only build and dev tooling matches our own globs with it. Remove it once a fix is released and the lockfile resolves to it.
-- `@sentry/bundler-plugins>glob` is pinned to `>=14.0.2`: the plugin pins a vulnerable glob 13, glob 14 also clears the minimatch advisory, and Sentry's only call is `glob.glob()`, which glob 14 keeps. Remove the override once the plugin depends on a patched glob itself.
 
 Build scripts need an explicit `allowBuilds` entry, bundled agent skills are denied per package, and automatic peer installation is off: install the drivers and adapters actually used rather than every optional ORM peer. Markdown styles and the shadcn Tailwind utilities live in the app's CSS, so the shadcn CLI and typography plugin are not dependencies.
 

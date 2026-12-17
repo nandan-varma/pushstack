@@ -55,7 +55,7 @@ branches).
 ## Monorepo hosting
 
 Two Vercel projects build from `main`: `pushstack` (root `apps/web`) and
-`pushstack-docs` (root `apps/docs`), both Node 24, both including source files
+`pushstack-docs` (root `apps/docs`), both Node 26, both including source files
 outside the project root and building through the filtered Turbo command in
 their own `vercel.json`. The Vercel API accepts those two settings on the
 project *update* endpoint, not on create.
