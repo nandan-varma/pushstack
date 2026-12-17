@@ -1,9 +1,22 @@
+import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
 	plugins: [react()],
-	resolve: { tsconfigPaths: true },
+	resolve: {
+		tsconfigPaths: true,
+		// App code imports Workers bindings from "cloudflare:workers"; Node
+		// Vitest has no workerd, so route it to an in-memory binding fake.
+		alias: [
+			{
+				find: /^cloudflare:workers$/,
+				replacement: fileURLToPath(
+					new URL("./src/test/cloudflare-workers.ts", import.meta.url),
+				),
+			},
+		],
+	},
 	test: {
 		// Each behavior-test worker boots Postgres WASM; bound memory and startup contention.
 		maxWorkers: 2,
@@ -12,15 +25,7 @@ export default defineConfig({
 		// src/db requires a URL at import; nothing connects until a query runs.
 		env: {
 			DATABASE_URL: "postgresql://test@localhost/test",
-			// Out of the way of unrelated tests (they share one anonymous IP);
-			// rate-limit tests set their own small values.
-			RATE_LIMIT_API_ANONYMOUS: "1000000",
-			RATE_LIMIT_API_AUTHENTICATED: "1000000",
-			RATE_LIMIT_API_WRITE: "1000000",
-			RATE_LIMIT_GIT_READ_ANONYMOUS: "1000000",
-			RATE_LIMIT_GIT_READ_AUTHENTICATED: "1000000",
-			RATE_LIMIT_GIT_WRITE: "1000000",
-			RATE_LIMIT_AUTH_FAILURES: "1000000",
+			EMAIL_MODE: "log",
 		},
 		setupFiles: ["./src/test/setup.ts"],
 		globals: true,

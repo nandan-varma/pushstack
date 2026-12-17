@@ -1,4 +1,14 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+
+const cloudflareWorkersAlias = [
+	{
+		find: /^cloudflare:workers$/,
+		replacement: fileURLToPath(
+			new URL("./src/test/cloudflare-workers.ts", import.meta.url),
+		),
+	},
+];
 
 /**
  * Timings against the local pglite + on-disk git data dir, never a cloud
@@ -6,7 +16,10 @@ import { defineConfig } from "vitest/config";
  * while the dev server holds the default one.
  */
 export default defineConfig({
-	resolve: { tsconfigPaths: true },
+	resolve: {
+		tsconfigPaths: true,
+		alias: cloudflareWorkersAlias,
+	},
 	test: {
 		environment: "node",
 		include: ["scripts/perf/**/*.perf.ts"],

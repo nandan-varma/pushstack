@@ -8,7 +8,7 @@ import {
 	Scripts,
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
-import { type ReactNode, useEffect } from "react";
+import type { ReactNode } from "react";
 import { AppShell } from "@/components/shell/AppShell";
 import { authSessionQueryOptions } from "@/lib/query-options";
 import { ErrorPanel } from "../components/ErrorPanel";
@@ -133,17 +133,6 @@ export const Route = createRootRouteWithContext<MyRouterContext>()({
 });
 
 function RootErrorComponent({ error, reset }: ErrorComponentProps) {
-	// Middleware in src/start.ts covers thrown server-function/request errors,
-	// but not exceptions raised during route rendering (SSR or client) — this
-	// boundary is the only place those are otherwise seen.
-	useEffect(() => {
-		if (import.meta.env.VITE_SENTRY_DSN) {
-			void import("@sentry/tanstackstart-react").then((Sentry) =>
-				Sentry.captureException(error),
-			);
-		}
-	}, [error]);
-
 	return (
 		<RootDocument>
 			<div className="page-wrap py-12 text-center">

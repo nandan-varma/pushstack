@@ -77,8 +77,8 @@ const EXCHANGE_UNCOUNTED_RETRY_SECONDS = 60;
 
 /**
  * Counts one exchange against the caller's IP and the client id. Returns the
- * seconds to wait when refused, or null. Fails closed: an exchange the counter
- * cannot record is refused, because it is a guess at a secret.
+ * seconds to wait when refused, or null. Fails closed: an exchange the limiter
+ * cannot decide is refused, because it is a guess at a secret.
  */
 async function exchangeRefusal(
 	request: Request,

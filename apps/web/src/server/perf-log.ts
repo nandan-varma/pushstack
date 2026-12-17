@@ -108,16 +108,6 @@ function flush(request: PerfRequest, outcome: string, error?: unknown): void {
 	};
 	if (structured) console.log(JSON.stringify(record));
 	else console.warn(`${prefix(request)} slow request ${formatMs(elapsed)}`);
-	if (slow) {
-		reportWithSentry((client) =>
-			client.addBreadcrumb({
-				category: "slow-request",
-				message: `${request.label} took ${formatMs(elapsed)}`,
-				level: "warning",
-				data: record,
-			}),
-		);
-	}
 }
 
 function newRequest(label: string): PerfRequest {
@@ -242,58 +232,14 @@ export function recordCacheMiss(): void {
 }
 
 /**
- * Sentry's server SDK, loaded on first use and only when a DSN is configured.
- * Without one there is nothing to report to, so there is no reason for this
- * module to be in the dependency graph of every route that logs. The fetch
- * wrapper (src/server.ts) and the middlewares (src/start.ts) are gated the same
- * way. Memoized, so the import happens at most once per process.
- */
-let sentrySdk: Promise<
-	typeof import("@sentry/tanstackstart-react") | null
-> | null = null;
-
-function sentry() {
-	if (!process.env.VITE_SENTRY_DSN) return Promise.resolve(null);
-	sentrySdk ??= import("@sentry/tanstackstart-react").catch(
-		(error: unknown) => {
-			// A failure to load the reporter must not become the error being logged.
-			console.error(`[perf] could not load the Sentry SDK: ${String(error)}`);
-			return null;
-		},
-	);
-	return sentrySdk;
-}
-
-/**
- * Report through Sentry when one is configured. Deliberately fire-and-forget:
- * every caller is already on an error path, and awaiting a network reporter
- * there would put reporting on the critical path — while a reporter that threw
- * would turn one failure into two.
- */
-function reportWithSentry(
-	use: (client: typeof import("@sentry/tanstackstart-react")) => void,
-): void {
-	void sentry().then((client) => {
-		if (!client) return;
-		try {
-			use(client);
-		} catch (reportingError) {
-			console.error(
-				`[perf] Sentry rejected the report: ${String(reportingError)}`,
-			);
-		}
-	});
-}
-
-/**
- * Logs an error through one consistent shape, and routes it to Sentry when a
- * DSN is configured (without one the console line is still written).
- * `scope` is the module or subsystem name (e.g. "git-auth"); inside an active
- * perfContext the line also carries that request's correlation id (the same
- * `[perf <id>]` prefix used above). Call sites use this instead of inventing
- * their own console.error/warn with inconsistent prefixing — including the many
- * auth and protocol call sites that aren't wrapped in a perfContext, which
- * still get a consistent `[scope] message` line rather than no prefix at all.
+ * Logs an error through one consistent shape (one JSON line in production, a
+ * readable line elsewhere). `scope` is the module or subsystem name (e.g.
+ * "git-auth"); inside an active perfContext the line also carries that
+ * request's correlation id (the same `[perf <id>]` prefix used above). Call
+ * sites use this instead of inventing their own console.error/warn with
+ * inconsistent prefixing — including the many auth and protocol call sites
+ * that aren't wrapped in a perfContext, which still get a consistent
+ * `[scope] message` line rather than no prefix at all.
  */
 export function logError(scope: string, message: string, err: unknown): void {
 	const detail = err instanceof Error ? err.message : String(err);
@@ -307,12 +253,6 @@ export function logError(scope: string, message: string, err: unknown): void {
 			`${prefix(als.getStore()?.request)} [${scope}] ${message}: ${detail}`,
 		);
 	}
-	reportWithSentry((client) =>
-		client.captureException(err instanceof Error ? err : new Error(detail), {
-			extra: { scope, message },
-			tags: requestId ? { request_id: requestId } : undefined,
-		}),
-	);
 }
 
 export function logWarn(scope: string, message: string, err?: unknown): void {
@@ -333,15 +273,4 @@ export function logWarn(scope: string, message: string, err?: unknown): void {
 			`${prefix(als.getStore()?.request)} [${scope}] ${message}${detail}`,
 		);
 	}
-	// Breadcrumb, not a captured event — warnings are expected/handled
-	// conditions (see call sites), not incidents worth alerting on by
-	// themselves, but useful context if a related error fires later.
-	reportWithSentry((client) =>
-		client.addBreadcrumb({
-			category: scope,
-			message,
-			level: "warning",
-			data: err === undefined ? undefined : { error: String(err) },
-		}),
-	);
 }

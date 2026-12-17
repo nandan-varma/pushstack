@@ -36,8 +36,8 @@ function meterTarget(request: Request, caller: Caller | null) {
 }
 
 /**
- * Refuse, without a database round trip, a caller whose bucket this instance
- * already saw exhausted in the current window.
+ * Refuse, without calling the limiter binding again, a caller whose bucket
+ * this instance already saw exhausted in the current window.
  */
 export function denyIfKnownExhausted(
 	request: Request,

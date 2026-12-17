@@ -5,6 +5,7 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 process.env.BETTER_AUTH_SECRET ??=
 	"test-better-auth-secret-with-32-plus-characters";
 process.env.BETTER_AUTH_URL ??= "http://localhost:3000";
+process.env.EMAIL_MODE ??= "log";
 
 // Server-side integration tests (e.g. git-repack.test.ts) opt into the real
 // `node` environment via `@vitest-environment node` — this setup file still

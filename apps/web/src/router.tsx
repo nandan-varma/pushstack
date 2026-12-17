@@ -20,10 +20,9 @@ export function getRouter() {
 	//
 	// The cast is because `getGlobalStartContext()`'s type is derived from the
 	// start instance's *registered* request middlewares, and this app assembles
-	// that array at runtime (the CSP middleware is a dynamic import, so the Sentry
-	// SDK it would otherwise drag in stays server-only) — the declaration below
-	// is the shape `next({ context: { nonce } })` sends, and the middleware
-	// above is what guarantees it was present by the time this runs.
+	// that array dynamically — the declaration below is the shape
+	// `next({ context: { nonce } })` sends, and the middleware above is what
+	// guarantees it was present by the time this runs.
 	const nonce = (getGlobalStartContext() as StartRequestContext | undefined)
 		?.nonce;
 
@@ -68,17 +67,6 @@ export function getRouter() {
 		queryClient: context.queryClient,
 		dehydrateOptions: { shouldDehydrateQuery },
 	});
-
-	if (!router.isServer && import.meta.env.VITE_SENTRY_DSN) {
-		void import("@sentry/tanstackstart-react").then((Sentry) => {
-			Sentry.init({
-				dsn: import.meta.env.VITE_SENTRY_DSN,
-				environment: import.meta.env.MODE,
-				integrations: [Sentry.tanstackRouterBrowserTracingIntegration(router)],
-				tracesSampleRate: 0.1,
-			});
-		});
-	}
 
 	return router;
 }

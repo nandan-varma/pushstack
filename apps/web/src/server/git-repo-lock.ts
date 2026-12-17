@@ -23,8 +23,7 @@ const LOCK_ACQUIRE_TIMEOUT_MS = 65_000;
 /**
  * One atomic statement: insert our lease, or take over the row only when its
  * lease has expired (`ON CONFLICT ... WHERE expires_at < now()` returns no
- * row while someone else holds it). Works over Neon's stateless HTTP driver,
- * which can't hold advisory locks or open transactions.
+ * row while someone else holds it).
  */
 async function acquireLock(lockKey: string): Promise<string> {
 	const holder = crypto.randomUUID();

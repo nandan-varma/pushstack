@@ -4,15 +4,7 @@
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
-			"outputs": ["dist/**", ".output/**", ".vercel/output/**"],
-			"env": [
-				"VITE_SENTRY_DSN",
-				"SENTRY_AUTH_TOKEN",
-				"SENTRY_ORG",
-				"SENTRY_PROJECT",
-				"VERCEL_ENV",
-				"VERCEL_URL"
-			]
+			"outputs": ["dist/**", ".output/**", ".cloudflare/output/**"]
 		},
 		"typecheck": {
 			"dependsOn": ["^build"]

@@ -20,9 +20,8 @@ export function assertRepositoryCapacity(
 /**
  * Run a count-then-insert cap check under this repository's capacity lease
  * (`repo_locks`, key `caps/<repoId>/lock`). Two creates that both read the
- * same count would otherwise insert past the cap, and Neon's stateless HTTP
- * driver has neither transactions nor advisory locks; the lease row is the
- * same one git writes use, so nothing new is needed. The key is a separate
+ * same count would otherwise insert past the cap; the lease row is the same
+ * one git writes use, so nothing new is needed. The key is a separate
  * namespace — a git key is `owner/repo` with exactly one slash — so a label
  * create never waits for a push. Not reentrant: `fn` must not take the same
  * lease again.

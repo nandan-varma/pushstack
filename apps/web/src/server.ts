@@ -1,4 +1,5 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+import { withRequestDatabase } from "#/db/index";
 
 /**
  * A gist's clone URL (`/{id}.git/…`, or `/gist/{id}.git/…` as gh asks for on
@@ -17,7 +18,7 @@ function isGistGitRequest(url: string): boolean {
 	}
 }
 
-const fetch = (request: Request): Promise<Response> => {
+const baseFetch = (request: Request): Promise<Response> => {
 	if (isGistGitRequest(request.url)) {
 		return import("#/server/git-http").then(({ serveGistGitRequest }) =>
 			serveGistGitRequest(request),
@@ -26,15 +27,38 @@ const fetch = (request: Request): Promise<Response> => {
 	return Promise.resolve(handler.fetch(request));
 };
 
-// Do not load Sentry's substantial server SDK on every cold start when error
-// reporting is disabled. A dynamic import keeps the no-DSN production path's
-// module graph lean while retaining the same wrapper when a DSN is configured.
-const serverEntry = process.env.VITE_SENTRY_DSN
-	? createServerEntry(
-			(await import("@sentry/tanstackstart-react")).wrapFetchWithSentry({
-				fetch,
-			}),
-		)
-	: createServerEntry({ fetch });
+/**
+ * Headers previously supplied by Nitro route rules and vercel.json, applied to
+ * every Worker response (including gist git routes that bypass TanStack Start).
+ * CSP itself is per-request middleware (src/server/csp.ts).
+ */
+const SECURITY_HEADERS: Record<string, string> = {
+	"X-Content-Type-Options": "nosniff",
+	"X-Frame-Options": "DENY",
+	"Referrer-Policy": "strict-origin-when-cross-origin",
+	"X-Robots-Tag": "noindex, nofollow, noarchive, noimageai, noai",
+};
+
+function withSecurityHeaders(request: Request, response: Response): Response {
+	const headers = new Headers(response.headers);
+	for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+		headers.set(name, value);
+	}
+	if (new URL(request.url).pathname === "/robots.txt") {
+		headers.set("Cache-Control", "public, max-age=3600, s-maxage=86400");
+	}
+	return new Response(response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	});
+}
+
+const fetch = (request: Request): Promise<Response> =>
+	withRequestDatabase(async () =>
+		withSecurityHeaders(request, await baseFetch(request)),
+	);
+
+const serverEntry = createServerEntry({ fetch });
 
 export default serverEntry;

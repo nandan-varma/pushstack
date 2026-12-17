@@ -2,8 +2,8 @@
  * The device flow's state machine: create a code, poll it, approve or deny it.
  * Every transition is one conditional UPDATE, so two racing requests cannot
  * both win: a code's token is issued by whichever poll flips `consumedAt`.
- * (The Neon HTTP driver has no transactions, so a token insert that fails
- * after the code is consumed burns the code; the user runs the login again.)
+ * (A token insert that fails after the code is consumed burns the code; the
+ * user runs the login again.)
  */
 import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "#/db";
@@ -37,7 +37,7 @@ const USER_CODE_UNCOUNTED_RETRY_SECONDS = 60;
 /**
  * Counts one user-code attempt and returns the seconds to wait when it is
  * refused, or null when it may proceed. Fails closed: when the counter cannot
- * be read (hitRateLimit returns null on a database error), the attempt is
+ * be read (hitRateLimit returns null on a binding error), the attempt is
  * refused, because brute force is the threat this bucket exists for. The
  * approval page needs the database anyway, so nothing else is lost.
  */
