@@ -8,28 +8,25 @@
  * onto R2 keys.
  */
 
+import { env } from "cloudflare:workers";
 import path from "node:path";
 import {
-	classifyGitdirPath,
 	copyPrefix,
 	createCachedStore,
 	createGitFs,
+	createR2BindingStore,
 	createRetryStore,
 	deletePrefix,
-	type GitdirEntry,
-	isMutableGitdirEntry,
 	MemoryObjectStore,
 	movePrefix,
 	type ObjectStore,
+	type R2BindingObjectStore,
+	type R2BucketBinding,
 } from "git-fs-s3";
-import type { FetchS3ObjectStore } from "git-fs-s3/fetch-s3";
 import { FileObjectStore } from "git-fs-s3/node";
-import {
-	createR2ObjectStoreFromEnv,
-	isR2Configured,
-	presignR2Put,
-} from "#/lib/r2";
+import { isR2Configured, presignR2Put } from "#/lib/r2";
 import { GIT_CACHE_MAX_BYTES, GIT_CACHE_TTL_MS } from "./config";
+import { gistRefStore } from "./git-ref-store";
 import {
 	getGistGitStoragePrefix,
 	getGistGitStorageRoot,
@@ -37,8 +34,6 @@ import {
 	getRepoGitStorageRoot,
 	getRepoReleaseStoragePrefix,
 	getRepoWikiStoragePrefix,
-	parseGistGitStorageKey,
-	parseRepoGitStorageKey,
 	type RepoKind,
 } from "./git-storage-naming";
 import {
@@ -49,34 +44,6 @@ import {
 	recordCacheHit,
 	recordCacheMiss,
 } from "./perf-log";
-
-// Refs and the `objects/` / `objects/pack/` listings change on every push;
-// everything else is content-addressed. The cache is per instance with no
-// cross-instance invalidation, so mutable entries get a short TTL: another
-// warm instance sees a moved ref or a new pack within seconds, while objects
-// keep the full TTL.
-const STRUCTURE_TTL_MS = 5_000;
-
-function gitdirEntryOf(key: string): GitdirEntry | null {
-	const parsed = parseRepoGitStorageKey(key) ?? parseGistGitStorageKey(key);
-	return parsed ? classifyGitdirPath(parsed.gitdirPath) : null;
-}
-
-export function refAwareTtl(key: string): number | undefined {
-	const entry = gitdirEntryOf(key);
-	return entry && isMutableGitdirEntry(entry) ? STRUCTURE_TTL_MS : undefined;
-}
-
-function gitContentType(key: string): string | undefined {
-	switch (gitdirEntryOf(key)?.kind) {
-		case "head":
-		case "config":
-		case "refs":
-			return "text/plain";
-		default:
-			return undefined;
-	}
-}
 
 /**
  * A store that can serve byte ranges. Both backends this app builds implement
@@ -96,31 +63,31 @@ type RangeCapableStore = ObjectStore & {
 // process; production refuses instead of silently losing pushes. Built on first use, never at import time.
 let backend: {
 	store: RangeCapableStore;
-	r2: FetchS3ObjectStore | null;
+	copy: ((from: string, to: string) => Promise<void>) | null;
 } | null = null;
 
 function getBackend(): {
 	store: RangeCapableStore;
-	r2: FetchS3ObjectStore | null;
+	copy: ((from: string, to: string) => Promise<void>) | null;
 } {
 	if (backend) return backend;
-	if (isR2Configured()) {
-		const r2 = createR2ObjectStoreFromEnv(gitContentType);
-		backend = { store: r2, r2 };
-	} else if (process.env.NODE_ENV === "production") {
-		throw new Error(
-			"R2 is not configured (R2_BUCKET_NAME/R2_ENDPOINT/R2_ACCESS_KEY_ID/" +
-				"R2_SECRET_ACCESS_KEY) — refusing to serve repositories from memory in production",
-		);
+	const storage = (env as { STORAGE?: R2BucketBinding }).STORAGE;
+	if (storage) {
+		const r2: R2BindingObjectStore = createR2BindingStore(storage);
+		backend = { store: r2, copy: (from, to) => r2.copy(from, to) };
 	} else if (process.env.PUSHSTACK_LOCAL_DIR) {
 		const root = path.join(process.env.PUSHSTACK_LOCAL_DIR, "git");
-		backend = { store: new FileObjectStore(root), r2: null };
+		backend = { store: new FileObjectStore(root), copy: null };
+	} else if (process.env.NODE_ENV === "production") {
+		throw new Error(
+			"STORAGE R2 binding is not configured — refusing to serve repositories from memory in production",
+		);
 	} else {
 		logWarn(
 			"git-fs",
-			"R2 is not configured: repositories are kept in memory and vanish when this process exits",
+			"STORAGE R2 binding is not configured: repositories are kept in memory and vanish when this process exits",
 		);
-		backend = { store: new MemoryObjectStore(), r2: null };
+		backend = { store: new MemoryObjectStore(), copy: null };
 	}
 	return backend;
 }
@@ -165,9 +132,8 @@ const networkStore = withPerfLogging(
 const cachedStore = createCachedStore(networkStore, {
 	maxBytes: GIT_CACHE_MAX_BYTES,
 	ttlMs: GIT_CACHE_TTL_MS,
-	ttlForKey: refAwareTtl,
 	cacheMisses: true,
-	cacheLists: true,
+	cacheLists: false,
 	// isomorphic-git never mutates the bytes it reads, so skip the
 	// per-hit defensive copy (megabytes per read for packfiles).
 	copy: false,
@@ -228,9 +194,7 @@ export function registerGistGitdir(id: string): string {
  * id with 404 rather than an empty repository.
  */
 export async function gistStorageExists(id: string): Promise<boolean> {
-	return (
-		(await networkStore.head(`${getGistGitStorageRoot(id)}/HEAD`)) !== null
-	);
+	return (await gistRefStore(id).snapshot()).initialized;
 }
 
 export function prefetchGistPacks(id: string): Promise<void> {
@@ -289,10 +253,10 @@ export async function deleteRepoStorage(
 function serverSideCopy():
 	| ((from: string, to: string) => Promise<void>)
 	| undefined {
-	const { r2 } = getBackend();
-	return r2
+	const { copy } = getBackend();
+	return copy
 		? (from: string, to: string) =>
-				perfR2(`R2 COPY ${from}`, () => r2.copy(from, to))
+				perfR2(`R2 COPY ${from}`, () => copy(from, to))
 		: undefined;
 }
 
@@ -421,15 +385,15 @@ export const releaseAssetStorage = {
 	head: (key: string) => networkStore.head(key),
 	/** Server-side on R2; read-and-write elsewhere (dev and tests only). */
 	copy: async (from: string, to: string) => {
-		const { r2 } = getBackend();
-		if (r2) return perfR2(`R2 COPY ${from}`, () => r2.copy(from, to));
+		const { copy } = getBackend();
+		if (copy) return perfR2(`R2 COPY ${from}`, () => copy(from, to));
 		const data = await networkStore.get(from);
 		if (!data) throw new Error(`Cannot copy missing object ${from}`);
 		await networkStore.put(to, data);
 	},
 	getRange: (key: string, start: number, end: number) =>
 		networkStore.getRange?.(key, start, end) ?? Promise.resolve(null),
-	/** A presigned PUT URL, or null when this deployment has no R2. */
+	/** Legacy S3 presign URL for release uploads until PR4; git objects use the R2 binding. */
 	presignPut: (key: string, ttlSeconds: number) =>
-		getBackend().r2 ? presignR2Put(key, ttlSeconds) : Promise.resolve(null),
+		isR2Configured() ? presignR2Put(key, ttlSeconds) : Promise.resolve(null),
 };

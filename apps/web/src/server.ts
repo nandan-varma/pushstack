@@ -62,3 +62,5 @@ const fetch = (request: Request): Promise<Response> =>
 const serverEntry = createServerEntry({ fetch });
 
 export default serverEntry;
+
+export { RepoStore } from "./server/repo-store";

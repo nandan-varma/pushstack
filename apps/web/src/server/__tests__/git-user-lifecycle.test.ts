@@ -205,15 +205,28 @@ describe("user -> repo -> clone with PAT -> delete repo -> delete user", () => {
 		expect(repo.ownerId).toBe(TEST_USER.id);
 		expect(repo.visibility).toBe("private");
 
-		// initBareRepo must leave HEAD/config in storage on its own — regression
-		// guard for the bug where a post-init sync call deleted them as "stale".
-		const keys = [...fakeS3.objects.keys()].filter((k) =>
-			k.startsWith(`repos/${TEST_USER.username}/${REPO_NAME}/`),
+		// initBareRepo must leave the default branch HEAD in the RepoStore
+		// Durable Object on its own — regression guard for the bug where a
+		// post-init sync call deleted HEAD/config as "stale".
+		const { repoRefStore } = await import("../git-ref-store");
+		const snapshot = await repoRefStore(
+			TEST_USER.username,
+			REPO_NAME,
+		).snapshot();
+		expect(snapshot.initialized).toBe(true);
+		expect(snapshot.head).toEqual({ ref: "refs/heads/main", oid: null });
+		const { repoFor } = await import("../git-repo");
+		const head = await (
+			repoFor(TEST_USER.username, REPO_NAME).fs as unknown as {
+				promises: {
+					readFile(path: string, encoding: string): Promise<unknown>;
+				};
+			}
+		).promises.readFile(
+			`repos/${TEST_USER.username}/${REPO_NAME}/git/HEAD`,
+			"utf8",
 		);
-		expect(keys).toContain(`repos/${TEST_USER.username}/${REPO_NAME}/git/HEAD`);
-		expect(keys).toContain(
-			`repos/${TEST_USER.username}/${REPO_NAME}/git/config`,
-		);
+		expect(head).toBe("ref: refs/heads/main\n");
 	});
 
 	it("seeds an initial commit directly (as the first push would)", async () => {
@@ -282,12 +295,16 @@ describe("user -> repo -> clone with PAT -> delete repo -> delete user", () => {
 		expect(result.refs["refs/heads/main"]?.ok).toBe(true);
 
 		const prefix = `repos/${TEST_USER.username}/${REPO_NAME}/git/`;
+		const { repoRefStore } = await import("../git-ref-store");
 		expect(
-			new TextDecoder().decode(fakeS3.objects.get(`${prefix}refs/heads/main`)),
-		).toBe(`${pushedSha}\n`);
-		const packFiles = [...fakeS3.objects.keys()].filter((key) =>
-			key.startsWith(`${prefix}objects/pack/`),
-		);
+			await repoRefStore(TEST_USER.username, REPO_NAME).getRef(
+				"refs/heads/main",
+			),
+		).toBe(pushedSha);
+		const { listRepoStorage } = await import("../git-fs");
+		const packFiles = (await listRepoStorage(TEST_USER.username, REPO_NAME))
+			.map((object) => object.key)
+			.filter((key) => key.startsWith(`${prefix}objects/pack/`));
 		expect(packFiles.some((key) => key.endsWith(".pack"))).toBe(true);
 		expect(packFiles.some((key) => key.endsWith(".idx"))).toBe(true);
 
@@ -467,11 +484,19 @@ describe("user -> repo -> clone with PAT -> delete repo -> delete user", () => {
 		if (!repo) throw new Error("repo should exist before rename");
 
 		await updateRepository({ data: { id: repo.id, name: RENAMED } });
-		const oldPrefix = `repos/${TEST_USER.username}/${REPO_NAME}/`;
-		const newPrefix = `repos/${TEST_USER.username}/${RENAMED}/`;
-		const keys = [...fakeS3.objects.keys()];
-		expect(keys.filter((key) => key.startsWith(oldPrefix))).toHaveLength(0);
-		expect(keys).toContain(`${newPrefix}git/HEAD`);
+		const { listRepoStorage } = await import("../git-fs");
+		expect(await listRepoStorage(TEST_USER.username, REPO_NAME)).toHaveLength(
+			0,
+		);
+		const { repoRefStore } = await import("../git-ref-store");
+		const moved = await repoRefStore(TEST_USER.username, RENAMED).snapshot();
+		expect(moved.initialized).toBe(true);
+		expect(moved.head.ref).toBe("refs/heads/main");
+		expect(
+			await repoRefStore(TEST_USER.username, REPO_NAME).getRef(
+				"refs/heads/main",
+			),
+		).toBeNull();
 
 		const { getFileContent } = await import("../git-read");
 		const content = await getFileContent(
@@ -484,8 +509,8 @@ describe("user -> repo -> clone with PAT -> delete repo -> delete user", () => {
 
 		await updateRepository({ data: { id: repo.id, name: REPO_NAME } });
 		expect(
-			[...fakeS3.objects.keys()].some((key) => key.startsWith(oldPrefix)),
-		).toBe(true);
+			(await listRepoStorage(TEST_USER.username, REPO_NAME)).length,
+		).toBeGreaterThan(0);
 	});
 
 	it("deletes the repository", async () => {

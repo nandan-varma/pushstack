@@ -30,10 +30,9 @@ import {
 	WIKI_CHROME_FILES,
 } from "#/lib/wiki-slug";
 import { opsHooksFor } from "./git-cache";
-import { gitFs } from "./git-fs";
+import { repoRefStore } from "./git-ref-store";
 import { afterRepositoryPush, initBareRepo, repoFor } from "./git-repo";
 import { withRepositoryLock } from "./git-repo-lock";
-import { getRepoWikiGitStorageRoot } from "./git-storage-naming";
 import type { CommitAuthorInput } from "./git-write";
 import { ARCHIVED_MESSAGE } from "./repo-access";
 import { findRepositoryByName } from "./repository-lookup";
@@ -49,15 +48,8 @@ async function wikiRepositoryExists(
 	ownerKey: string,
 	repoName: string,
 ): Promise<boolean> {
-	try {
-		await gitFs.promises.stat(
-			`${getRepoWikiGitStorageRoot(ownerKey, repoName)}/HEAD`,
-		);
-		return true;
-	} catch (error) {
-		if ((error as { code?: string } | null)?.code !== "ENOENT") throw error;
-		return false;
-	}
+	return (await repoRefStore(ownerKey, repoName, "wiki").snapshot())
+		.initialized;
 }
 
 /** Init the wiki's bare repository under the caller's lock, unless it exists. */

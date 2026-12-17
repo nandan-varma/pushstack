@@ -26,6 +26,7 @@ import {
 	updateGistCommentRow,
 } from "../gist-store";
 import { deleteGistStorage, forkGistGitStorage } from "../git-fs";
+import { deleteGistRefState, forkGistRefState } from "../git-ref-store";
 import { withGistLocks } from "../git-repo-lock";
 import { logError } from "../perf-log";
 import { type ApiContext, requireCaller, requireScope } from "./auth";
@@ -130,6 +131,7 @@ export async function forkGist(ctx: ApiContext) {
 				id,
 				MAX_FORK_COPY_BYTES,
 			);
+			await forkGistRefState(parent.id, id);
 			if (copied === 0) {
 				throw new Error(`Cannot fork gist ${parent.id}: its storage is empty`);
 			}
@@ -141,6 +143,9 @@ export async function forkGist(ctx: ApiContext) {
 				forkOfId: parent.id,
 			});
 		} catch (error) {
+			await deleteGistRefState(id).catch((cleanup: unknown) =>
+				logError("gists", "deleting forked gist ref state failed", cleanup),
+			);
 			await deleteGistStorage(id).catch((cleanup: unknown) =>
 				logError("gists", `Storage for ${id} was not removed`, cleanup),
 			);

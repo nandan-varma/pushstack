@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -78,7 +79,11 @@ interface DatabaseScope {
 	pool: Pool;
 }
 
+const transactionDb = new AsyncLocalStorage<PgDatabase>();
+
 function activeDatabase(): PgDatabase {
+	const transaction = transactionDb.getStore();
+	if (transaction) return transaction;
 	const scope = activeRequestScope<DatabaseScope>();
 	if (scope) return scope.state.database;
 	if (localDir) {
@@ -145,6 +150,16 @@ export const db = new Proxy(metadataDb, {
 			property === "dialect"
 		) {
 			return Reflect.get(target, property, receiver);
+		}
+		if (property === "transaction") {
+			return (callback: (tx: unknown) => unknown, config?: unknown) => {
+				const active = activeDatabase();
+				return active.transaction(
+					async (tx) =>
+						transactionDb.run(tx as unknown as PgDatabase, () => callback(tx)),
+					config as never,
+				);
+			};
 		}
 		const active = activeDatabase();
 		const value = Reflect.get(active, property, active);

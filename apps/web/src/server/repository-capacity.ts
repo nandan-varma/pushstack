@@ -4,7 +4,7 @@
  * `RepositoryCapacityError`, which the REST dispatcher answers with 422 (GitHub's
  * answer to a rejected create).
  */
-import { withLockKey } from "./git-repo-lock";
+import { withDatabaseLock } from "#/db/lock";
 
 export class RepositoryCapacityError extends Error {}
 
@@ -18,17 +18,12 @@ export function assertRepositoryCapacity(
 }
 
 /**
- * Run a count-then-insert cap check under this repository's capacity lease
- * (`repo_locks`, key `caps/<repoId>/lock`). Two creates that both read the
- * same count would otherwise insert past the cap; the lease row is the same
- * one git writes use, so nothing new is needed. The key is a separate
- * namespace — a git key is `owner/repo` with exactly one slash — so a label
- * create never waits for a push. Not reentrant: `fn` must not take the same
- * lease again.
+ * Run a count-then-insert cap check in one Postgres transaction holding an
+ * advisory xact lock for this repository; the lock releases on commit/rollback.
  */
 export function withRepositoryCapacityLock<T>(
 	repoId: number,
 	fn: () => Promise<T>,
 ): Promise<T> {
-	return withLockKey(`caps/${repoId}/lock`, fn);
+	return withDatabaseLock(`caps/${repoId}/lock`, fn);
 }

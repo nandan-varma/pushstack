@@ -63,6 +63,18 @@ export {
 	PrefixTooLargeError,
 } from "./prefix.js";
 export {
+	type CommitPublishInput,
+	type CommitPublishResult,
+	createRefGitFs,
+	type PublishLease,
+	type PublishResultEntry,
+	type PublishUpdate,
+	type RecordPackInput,
+	type RefHead,
+	type RefSnapshot,
+	type RefStore,
+} from "./ref-store.js";
+export {
 	isFullSha,
 	isPullHeadRef,
 	isSafeBranchName,
@@ -80,6 +92,13 @@ export {
 	type RetryOptions,
 } from "./retry.js";
 export { MemoryObjectStore } from "./stores/memory.js";
+
+export {
+	createR2BindingStore,
+	type R2BindingObjectBody,
+	R2BindingObjectStore,
+	type R2BucketBinding,
+} from "./stores/r2-binding.js";
 export type {
 	GitdirFacts,
 	GitFsClient,

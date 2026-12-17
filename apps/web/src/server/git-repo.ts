@@ -4,13 +4,13 @@
  * object storage behind `gitFs`; nothing touches local disk.
  */
 import { getRepoCache, invalidateRepoCache } from "git-edge";
+import { createRefGitFs } from "git-fs-s3";
 import {
 	type HttpHooks,
 	REPACK_PACK_COUNT_THRESHOLD,
 	repackRepository,
 } from "git-fs-s3/http";
 import { type Repo, resultKeyPrefixes } from "git-fs-s3/ops";
-import git from "isomorphic-git";
 import { invalidateResultCache } from "./git-cache";
 import {
 	deleteRepoStorage,
@@ -20,6 +20,14 @@ import {
 	registerRepoGitdir,
 	transferRepoStorage,
 } from "./git-fs";
+import {
+	deleteRepoRefState,
+	forkRepoRefState,
+	initRepoRefState,
+	moveRepoRefState,
+	repoRefStore,
+	transferRepoRefState,
+} from "./git-ref-store";
 import { withRepositoryLock } from "./git-repo-lock";
 import { getRepoGitStorageRoot, type RepoKind } from "./git-storage-naming";
 import { logWarn, perfStep } from "./perf-log";
@@ -51,10 +59,13 @@ export function repoFor(
 	repoName: string,
 	kind: RepoKind = "repo",
 ): Repo {
+	const gitdir = registerRepoGitdir(ownerKey, repoName, kind);
+	const refStore = repoRefStore(ownerKey, repoName, kind);
 	return {
-		fs: gitFs,
-		gitdir: registerRepoGitdir(ownerKey, repoName, kind),
+		fs: createRefGitFs(gitFs, gitdir, refStore),
+		gitdir,
 		cache: getRepoCache(ownerKey, repoCacheKey(repoName, kind)),
+		refStore,
 	};
 }
 
@@ -64,12 +75,7 @@ export async function initBareRepo(
 	defaultBranch: string,
 	kind: RepoKind = "repo",
 ): Promise<void> {
-	await git.init({
-		fs: gitFs,
-		dir: getRepoGitStorageRoot(ownerKey, repoName, kind),
-		defaultBranch,
-		bare: true,
-	});
+	await initRepoRefState(ownerKey, repoName, defaultBranch, kind);
 }
 
 /**
@@ -96,6 +102,7 @@ export async function deleteRepositoryStorage(
 	repoName: string,
 ): Promise<void> {
 	await deleteRepoStorage(ownerKey, repoName);
+	await deleteRepoRefState(ownerKey, repoName);
 	invalidateRepoCaches(ownerKey, repoName);
 }
 
@@ -126,13 +133,7 @@ export async function forkRepositoryStorage(
 			`Cannot fork ${parent.ownerKey}/${parent.repoName}: its storage is empty`,
 		);
 	}
-	await git.writeRef({
-		...repoFor(fork.ownerKey, fork.repoName),
-		ref: "HEAD",
-		value: `refs/heads/${defaultBranch}`,
-		symbolic: true,
-		force: true,
-	});
+	await forkRepoRefState(parent, fork, defaultBranch);
 	invalidateRepoCaches(fork.ownerKey, fork.repoName);
 }
 
@@ -147,6 +148,7 @@ export async function renameRepositoryStorage(
 	newRepoName: string,
 ): Promise<void> {
 	await moveRepoStorage(ownerKey, oldRepoName, newRepoName);
+	await moveRepoRefState(ownerKey, oldRepoName, ownerKey, newRepoName);
 	invalidateRepoCaches(ownerKey, oldRepoName);
 	invalidateRepoCaches(ownerKey, newRepoName);
 }
@@ -159,6 +161,12 @@ export async function transferRepositoryStorage(
 	newRepoName: string,
 ): Promise<void> {
 	await transferRepoStorage(oldOwnerKey, oldRepoName, newOwnerKey, newRepoName);
+	await transferRepoRefState(
+		oldOwnerKey,
+		oldRepoName,
+		newOwnerKey,
+		newRepoName,
+	);
 	invalidateRepoCaches(oldOwnerKey, oldRepoName);
 	invalidateRepoCaches(newOwnerKey, newRepoName);
 }

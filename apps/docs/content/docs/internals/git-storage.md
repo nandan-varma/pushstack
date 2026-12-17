@@ -5,9 +5,12 @@ description: "Git data in Cloudflare R2, written and served with no native git b
 
 Serverless Worker isolates have no persistent disk and cannot bundle a native
 `git` binary, so the git object model runs in JS (isomorphic-git) against an `fs`
-backed by Cloudflare R2 (`git-fs-s3`). There is no `/tmp` working copy and no
-hydrate step: reads and writes both hit R2. Without R2 env vars (tests, local
-runs) the same stack uses an in-memory store; production refuses that.
+backed by the `env.STORAGE` R2 binding (`git-fs-s3`). There is no `/tmp` working
+copy and no hydrate step: immutable objects and packs hit R2 through the binding.
+Refs and HEAD are not R2 objects: each repository (and its wiki) has a SQLite
+Durable Object `RepoStore` (`repo-store.ts`) and every ref/HEAD read or write
+goes through its RPC boundary. Without a STORAGE binding (tests, local runs) the
+object stack uses an in-memory/on-disk store; production refuses that.
 
 ## Keys and names
 
@@ -32,9 +35,9 @@ matches the declaration, then copies server-side, so a replayed `PUT` changes
 nothing. There is no background sweeper yet, so never-finished uploads are
 swept opportunistically when a release's assets are listed or added.
 
-A fork's git prefix is a server-side copy of its parent's (`CopyObject`, capped
-by `MAX_FORK_COPY_BYTES`; a larger parent is refused with `422`), taken while
-holding both repositories' locks so a repack cannot delete a pack mid-copy.
+A fork's git prefix is a streamed copy of its parent's objects through the R2
+binding (capped by `MAX_FORK_COPY_BYTES`; a larger parent is refused with `422`),
+and the fork's RepoStore gets a copy of the parent's ref/HEAD snapshot.
 Nothing is shared afterwards, and release assets are not copied. The fork's row
 is inserted only after the copy and HEAD exist, so a row always names complete
 storage; a failed or killed copy leaves a prefix that the next fork or create
@@ -48,10 +51,9 @@ web commit, merge — goes through it; callers take `repoFor(ownerKey, repoName)
 
 - **Retry** sits directly above the network so the cache can never store a
   transient failure, and coalesced callers share one retried attempt.
-  `git-fs.ts` owns the app's single instance; never build a second.- **Cache** is an in-process LRU of raw bytes with coalescing, negative
-  results, listing caching, and `refAwareTtl`, which shortens `HEAD`, `refs/*`
-  and the `objects/` listings to 5s because a warm instance is never told
-  another instance pushed (see
+  `git-fs.ts` owns the app's single instance; never build a second.- **Cache** is a bounded in-process LRU of immutable object bytes (default
+  16 MiB raw, 4 MiB parsed results), with coalescing. Mutable refs/HEAD live in
+  RepoStore, and object listings are not cached (see
   [performance.md](/docs/internals/performance#caching-tiers-front-to-back)).
 - **GitFs** registers each gitdir with `absentFiles: ["packed-refs",
   "shallow"]` — nothing here writes either, so isomorphic-git's per-command

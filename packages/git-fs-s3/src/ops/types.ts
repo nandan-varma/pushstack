@@ -1,4 +1,5 @@
 import type git from "isomorphic-git";
+import type { RefStore } from "../ref-store.js";
 
 /** The fs shape isomorphic-git accepts, derived from its own signatures. */
 export type IsoGitFs = Parameters<typeof git.readTree>[0]["fs"];
@@ -13,6 +14,8 @@ export interface Repo {
 	gitdir: string;
 	/** isomorphic-git's shared parse cache — strongly recommended per repo. */
 	cache?: object;
+	/** Ref/HEAD and publish state boundary when refs live in a Durable Object. */
+	refStore?: RefStore;
 }
 
 /**

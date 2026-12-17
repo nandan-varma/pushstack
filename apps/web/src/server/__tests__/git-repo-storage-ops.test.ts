@@ -34,8 +34,6 @@ vi.mock("../perf-log", () => ({
 
 import { invalidateRepoCache } from "git-edge";
 import { resultKeyPrefixes } from "git-fs-s3/ops";
-import { db } from "#/db";
-import { repoLocks } from "#/db/app-schema";
 import { invalidateResultCache } from "../git-cache";
 import { listRepoStorage, putStorageObject } from "../git-fs";
 import {
@@ -51,19 +49,6 @@ import {
 
 const mockInvalidateObjectCache = vi.mocked(invalidateResultCache);
 const mockInvalidateRepoGitCache = vi.mocked(invalidateRepoCache);
-
-const lease = (repoKey: string) =>
-	db.query.repoLocks.findFirst({
-		where: { repoKey: repoKey },
-	});
-const plantLease = (repoKey: string, holder: string, expiresAt: number) =>
-	db
-		.insert(repoLocks)
-		.values({ repoKey, holder, expiresAt: new Date(expiresAt) });
-
-beforeEach(async () => {
-	await db.delete(repoLocks);
-});
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
@@ -174,72 +159,60 @@ describe("withRepositoryLock", () => {
 		expect(results.sort()).toEqual(["1", "2", "3"]);
 	});
 
-	it("cleans up the lock entry after the last call completes", async () => {
+	it("releases the DO lock so a following call runs", async () => {
 		await withRepositoryLock("owner", "repo", async () => "done");
 
-		expect(await lease("owner/repo")).toBeUndefined();
-
 		const result = await withRepositoryLock("owner", "repo", async () => "ok");
 		expect(result).toBe("ok");
 	});
 
-	it("takes over a lease that already expired instead of waiting out the poll timeout", async () => {
-		await plantLease("owner/repo", "stale-holder", Date.now() - 1000);
-
-		const result = await withRepositoryLock("owner", "repo", async () => "ok");
-		expect(result).toBe("ok");
-	});
-
-	it("times out waiting for a lease that never expires", async () => {
+	it("does not let a waiter in while the DO lock is held", async () => {
 		vi.useFakeTimers();
-		await plantLease("owner/repo", "other-holder", Date.now() + 10 * 60_000);
-
-		const attempt = withRepositoryLock("owner", "repo", async () => "ok");
-		const assertion = expect(attempt).rejects.toThrow(
-			"Timed out waiting for the lock",
-		);
-		await vi.advanceTimersByTimeAsync(70_000);
-		await assertion;
-	});
-});
-
-describe("withRepositoryLock — lease renewal", () => {
-	afterEach(() => {
-		vi.useRealTimers();
-	});
-
-	it("keeps renewing the lease, so a long critical section isn't taken over", async () => {
-		vi.useFakeTimers();
-		let release: () => void = () => {};
-		const long = withRepositoryLock("o", "long", async () => {
-			await new Promise<void>((resolve) => {
-				release = resolve;
+		try {
+			let release: () => void = () => {};
+			const held = withRepositoryLock("owner", "repo", async () => {
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return "held";
 			});
-			return "done";
-		});
-		await vi.advanceTimersByTimeAsync(0);
-		const held = await lease("o/long");
-		expect(held).toBeDefined();
+			await vi.advanceTimersByTimeAsync(1);
+			let secondEntered = false;
+			const second = withRepositoryLock("owner", "repo", async () => {
+				secondEntered = true;
+				return "second";
+			});
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(secondEntered).toBe(false);
+			release();
+			await vi.advanceTimersByTimeAsync(2_000);
+			await expect(held).resolves.toBe("held");
+			await expect(second).resolves.toBe("second");
+			expect(secondEntered).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 
-		// Well past the 60s lease: the heartbeat must have pushed expiry out.
-		await vi.advanceTimersByTimeAsync(150_000);
-		const row = await lease("o/long");
-		expect(row?.holder).toBe(held?.holder);
-		expect(row?.expiresAt.getTime()).toBeGreaterThan(Date.now());
-
-		let competitorEntered = false;
-		const competitor = withRepositoryLock("o", "long", async () => {
-			competitorEntered = true;
-		});
-		await vi.advanceTimersByTimeAsync(5_000);
-		expect(competitorEntered).toBe(false);
-
-		release();
-		await vi.advanceTimersByTimeAsync(0);
-		await expect(long).resolves.toBe("done");
-		await vi.advanceTimersByTimeAsync(1_000);
-		await competitor;
-		expect(competitorEntered).toBe(true);
+	it("takes over the DO lock after its lease expires", async () => {
+		vi.useFakeTimers();
+		try {
+			let release: () => void = () => {};
+			const held = withRepositoryLock("owner", "repo", async () => {
+				await new Promise<void>((resolve) => {
+					release = resolve;
+				});
+				return "held";
+			});
+			await vi.advanceTimersByTimeAsync(1);
+			const second = withRepositoryLock("owner", "repo", async () => "second");
+			await vi.advanceTimersByTimeAsync(65_000);
+			await expect(second).resolves.toBe("second");
+			release();
+			await expect(held).resolves.toBe("held");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

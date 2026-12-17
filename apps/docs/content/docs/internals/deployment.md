@@ -20,6 +20,10 @@ and `limits.cpuMs = 30000`.
 - `src/server.ts` is the Worker entry. It wraps every request in a request-scoped
   Postgres pool over `env.HYPERDRIVE.connectionString` (`src/db/index.ts`),
   routes gist `.git` URLs, and applies the security/`X-Robots-Tag` headers.
+- `RepoStore` (`src/server/repo-store.ts`) is the per-repository SQLite Durable
+  Object exported from the Worker entry and declared in `cloudflare.config.ts`;
+  it owns refs/HEAD for the repository and wiki, the pack manifest, publish
+  fence, limits and maintenance state.
 - Non-string bindings live on `env` from `cloudflare:workers` (`HYPERDRIVE`,
   `STORAGE`, the rate-limit bindings); text and secret bindings are also
   populated in `process.env`. `EMAIL_MODE` is an explicit text binding

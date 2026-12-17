@@ -10,6 +10,7 @@ import {
 } from "../ops/branch.js";
 import type { Repo } from "../ops/types.js";
 import { storePack } from "../pack-write.js";
+import type { PublishLease } from "../ref-store.js";
 import { isSafeFullRefName } from "../refs.js";
 import { findInvalidTree } from "./fsck.js";
 import {
@@ -99,6 +100,10 @@ export async function ensureRepoInitialized(
 	repo: Repo,
 	defaultBranch: string,
 ): Promise<void> {
+	if (repo.refStore) {
+		await repo.refStore.init(defaultBranch);
+		return;
+	}
 	const fsp = rawFs(repo);
 	try {
 		await fsp.stat(`${repo.gitdir}/HEAD`);
@@ -487,6 +492,41 @@ export async function applyReceivePack(
 	hooks?: HttpHooks,
 ): Promise<ApplyReceivePackResult> {
 	await ensureRepoInitialized(repo, options.defaultBranch);
+	const refStore = repo.refStore;
+	if (!refStore) {
+		return applyReceivePackAfterInit(repo, parsed, options, hooks);
+	}
+	let lease: PublishLease;
+	try {
+		lease = await refStore.beginPublish();
+	} catch (error) {
+		const reason =
+			error instanceof Error ? error.message : "repository is busy";
+		return {
+			results: parsed.refUpdates.map(({ refName }) => ({
+				refName,
+				ok: false,
+				reason,
+			})),
+			stalePackPaths: [],
+		};
+	}
+	try {
+		return await applyReceivePackAfterInit(repo, parsed, options, hooks, lease);
+	} finally {
+		// No-op after a successful commit cleared the holder; releases the fence
+		// on every early rejection or thrown error.
+		await refStore.abortPublish(lease.token).catch(() => {});
+	}
+}
+
+async function applyReceivePackAfterInit(
+	repo: Repo,
+	parsed: { refUpdates: RefUpdateCommand[]; packData: Uint8Array },
+	options: ApplyReceivePackOptions,
+	hooks?: HttpHooks,
+	lease?: PublishLease,
+): Promise<ApplyReceivePackResult> {
 	const fsp = rawFs(repo);
 	const packDir = `${repo.gitdir}/objects/pack`;
 	// Null when the listing failed for a reason other than the directory being
@@ -613,7 +653,35 @@ export async function applyReceivePack(
 		}
 	}
 
-	const applied = await applyRefUpdates(repo, acceptedUpdates, hooks, refNames);
+	let applied: RefUpdateResult[];
+	if (repo.refStore && lease) {
+		if (acceptedUpdates.length === 0) {
+			applied = [];
+		} else {
+			const commit = await repo.refStore.commitPublish({
+				token: lease.token,
+				snapshotGeneration: lease.snapshotGeneration,
+				updates: acceptedUpdates.map(({ refName, oldOid, newOid }) => ({
+					refName,
+					oldOid,
+					newOid,
+				})),
+				...(incomingPacked && incomingPackPaths?.[0]
+					? {
+							pack: {
+								sha: incomingPacked.base,
+								key: incomingPackPaths[0],
+								size: incomingPacked.pack.byteLength,
+								objectCount: incomingOids.size,
+							},
+						}
+					: {}),
+			});
+			applied = commit.results;
+		}
+	} else {
+		applied = await applyRefUpdates(repo, acceptedUpdates, hooks, refNames);
+	}
 	const appliedByRef = new Map(applied.map((entry) => [entry.refName, entry]));
 	const results = parsed.refUpdates.map(({ refName }) => {
 		const veto = vetoed.get(refName);

@@ -22,7 +22,7 @@ const users = await createUsers("alice", "bob");
 const { asToken, call, mintToken, patch, post } = await import(
 	"../../test/api-client"
 );
-const { gitFs } = await import("../git-fs");
+const { repoFor } = await import("../git-repo");
 const { getRepoWikiGitStorageRoot } = await import("../git-storage-naming");
 const { findRepositoryByName } = await import("../repository-lookup");
 const { forkRepositoryForOwner } = await import("../repository-fork");
@@ -36,10 +36,20 @@ beforeAll(async () => {
 	alice = await mintToken(users.alice, ["repo:write"]);
 });
 
+function wikiPromises(owner: string, repo: string) {
+	return (
+		repoFor(owner, repo, "wiki").fs as unknown as {
+			promises: {
+				readFile(path: string, encoding?: string): Promise<unknown>;
+			};
+		}
+	).promises;
+}
+
 async function wikiHead(owner: string, repo: string): Promise<string | null> {
 	try {
 		return String(
-			await gitFs.promises.readFile(
+			await wikiPromises(owner, repo).readFile(
 				`${getRepoWikiGitStorageRoot(owner, repo)}/HEAD`,
 				"utf8",
 			),
@@ -58,7 +68,7 @@ describe("ensureWikiRepository", () => {
 
 		// A branch ref does not exist yet: cloning is an empty repository.
 		await expect(
-			gitFs.promises.readFile(
+			wikiPromises("alice", "pub").readFile(
 				`${getRepoWikiGitStorageRoot("alice", "pub")}/refs/heads/master`,
 			),
 		).rejects.toMatchObject({ code: "ENOENT" });
