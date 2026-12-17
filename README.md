@@ -8,7 +8,7 @@ at [git.nandan.fyi](https://git.nandan.fyi) hosts this project's own
 
 ## Run it locally
 
-Node 24 (`.node-version`) and pnpm 12.14.0 (`packageManager`).
+Node 26 (`.node-version`) and pnpm 12.14.0 (`packageManager`).
 
 ```bash
 npm install --global pnpm@12.14.0
