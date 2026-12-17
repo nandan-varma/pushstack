@@ -40,7 +40,6 @@ import {
 	prefetchGistPacks,
 } from "./git-fs";
 import { afterRepositoryPush, httpHooks as hooks, repoFor } from "./git-repo";
-import { withRepositoryLock } from "./git-repo-lock";
 import { GIST_ID_RE, ownerKeyOf, type RepoKind } from "./git-storage-naming";
 import { logError, logWarn, perfContext } from "./perf-log";
 import { recordHeadBranchDeleted } from "./pull-request-store";
@@ -182,7 +181,7 @@ async function receivePack(
 	const repoId = repository.id;
 	const pusherId = auth.userId;
 	const parsed = parseReceivePackBody(body);
-	const outcome = await withRepositoryLock(ownerKey, repoName, async () => {
+	const outcome = await (async () => {
 		const result = await applyReceivePack(
 			repoFor(ownerKey, repoName, kind),
 			parsed,
@@ -240,7 +239,7 @@ async function receivePack(
 			}
 		}
 		return result;
-	});
+	})();
 	// The response does not wait for the deliveries; a failure is logged and
 	// never fails the push.
 	if (kind === "repo" && !outcome.unpackError) {

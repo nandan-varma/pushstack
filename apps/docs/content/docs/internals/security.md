@@ -80,7 +80,7 @@ The raw-content endpoint reads the size from the pack entry and refuses anything
 
 ## Caps are checked under a lease
 
-Per-repository caps (labels, milestones, releases, collaborators) are a count followed by an insert, so concurrent creates can all read the same count and overshoot. Each create takes a short lease in `repo_locks` under `caps/<repoId>/lock` and checks and inserts inside it. That is the lease row git writes use, in a separate key namespace, so a label create never waits for a push. Failing to take the lease within 65 seconds fails the create; a killed process's lease lapses after 60 seconds. The guarantee is mutual exclusion per repository, not per cap, at two extra queries per create.
+Per-repository caps (labels, milestones, releases, collaborators) are a count followed by an insert, so concurrent creates could all read the same count and overshoot. Each create runs in a Postgres transaction holding `pg_advisory_xact_lock(hashtext('caps/<repoId>/lock'))`, so the check and insert serialize and the lock releases on commit/rollback; no cross-request lease row is involved.
 
 ## Revoking access takes effect immediately
 

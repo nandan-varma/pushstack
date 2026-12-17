@@ -6,6 +6,7 @@
  */
 import { getRepoCache, invalidateRepoCache } from "git-edge";
 import {
+	createRefGitFs,
 	GitInvalidRequestError,
 	getObjectSizes,
 	isSafeTreePath,
@@ -35,6 +36,7 @@ import {
 } from "#/lib/limits";
 import { invalidateResultCache, opsHooksWith } from "./git-cache";
 import { gitFs, prefetchGistPacks, registerGistGitdir } from "./git-fs";
+import { gistRefStore, initGistRefState } from "./git-ref-store";
 import { withGistLock } from "./git-repo-lock";
 import { getGistGitStorageRoot } from "./git-storage-naming";
 import type { CommitAuthorInput } from "./git-write";
@@ -50,10 +52,13 @@ const GIST_COMMIT_MESSAGE = "";
 
 /** The `Repo` every git call for a gist uses; see `repoFor` in `git-repo.ts`. */
 export function gistRepoFor(id: string): Repo {
+	const gitdir = registerGistGitdir(id);
+	const refStore = gistRefStore(id);
 	return {
-		fs: gitFs,
-		gitdir: registerGistGitdir(id),
+		fs: createRefGitFs(gitFs, gitdir, refStore),
+		gitdir,
 		cache: getRepoCache("gists", id),
+		refStore,
 	};
 }
 
@@ -62,12 +67,7 @@ export function gistOpsHooks(id: string): OpsHooks {
 }
 
 export function initGistRepo(id: string): Promise<void> {
-	return git.init({
-		fs: gitFs,
-		dir: getGistGitStorageRoot(id),
-		defaultBranch: GIST_BRANCH,
-		bare: true,
-	});
+	return initGistRefState(id, GIST_BRANCH);
 }
 
 export interface GistFileInput {

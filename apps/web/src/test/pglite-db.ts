@@ -6,6 +6,7 @@
  * `vi.mock("#/db", …)` factory:
  *   vi.mock("#/db", async () => ({ db: await (await import("<relative path to src/test/pglite-db>")).createTestDb() }));
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { relations } from "#/db/relations";
@@ -20,9 +21,31 @@ export async function createTestDb(options?: {
 }) {
 	template ??= loadTestTemplate().then((bytes) => new Blob([bytes]));
 	const onQuery = options?.onQuery;
-	return drizzle({
+	const base = drizzle({
 		client: new PGlite({ loadDataDir: await template }),
 		relations,
 		...(onQuery && { logger: { logQuery: (query: string) => onQuery(query) } }),
+	});
+	// Mirror the production db proxy's transaction context: code inside a
+	// db.transaction callback keeps using the module-level db import, which
+	// must resolve to the transaction's connection (PGlite deadlocks on a
+	// nested query through the base connection).
+	const transactionDb = new AsyncLocalStorage<typeof base>();
+	return new Proxy(base, {
+		get(target, property) {
+			if (property === "transaction") {
+				return (callback: (tx: unknown) => unknown, config?: unknown) =>
+					target.transaction(
+						async (tx) =>
+							transactionDb.run(tx as unknown as typeof base, () =>
+								callback(tx),
+							),
+						config as never,
+					);
+			}
+			const active = transactionDb.getStore() ?? target;
+			const value = Reflect.get(active, property, active);
+			return typeof value === "function" ? value.bind(active) : value;
+		},
 	});
 }

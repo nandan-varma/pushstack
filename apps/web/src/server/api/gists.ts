@@ -33,6 +33,7 @@ import {
 	updateGistRow,
 } from "../gist-store";
 import { deleteGistStorage } from "../git-fs";
+import { deleteGistRefState } from "../git-ref-store";
 import { withGistLock } from "../git-repo-lock";
 import { logError } from "../perf-log";
 import {
@@ -180,6 +181,7 @@ export async function createGistHandler(ctx: ApiContext) {
 		await initGistRepo(id);
 		await createGistFiles(id, files, identity);
 	} catch (error) {
+		await deleteGistRefState(id).catch(() => {});
 		await deleteGistStorage(id).catch((cleanup: unknown) =>
 			logError("gists", `Storage for ${id} was not removed`, cleanup),
 		);
@@ -197,6 +199,7 @@ export async function createGistHandler(ctx: ApiContext) {
 		if (!inserted) throw new Error("Gist missing after insert");
 		row = inserted;
 	} catch (error) {
+		await deleteGistRefState(id).catch(() => {});
 		await deleteGistStorage(id).catch((cleanup: unknown) =>
 			logError("gists", `Storage for ${id} was not removed`, cleanup),
 		);
@@ -298,6 +301,7 @@ export async function deleteGistHandler(ctx: ApiContext) {
 	const { row } = await writableGist(ctx, "gists/delete");
 	await withGistLock(row.id, async () => {
 		await deleteGistRow(row.id);
+		await deleteGistRefState(row.id).catch(() => {});
 		await deleteGistStorage(row.id).catch((error: unknown) =>
 			logError(
 				"gists",

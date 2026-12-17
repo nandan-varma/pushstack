@@ -6,23 +6,40 @@ const mockGit = vi.hoisted(() => ({
 		setConfig: vi.fn(),
 	},
 }));
-
 vi.mock("isomorphic-git", () => mockGit);
 
 const mockGitFs = vi.hoisted(() => ({ promises: {} }));
 const mockRegisterRepoGitdir = vi.hoisted(() =>
 	vi.fn((owner: string, repo: string) => `repos/${owner}/${repo}/git`),
 );
+const mockRepoRefStore = vi.hoisted(() => ({
+	init: vi.fn(),
+	snapshot: vi.fn(),
+}));
+const mockInitRepoRefState = vi.hoisted(() => vi.fn());
 vi.mock("../git-fs", () => ({
 	gitFs: mockGitFs,
 	registerRepoGitdir: mockRegisterRepoGitdir,
 	deleteRepoStorage: vi.fn(),
 	moveRepoStorage: vi.fn(),
 	prefetchAllPacks: vi.fn(),
+	forkRepoGitStorage: vi.fn(),
+	transferRepoStorage: vi.fn(),
+}));
+vi.mock("../git-ref-store", () => ({
+	repoRefStore: vi.fn(() => mockRepoRefStore),
+	initRepoRefState: mockInitRepoRefState,
+	deleteRepoRefState: vi.fn(),
+	forkRepoRefState: vi.fn(),
+	moveRepoRefState: vi.fn(),
+	transferRepoRefState: vi.fn(),
+}));
+vi.mock("git-fs-s3", async (importOriginal) => ({
+	...(await importOriginal<typeof import("git-fs-s3")>()),
+	createRefGitFs: vi.fn((base: unknown) => base),
 }));
 
 const GitManager = await import("../git-repo");
-const git = mockGit.default;
 
 describe("git-repo", () => {
 	beforeEach(() => {
@@ -30,21 +47,20 @@ describe("git-repo", () => {
 	});
 
 	describe("repoFor", () => {
-		it("returns gitFs, the registered gitdir, and a shared per-repo cache", () => {
+		it("returns gitFs wrapped with the repo RefStore, the registered gitdir, and a shared per-repo cache", () => {
 			const options = GitManager.repoFor("alice", "blog");
 			expect(options.fs).toBe(mockGitFs);
+			expect(options.refStore).toBe(mockRepoRefStore);
 			expect(options.gitdir).toBe("repos/alice/blog/git");
 			expect(mockRegisterRepoGitdir).toHaveBeenCalledWith(
 				"alice",
 				"blog",
 				"repo",
 			);
-			// Same cache object across calls: isomorphic-git's parsed pack
-			// indexes survive between operations on one repo.
 			expect(GitManager.repoFor("alice", "blog").cache).toBe(options.cache);
 		});
 
-		it("gives the wiki its own gitdir and cache", () => {
+		it("gives the wiki its own gitdir, cache and wiki ref kind", () => {
 			const options = GitManager.repoFor("alice", "blog", "wiki");
 			expect(options.gitdir).toBe("repos/alice/blog/git");
 			expect(mockRegisterRepoGitdir).toHaveBeenCalledWith(
@@ -69,23 +85,25 @@ describe("git-repo", () => {
 	});
 
 	describe("initBareRepo", () => {
-		it("initializes a bare repository in object storage", async () => {
-			git.init.mockResolvedValue(undefined);
-
+		it("initializes refs/HEAD in the RepoStore Durable Object", async () => {
 			await GitManager.initBareRepo("u123", "test-repo", "main");
-
-			expect(git.init).toHaveBeenCalledWith({
-				fs: mockGitFs,
-				dir: "repos/u123/test-repo/git",
-				defaultBranch: "main",
-				bare: true,
-			});
+			expect(mockInitRepoRefState).toHaveBeenCalledWith(
+				"u123",
+				"test-repo",
+				"main",
+				"repo",
+			);
+			expect(mockGit.default.init).not.toHaveBeenCalled();
 		});
 
-		it("does not call git.setConfig", async () => {
-			git.init.mockResolvedValue(undefined);
-			await GitManager.initBareRepo("u123", "test-repo", "main");
-			expect(git.setConfig).not.toHaveBeenCalled();
+		it("supports wiki kind", async () => {
+			await GitManager.initBareRepo("u123", "test-repo", "master", "wiki");
+			expect(mockInitRepoRefState).toHaveBeenCalledWith(
+				"u123",
+				"test-repo",
+				"master",
+				"wiki",
+			);
 		});
 	});
 });

@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { bindings, defineConfig } from "cf/config";
+import { bindings, defineConfig, exports } from "cf/config";
 import * as entrypoint from "./src/server.ts" with { type: "cf-worker" };
 
 interface RateLimitPolicy {
@@ -45,6 +45,7 @@ export default defineConfig(({ mode }) => {
 			domains: production ? ["git.nandan.fyi"] : [],
 			observability: { enabled: true },
 			limits: { cpuMs: 30_000 },
+			exports: { RepoStore: exports.durableObject({ storage: "sqlite" }) },
 			env: {
 				HYPERDRIVE: bindings.hyperdrive({
 					id: "80e403e77bff48d1a4775b78dc67b1bf",

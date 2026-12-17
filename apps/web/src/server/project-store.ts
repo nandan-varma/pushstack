@@ -35,6 +35,7 @@ import {
 	projectV2SingleSelectOptions,
 	repositories,
 } from "#/db/app-schema";
+import { withDatabaseLock } from "#/db/lock";
 import { user } from "#/db/schema";
 import {
 	MAX_BODY_CHARS,
@@ -53,7 +54,6 @@ import {
 import { parseProjectFilter } from "#/lib/project-filter";
 import { isUniqueViolation } from "./db-errors";
 import { containing } from "./db-filters";
-import { withLockKey } from "./git-repo-lock";
 import { canReadRepo, readableForViewer } from "./repo-access";
 
 /**
@@ -222,7 +222,7 @@ export async function createProjectForUser(
 			`A project description is at most ${MAX_PROJECT_DESCRIPTION_CHARS} characters`,
 		);
 	const readme = input.readme || null;
-	return withLockKey(`caps/projects/${ownerId}`, async () => {
+	return withDatabaseLock(`caps/projects/${ownerId}`, async () => {
 		if ((await countProjects(ownerId)) >= MAX_PROJECTS_PER_USER) {
 			throw new ProjectValidationError(
 				`A user holds at most ${MAX_PROJECTS_PER_USER} projects`,

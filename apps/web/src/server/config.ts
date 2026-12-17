@@ -10,7 +10,10 @@ export function positiveInt(name: string, fallback: number): number {
 }
 
 /** Budget for the git object cache; the parsed-result cache gets a quarter. */
-export const GIT_CACHE_MAX_BYTES = positiveInt("GIT_CACHE_MAX_SIZE", 1024 ** 3);
+export const GIT_CACHE_MAX_BYTES = positiveInt(
+	"GIT_CACHE_MAX_SIZE",
+	16 * 1024 * 1024,
+);
 
 /** TTL for immutable cache entries (mutable refs/listings use 5s). */
 export const GIT_CACHE_TTL_MS = positiveInt("GIT_CACHE_TTL", 3600) * 1000;

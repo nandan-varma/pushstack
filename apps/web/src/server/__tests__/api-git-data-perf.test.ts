@@ -3,7 +3,9 @@
  *
  * Listing endpoints must not cost one storage read per entry: sizes come from
  * batched pack reads. Pinned by counting the storage calls in the request's
- * perf tree.
+ * perf tree. Object listings are not cached (immutable bytes only), so the
+ * ceiling allows the extra pack-directory LIST calls while still rejecting a
+ * per-entry cost.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -58,7 +60,7 @@ describe("listing cost", () => {
 		expect(dir.body).toHaveLength(FILES);
 		const f3 = dir.body.find((e: { name: string }) => e.name === "f3.txt");
 		expect(f3.size).toBe("file 3\n".length * 4);
-		expect(calls).toBeLessThanOrEqual(4);
+		expect(calls).toBeLessThanOrEqual(8);
 	});
 
 	it("lists a recursive tree's sizes in a bounded number of storage calls", async () => {
@@ -69,6 +71,6 @@ describe("listing cost", () => {
 		const calls = lastStorageCalls();
 		console.log(`[storage calls] recursive tree (${FILES} files): ${calls}`);
 		expect(tree.body.tree).toHaveLength(FILES + 1);
-		expect(calls).toBeLessThanOrEqual(4);
+		expect(calls).toBeLessThanOrEqual(8);
 	});
 });

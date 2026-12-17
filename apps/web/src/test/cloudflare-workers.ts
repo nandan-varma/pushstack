@@ -104,3 +104,101 @@ export function waitUntil(task: Promise<unknown>): unknown {
 export function setWaitUntilHandler(handler: WaitUntilHandler | null): void {
 	waitUntilHandler = handler;
 }
+
+/** Minimal DurableObject base for Node/Vitest imports of DO classes. */
+export class DurableObject {
+	constructor(
+		protected ctx: unknown,
+		protected env: unknown,
+	) {}
+}
+
+interface NodeRepoStoreStub {
+	[k: string]: (...args: unknown[]) => Promise<unknown>;
+}
+
+const nodeRepoStores = new Map<string, NodeRepoStoreStub>();
+
+async function createNodeSqlStorage() {
+	const { DatabaseSync } = await import("node:sqlite");
+	const db = new DatabaseSync(":memory:");
+	let alarmAt: number | null = null;
+	return {
+		sql: {
+			exec(query: string, ...bindings: unknown[]) {
+				const statement = db.prepare(query);
+				if (/^\s*(select|pragma|with)\b/i.test(query)) {
+					const rows = statement.all(
+						...(bindings as Array<
+							string | number | null | bigint | Uint8Array
+						>),
+					);
+					return { toArray: () => rows as never[] };
+				}
+				statement.run(
+					...(bindings as Array<string | number | null | bigint | Uint8Array>),
+				);
+				return { toArray: () => [] };
+			},
+		},
+		transactionSync<T>(fn: () => T): T {
+			db.exec("BEGIN");
+			try {
+				const result = fn();
+				db.exec("COMMIT");
+				return result;
+			} catch (error) {
+				db.exec("ROLLBACK");
+				throw error;
+			}
+		},
+		setAlarm(time: number | Date): Promise<void> {
+			alarmAt = time instanceof Date ? time.getTime() : time;
+			return Promise.resolve();
+		},
+		getAlarm(): Promise<number | null> {
+			return Promise.resolve(alarmAt);
+		},
+		deleteAlarm(): Promise<void> {
+			alarmAt = null;
+			return Promise.resolve();
+		},
+	};
+}
+
+function getNodeRepoStore(name: string): NodeRepoStoreStub {
+	const existing = nodeRepoStores.get(name);
+	if (existing) return existing;
+	const corePromise = (async () => {
+		const storage = await createNodeSqlStorage();
+		const { RepoStoreCore } = await import("../server/repo-store-core");
+		return new RepoStoreCore(storage);
+	})();
+	const stub: NodeRepoStoreStub = new Proxy(
+		{},
+		{
+			get:
+				(_target, property: string) =>
+				(...args: unknown[]) =>
+					corePromise.then((core) =>
+						(
+							core as unknown as Record<
+								string,
+								(...a: unknown[]) => Promise<unknown>
+							>
+						)[property]!(...args),
+					),
+		},
+	);
+	nodeRepoStores.set(name, stub);
+	return stub;
+}
+
+/** Node stand-in for the configured exports.RepoStore namespace. */
+export const exports = {
+	RepoStore: {
+		getByName(name: string): NodeRepoStoreStub {
+			return getNodeRepoStore(name);
+		},
+	},
+};
