@@ -24,6 +24,9 @@ and `limits.cpuMs = 30000`.
   `STORAGE`, the rate-limit bindings); text and secret bindings are also
   populated in `process.env`. `EMAIL_MODE` is an explicit text binding
   (`send` in production, `log` elsewhere); an unset or unknown value throws.
+  Non-production modes have no fallbacks for `BETTER_AUTH_URL` or
+  `RESEND_EMAIL_FROM`: both must be set in the environment (production uses
+  `https://git.nandan.fyi` and `pushstack@nandanvarma.com`).
 - `vitest.config.ts` stays a separate Node Vitest config and aliases
   `cloudflare:workers` to `src/test/cloudflare-workers.ts`; the smoke/perf
   Vitest configs use the same alias.
@@ -38,9 +41,9 @@ to `.cloudflare/output/v1`. Check a Worker change locally with
 `pnpm exec cf build` and `pnpm exec cf deploy --dry-run`; never deploy from a
 worker branch.
 
-`pnpm dev` runs the Vite dev server in workerd; it needs a local Hyperdrive
-connection string (`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`)
-and the secret bindings in the environment. `pnpm dev:local` instead runs Vite
+`pnpm dev` / `vite preview` run in workerd; they need a local Hyperdrive
+connection string (`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`,
+see `.env.example`) and the secret/text bindings in the environment. `pnpm dev:local` instead runs Vite
 in Node (the Cloudflare plugin is skipped only for that serve path) on pglite
 plus on-disk git under `.pushstack-local/`, with email printed to the log,
 because Workers' virtual filesystem is per-request memory. Both paths use the

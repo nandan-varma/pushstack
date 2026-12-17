@@ -1,12 +1,17 @@
 import { env } from "cloudflare:workers";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { isPerfLogEnabled } from "#/lib/perf-log";
-import { perfNote } from "#/server/perf-log";
+import { logWarn, perfNote } from "#/server/perf-log";
 import { relations } from "./relations";
+import {
+	activeRequestScope,
+	finishRequestScope,
+	type RequestScope,
+	runWithRequestScope,
+} from "./request-scope";
 
 // SQL text (never parameters — they can carry user data) as notes in the
 // current request's perf tree; see src/server/perf-log.ts.
@@ -65,19 +70,22 @@ const metadataDb = drizzle({
 });
 
 const localDir = process.env.PUSHSTACK_LOCAL_DIR;
-const hasHyperdrive = Boolean((env as { HYPERDRIVE?: unknown }).HYPERDRIVE);
-const requestDb = new AsyncLocalStorage<PgDatabase>();
 let localDb: PgDatabase | undefined;
 let nodeDb: PgDatabase | undefined;
 
+interface DatabaseScope {
+	database: PgDatabase;
+	pool: Pool;
+}
+
 function activeDatabase(): PgDatabase {
-	const request = requestDb.getStore();
-	if (request) return request;
+	const scope = activeRequestScope<DatabaseScope>();
+	if (scope) return scope.state.database;
 	if (localDir) {
 		localDb ??= createLocalDb(localDir);
 		return localDb;
 	}
-	if (hasHyperdrive) {
+	if ((env as { HYPERDRIVE?: unknown }).HYPERDRIVE) {
 		throw new Error("Database accessed outside a Worker request context");
 	}
 	const databaseUrl = process.env.DATABASE_URL;
@@ -91,10 +99,13 @@ function activeDatabase(): PgDatabase {
 /**
  * Every Worker request gets its own pg pool over the Hyperdrive binding
  * (Workers cannot reuse sockets across requests; Hyperdrive pools upstream).
- * The exported `db` forwards every query to the database of the request that
- * is currently running, so module code and Better Auth keep one import.
+ * The pool closes after the handler completes and any after-response tasks
+ * queued for this request settle; those tasks keep running through waitUntil
+ * so a slow webhook delivery does not delay the response.
  */
-export function withRequestDatabase<T>(run: () => T): T {
+export async function withRequestDatabase<T>(
+	run: () => T | Promise<T>,
+): Promise<T> {
 	if (localDir) return run();
 	const connectionString = (
 		env as { HYPERDRIVE?: { connectionString?: string } }
@@ -103,7 +114,27 @@ export function withRequestDatabase<T>(run: () => T): T {
 		throw new Error("HYPERDRIVE binding is not configured");
 	}
 	const pool = new Pool({ connectionString, max: 5 });
-	return requestDb.run(createDb(pool), run);
+	const scope: RequestScope<DatabaseScope> = {
+		state: { database: createDb(pool), pool },
+		tasks: new Set(),
+		closed: false,
+		close: async () => {
+			try {
+				await pool.end();
+			} catch (error) {
+				logWarn("db", "Failed to close request database pool", error);
+			}
+		},
+	};
+	let result: T;
+	try {
+		result = await runWithRequestScope(scope, run);
+	} catch (error) {
+		await finishRequestScope(scope);
+		throw error;
+	}
+	await finishRequestScope(scope);
+	return result;
 }
 
 export const db = new Proxy(metadataDb, {

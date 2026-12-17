@@ -36,6 +36,7 @@ const env: NodeJS.ProcessEnv = {
 	PUSHSTACK_LOCAL_DIR: localDir,
 	BETTER_AUTH_URL: `http://localhost:${port}`,
 	EMAIL_MODE: "log",
+	RESEND_EMAIL_FROM: "pushstack@nandanvarma.com",
 	BETTER_AUTH_SECRET:
 		process.env.BETTER_AUTH_SECRET ||
 		"pushstack-local-dev-secret-not-for-production",

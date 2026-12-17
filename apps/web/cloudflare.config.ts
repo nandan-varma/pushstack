@@ -18,8 +18,24 @@ const RATE_LIMIT_POLICIES: Record<string, RateLimitPolicy> = JSON.parse(
 	),
 );
 
+function requiredEnv(name: string, mode: string | undefined): string {
+	const value = process.env[name]?.trim();
+	if (!value) {
+		throw new Error(
+			`${name} is required for mode "${mode ?? "default"}" (set it in the environment or .env)`,
+		);
+	}
+	return value;
+}
+
 export default defineConfig(({ mode }) => {
-	const production = mode === "production";
+	const production = mode === undefined || mode === "production";
+	const betterAuthUrl = production
+		? "https://git.nandan.fyi"
+		: requiredEnv("BETTER_AUTH_URL", mode);
+	const resendEmailFrom = production
+		? (process.env.RESEND_EMAIL_FROM ?? "pushstack@nandanvarma.com")
+		: requiredEnv("RESEND_EMAIL_FROM", mode);
 	return {
 		worker: {
 			name: "pushstack",
@@ -38,14 +54,8 @@ export default defineConfig(({ mode }) => {
 				}),
 				BETTER_AUTH_SECRET: bindings.secret(),
 				RESEND_API_KEY: bindings.secret(),
-				BETTER_AUTH_URL: bindings.text(
-					production
-						? "https://git.nandan.fyi"
-						: (process.env.BETTER_AUTH_URL ?? "http://localhost:3000"),
-				),
-				RESEND_EMAIL_FROM: bindings.text(
-					process.env.RESEND_EMAIL_FROM ?? "pushstack@nandanvarma.com",
-				),
+				BETTER_AUTH_URL: bindings.text(betterAuthUrl),
+				RESEND_EMAIL_FROM: bindings.text(resendEmailFrom),
 				EMAIL_MODE: bindings.text(production ? "send" : "log"),
 				...Object.fromEntries(
 					Object.values(RATE_LIMIT_POLICIES).map((policy) => [
