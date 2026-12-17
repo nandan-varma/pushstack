@@ -123,17 +123,9 @@ test("dependency policy allows only the documented temporary exceptions", () => 
 		ignored ? [...ignored[1].matchAll(/-\s+(\S+)/g)].map((m) => m[1]) : [],
 		["GHSA-fc5q-39xc-vjpf"],
 	);
-	// The only override allowed is the temporary Sentry glob pin, documented in
-	// apps/docs/content/docs/internals/security.md. Any other entry fails here.
-	const block = settings.match(/^overrides:\n((?:[ \t]+.*\n?)*)/m);
-	const keys = block
-		? [...block[1].matchAll(/^\s+"([^"]+)":/gm)].map((m) => m[1])
-		: [];
-	assert.deepEqual(keys, ["@sentry/bundler-plugins>glob"]);
-	assert.doesNotMatch(
-		settings.replace(/^overrides:\n(?:[ \t]+.*\n?)*/m, ""),
-		/^\s*overrides:/m,
-	);
+	// No overrides are allowed; advisories must be fixed upstream or in a
+	// direct dependency. Any override fails here.
+	assert.doesNotMatch(settings, /^\s*overrides:/m);
 });
 
 test("every external action is pinned to a commit SHA with a version comment", () => {
