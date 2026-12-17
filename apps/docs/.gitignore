@@ -1,0 +1,9 @@
+# wrangler files
+.wrangler
+.dev.vars*
+!.dev.vars.example
+.env*
+!.env.example
+.cloudflare/
+worker-configuration.d.ts
+node_modules/
