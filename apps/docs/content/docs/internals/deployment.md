@@ -72,4 +72,9 @@ for branches).
 
 ## Docs site
 
-`apps/docs` is deployed separately from the web Worker.
+The docs site is the Cloudflare Worker `pushstack-docs` at docs.git.nandan.fyi,
+configured by `apps/docs/cloudflare.config.ts`. Every docs page is prerendered
+at build time and served as a static asset; the Worker runs only for
+`/api/search` (pinned with `runWorkerFirst`), the `/` redirect, and misses such
+as 404s. Cloudflare Workers Builds builds from the repository root and deploys
+from `apps/docs` with `pnpm exec cf deploy --prebuilt`.
