@@ -11,7 +11,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 const queries = vi.hoisted(() => ({ count: 0 }));
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb({
+	db: await (await import("../../test/d1-db")).createTestDb({
 		onQuery: () => {
 			queries.count++;
 		},
@@ -499,6 +499,37 @@ describe("notifications", () => {
 		expect(await n.getUnreadNotificationCount()).toBe(0);
 		await expect(n.getNotifications({ data: {} })).rejects.toThrow(
 			"Unauthorized",
+		);
+	});
+
+	it("notifies a large watcher list without exceeding D1's parameter limit", async () => {
+		const { insertAll } = await import("#/db/bulk");
+		signIn(users.owner);
+		const repo = await repositories.createRepository({
+			data: { name: "fan-out" },
+		});
+		const watchers = Array.from({ length: 105 }, (_, index) => ({
+			id: `fanwatcher${index}`,
+			username: `fanwatcher${index}`,
+			name: `Watcher ${index}`,
+			email: `fanwatcher${index}@example.test`,
+		}));
+		await insertAll(userTable, watchers);
+		await insertAll(
+			schema.repositorySubscriptions,
+			watchers.map(({ id }) => ({
+				repoId: repo.id,
+				userId: id,
+				ignored: false,
+			})),
+		);
+		const issue = await openIssue(users.owner, "Fan-out", "", repo.id);
+		const recipients = await db
+			.select({ userId: schema.notifications.userId })
+			.from(schema.notifications)
+			.where(eq(schema.notifications.issueId, issue.id));
+		expect(recipients.map(({ userId }) => userId).sort()).toEqual(
+			watchers.map(({ id }) => id).sort(),
 		);
 	});
 

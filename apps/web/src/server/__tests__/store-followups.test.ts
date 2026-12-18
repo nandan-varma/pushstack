@@ -18,7 +18,7 @@ let failTimes = Number.POSITIVE_INFINITY;
 let failedQueries = 0;
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb({
+	db: await (await import("../../test/d1-db")).createTestDb({
 		onQuery: (query) => {
 			if (!failOn?.test(query) || failTimes === 0) return;
 			failTimes -= 1;

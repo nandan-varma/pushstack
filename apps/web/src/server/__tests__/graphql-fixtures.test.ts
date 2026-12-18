@@ -4,7 +4,7 @@
  * The GraphQL documents gh really sends (src/server/graphql/__fixtures__/gh,
  * captured from a pinned gh by `GH_CAPTURE_FIXTURES=1 pnpm smoke:git`):
  * every one is validated against our schema, so a field gh asks for that we
- * lack fails here, and every served one is executed against pglite data and
+ * lack fails here, and every served one is executed against D1 data and
  * checked to answer every field it selected.
  *
  * PENDING lists the captured commands whose domain is not served yet; each
@@ -31,7 +31,7 @@ import {
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

@@ -5,7 +5,7 @@
  * the 403 body, per-user vs per-IP keying, window rollover, fail-open, and
  * GET /rate_limit. The limiter is backed by Workers Rate Limiting bindings
  * (the Node shim enforces the same fixed-window contract); app data is still
- * the real dispatcher and git handler over pglite.
+ * the real dispatcher and git handler over D1.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -29,7 +29,7 @@ vi.mock("#/server/rate-limit-config", async (importOriginal) => {
 	};
 });
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

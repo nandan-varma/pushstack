@@ -7,8 +7,8 @@ description: "Cloudflare Workers runtime constraints that are easy to break."
 
 The `pushstack` Worker (`apps/web/cloudflare.config.ts`) builds through
 `@cloudflare/vite-plugin`. Its production configuration names `git.nandan.fyi`;
-staging is configured with the `pushstack-staging` R2 bucket and no custom domain. Cloudflare also provides
-Hyperdrive (Neon Postgres), Workers Rate Limiting bindings, R2 and Workers Logs.
+staging has its own domain, R2 bucket and D1 database. Cloudflare also provides
+Workers Rate Limiting bindings and Workers Logs.
 The deployment stays on the Workers Paid plan only: no Containers, always-on
 processes, Workers Cache or Sentry. Browser release uploads stay on the app
 origin (`connect-src 'self'`) and use the same `STORAGE` binding, in 8 MiB parts.
@@ -20,14 +20,13 @@ compatibility and `process.env` population are on by default, so there is no
 `nodejs_compat` flag), `global_fetch_strictly_public`, `observability.enabled`,
 and `limits.cpuMs = 30000`.
 
-- `src/server.ts` is the Worker entry. It wraps every request in a request-scoped
-  Postgres pool over `env.HYPERDRIVE.connectionString` (`src/db/index.ts`),
-  routes gist `.git` URLs, and applies the security/`X-Robots-Tag` headers.
+- `src/server.ts` is the Worker entry. It routes gist `.git` URLs and applies
+  the security/`X-Robots-Tag` headers.
 - `RepoStore` (`src/server/repo-store.ts`) is the per-repository SQLite Durable
   Object exported from the Worker entry and declared in `cloudflare.config.ts`;
   it owns refs/HEAD for the repository and wiki, the pack manifest, publish
   fence, limits and maintenance state.
-- Non-string bindings live on `env` from `cloudflare:workers` (`HYPERDRIVE`,
+- Non-string bindings live on `env` from `cloudflare:workers` (`DB`,
   `STORAGE`, the rate-limit bindings); text and secret bindings are also
   populated in `process.env`. `EMAIL_MODE` is an explicit text binding
   (`send` in production, `log` elsewhere); an unset or unknown value throws.
@@ -48,22 +47,11 @@ to `.cloudflare/output/v1`. Check a Worker change locally with
 `pnpm exec cf build` and `pnpm exec cf deploy --dry-run`; never deploy from a
 worker branch.
 
-`pnpm dev` / `vite preview` run in workerd; they need a local Hyperdrive
-connection string (`CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE`,
-see `.env.example`) and the secret/text bindings in the environment. `pnpm dev:local` instead runs Vite
-in Node (the Cloudflare plugin is skipped only for that serve path) on pglite
-plus on-disk git under `.pushstack-local/`, with email printed to the log,
-because Workers' virtual filesystem is per-request memory. Both paths use the
-same `src/server.ts` entry and `cloudflare:workers` binding surface (Node
-assigns `cloudflare:workers` to `src/test/cloudflare-workers.ts`).
-
-Schema changes reach the database only through `pnpm db:push`
-([database.md](/docs/internals/database)). A deploy that adds a table the code
-writes to must push the schema to the target database *first*; otherwise the
-first request fails against a missing relation.
-
-Environment variables are documented in `apps/web/.env.example`. `DATABASE_URL`
-is for local scripts, drizzle-kit and tests only — the Worker uses `HYPERDRIVE`.
+`pnpm dev` / `vite preview` run in workerd; apply the local D1 migrations
+before use and supply the bindings documented in `apps/web/.env.example`.
+`pnpm dev:local` instead runs Vite in Node with on-disk SQLite and Git under
+`.pushstack-local/`, and logs email. Both use the same Worker entry and D1
+driver. See [database migrations](/docs/internals/database) for deployment order.
 
 ## Crawler traffic
 

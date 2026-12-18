@@ -8,7 +8,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(
@@ -19,6 +19,7 @@ vi.mock(
 const { createUsers, signIn, signOut } = await import("../../test/app-harness");
 const { getUserProject, getUserProjects } = await import("../projects");
 const { db } = await import("#/db");
+const { insertAll } = await import("#/db/bulk");
 const { issues, repositories, projectV2Items, projectV2ItemFieldValues } =
 	await import("#/db/app-schema");
 const {
@@ -287,17 +288,23 @@ describe("projects larger than the client board budget", () => {
 			name: "Due",
 			dataType: "DATE",
 		});
-		const rows = await db
-			.insert(projectV2Items)
-			.values(
-				Array.from({ length: 501 }, (_, index) => ({
-					projectId,
-					draftTitle: `Task${String(index + 1).padStart(4, "0")}`,
-					updatedAt: new Date(Date.UTC(2020, 0, index + 1)),
-				})),
-			)
-			.returning({ id: projectV2Items.id });
-		await db.insert(projectV2ItemFieldValues).values(
+		const items = Array.from({ length: 501 }, (_, index) => ({
+			projectId,
+			draftTitle: `Task${String(index + 1).padStart(4, "0")}`,
+			updatedAt: new Date(Date.UTC(2020, 0, index + 1)),
+		}));
+		// D1 binds at most 100 parameters per statement.
+		const rows: { id: number }[] = [];
+		for (let i = 0; i < items.length; i += 20) {
+			rows.push(
+				...(await db
+					.insert(projectV2Items)
+					.values(items.slice(i, i + 20))
+					.returning({ id: projectV2Items.id })),
+			);
+		}
+		await insertAll(
+			projectV2ItemFieldValues,
 			rows.flatMap((row, index) => [
 				{ itemId: row.id, fieldId: points.id, valueNumber: 501 - index },
 				{

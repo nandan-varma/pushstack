@@ -1,3 +1,4 @@
+/** @vitest-environment node */
 import { createHash } from "node:crypto";
 import fs, { promises as nodeFs } from "node:fs";
 import nodeHttp, { createServer, type Server } from "node:http";
@@ -61,7 +62,7 @@ const ENV = vi.hoisted(() => {
 });
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 
 const { installTestR2 } = await import("../../test/cloudflare-workers");

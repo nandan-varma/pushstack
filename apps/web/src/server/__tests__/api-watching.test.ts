@@ -5,12 +5,12 @@
  * subscriptions, watchers, `subscribers_count`, the repositories a user
  * watches, followers and following, auto-watching on create, the
  * notifications watchers get, and that private repositories never leak.
- * The real dispatcher over pglite.
+ * The real dispatcher over D1.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

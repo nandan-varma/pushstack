@@ -1,14 +1,12 @@
 /** @vitest-environment node */
-import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { createTestDb } from "../../test/pglite-db";
+import { createTestDb } from "../../test/d1-db";
 import { repositories } from "../app-schema";
 import { user } from "../schema";
 
 describe("app timestamps", () => {
-	it("read back correctly when the database fills them under a non-UTC session", async () => {
+	it("read back correctly when SQLite fills the millisecond epoch defaults", async () => {
 		const db = await createTestDb();
-		await db.execute(sql`set timezone = 'America/Los_Angeles'`);
 		const now = new Date();
 		await db.insert(user).values({
 			id: "u1",

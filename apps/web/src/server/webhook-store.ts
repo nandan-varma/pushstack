@@ -3,7 +3,7 @@
  * hooks per event type in a repository. A secret is sealed here before it can
  * reach the database, so no caller of this module stores one in the clear.
  */
-import { and, asc, desc, eq, gte, lt, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { webhookDeliveries, webhooks } from "#/db/app-schema";
 import {
@@ -11,7 +11,6 @@ import {
 	MAX_WEBHOOK_DELIVERIES_PER_HOOK,
 	MAX_WEBHOOK_EVENTS,
 } from "#/lib/limits";
-import { withRepositoryCapacityLock } from "./repository-capacity";
 import { sealWebhookSecret } from "./webhook-secret";
 
 export type Webhook = typeof webhooks.$inferSelect;
@@ -66,22 +65,33 @@ export async function createWebhook(
 	input: WebhookInput,
 ): Promise<Webhook> {
 	assertEventCount(input.events);
-	return withRepositoryCapacityLock(repoId, async () => {
-		await assertEventCapacity(repoId, input.events, null);
-		const [row] = await db
-			.insert(webhooks)
-			.values({
-				repoId,
-				url: input.url,
-				contentType: input.contentType,
-				secretSealed: input.secret ? sealWebhookSecret(input.secret) : null,
-				events: input.events,
-				active: input.active,
-			})
-			.returning();
-		if (!row) throw new Error("Webhook insert returned no row");
-		return row;
-	});
+	const fullEvents = eventsAtCapacity(repoId, input.events, null);
+	const [[row], full] = await db.batch([
+		db
+			.insert(
+				webhooks,
+				"repoId",
+				"url",
+				"contentType",
+				"secretSealed",
+				"events",
+				"active",
+			)
+			.select(sql`
+				select ${repoId}, ${input.url}, ${input.contentType},
+					${input.secret ? sealWebhookSecret(input.secret) : null},
+					${JSON.stringify(input.events)}, ${Number(input.active)}
+				where not exists ${fullEvents}
+			`)
+			.returning(),
+		fullEvents,
+	]);
+	if (!row) {
+		if (full.length)
+			throw new WebhookEventLimitError(full.map(({ event }) => event));
+		throw new Error("Webhook insert returned no row");
+	}
+	return row;
 }
 
 export interface WebhookPatch {
@@ -98,21 +108,9 @@ export async function updateWebhook(
 	patch: WebhookPatch,
 ): Promise<Webhook> {
 	if (patch.events) assertEventCount(patch.events);
-	const write = () => updateWebhookRow(hook, patch);
-	// A patch that changes events has to re-check the per-event cap under the
-	// capacity lock, like a create.
-	if (!patch.events) return write();
-	return withRepositoryCapacityLock(hook.repoId, async () => {
-		await assertEventCapacity(hook.repoId, patch.events ?? [], hook.id);
-		return write();
-	});
-}
-
-async function updateWebhookRow(
-	hook: Webhook,
-	patch: WebhookPatch,
-): Promise<Webhook> {
-	const [row] = await db
+	const fullEvents =
+		patch.events && eventsAtCapacity(hook.repoId, patch.events, hook.id);
+	const write = db
 		.update(webhooks)
 		.set({
 			...(patch.url !== undefined && { url: patch.url }),
@@ -126,9 +124,21 @@ async function updateWebhookRow(
 			...(patch.active !== undefined && { active: patch.active }),
 			updatedAt: new Date(),
 		})
-		.where(eq(webhooks.id, hook.id))
+		.where(
+			and(
+				eq(webhooks.id, hook.id),
+				fullEvents ? sql`not exists ${fullEvents}` : undefined,
+			),
+		)
 		.returning();
-	if (!row) throw new Error("Webhook update returned no row");
+	const [[row], full] = fullEvents
+		? await db.batch([write, fullEvents])
+		: [await write, []];
+	if (!row) {
+		if (full.length)
+			throw new WebhookEventLimitError(full.map(({ event }) => event));
+		throw new Error("Webhook update returned no row");
+	}
 	return row;
 }
 
@@ -257,24 +267,20 @@ function assertEventCount(events: string[]): void {
  * repository may subscribe to one event type. `excludeId` is the hook being
  * updated, which does not count against itself.
  */
-async function assertEventCapacity(
+function eventsAtCapacity(
 	repoId: number,
 	events: string[],
 	excludeId: number | null,
-): Promise<void> {
-	const rows = await db
-		.select({ id: webhooks.id, events: webhooks.events })
-		.from(webhooks)
-		.where(eq(webhooks.repoId, repoId));
-	const taken = new Map<string, number>();
-	for (const row of rows) {
-		if (row.id === excludeId) continue;
-		for (const event of row.events) {
-			taken.set(event, (taken.get(event) ?? 0) + 1);
-		}
-	}
-	const full = [...new Set(events)].filter(
-		(event) => (taken.get(event) ?? 0) >= MAX_HOOKS_PER_EVENT,
-	);
-	if (full.length > 0) throw new WebhookEventLimitError(full);
+) {
+	return db
+		.select({ event: sql<string>`requested.value` })
+		.from(sql`json_each(${JSON.stringify([...new Set(events)])}) as requested`)
+		.where(sql`(
+			select count(*)
+			from ${webhooks}, json_each(${webhooks.events}) as subscribed
+			where ${webhooks.repoId} = ${repoId}
+				and ${excludeId === null ? sql`true` : sql`${webhooks.id} <> ${excludeId}`}
+				and subscribed.value = requested.value
+		) >= ${MAX_HOOKS_PER_EVENT}`)
+		.orderBy(sql`requested.key`);
 }

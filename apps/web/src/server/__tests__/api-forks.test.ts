@@ -1,14 +1,14 @@
 /**
  * @vitest-environment node
  *
- * `POST /repos/{owner}/{repo}/forks` (`gh repo fork`), end to end over pglite
+ * `POST /repos/{owner}/{repo}/forks` (`gh repo fork`), end to end over D1
  * and git-fs.ts's in-memory store. Each successful response is also checked
  * against its contract schema by the test client.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

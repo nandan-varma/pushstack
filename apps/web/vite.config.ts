@@ -11,9 +11,7 @@ const serverOnlyDirs = ["db", "server"].map(
 );
 
 export default defineConfig(({ command }) => {
-	// pnpm dev:local runs in Node against pglite and an on-disk git store;
-	// Workers' virtual filesystem is per-request memory, so the workerd plugin
-	// is skipped for that offline serve path only (never for builds).
+	// The offline Node server uses an on-disk SQLite database and Git store.
 	const localNode =
 		command === "serve" && Boolean(process.env.PUSHSTACK_LOCAL_DIR);
 	return {

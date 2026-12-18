@@ -62,8 +62,8 @@ export async function createOrganization(
 ): Promise<Organization> {
 	const value = createOrganizationInputSchema.parse(input);
 	try {
-		return await db.transaction(async (tx) => {
-			const [organization] = await tx
+		const [[organization]] = await db.batch([
+			db
 				.insert(organizations)
 				.values({
 					login: value.login,
@@ -74,15 +74,14 @@ export async function createOrganization(
 					email: value.email ?? null,
 					twitterUsername: value.twitterUsername ?? null,
 				})
-				.returning();
-			if (!organization) throw new Error("Organization insert returned no row");
-			await tx.insert(logins).values({
-				login: organization.login,
-				kind: "organization",
-				refId: String(organization.id),
-			});
-			return organization;
-		});
+				.returning(),
+			db.insert(logins, "login", "kind", "refId").select(sql`
+				select ${organizations.login}, 'organization', cast(${organizations.id} as text)
+				from ${organizations} where ${organizations.login} = ${value.login}
+			`),
+		]);
+		if (!organization) throw new Error("Organization insert returned no row");
+		return organization;
 	} catch (error) {
 		if (isUniqueViolation(error)) throw new OrganizationLoginTakenError();
 		throw error;

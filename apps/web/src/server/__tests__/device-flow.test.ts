@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  *
- * The device flow end to end against pglite: the two HTTP endpoints (called
+ * The device flow end to end against D1: the two HTTP endpoints (called
  * through their file routes, as the server runs them), the approval state,
  * and the token each approved poll issues.
  */
@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 
 const { db } = await import("#/db");

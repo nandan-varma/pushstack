@@ -8,7 +8,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(
@@ -46,7 +46,9 @@ describe("the login registry", () => {
 		await expect(loginTaken(users.alice.username)).resolves.toBe(true);
 		await expect(
 			addLogin({ login: "ACME", kind: "user", refId: "someone" }),
-		).rejects.toMatchObject({ cause: { code: "23505" } });
+		).rejects.toMatchObject({
+			cause: { message: expect.stringContaining("UNIQUE constraint failed") },
+		});
 	});
 
 	it("finds an organization by any case of its login", async () => {

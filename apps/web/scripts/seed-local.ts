@@ -1,70 +1,30 @@
 import { mkdirSync, readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
-import { pushSchema } from "drizzle-kit/api-postgres";
-import { drizzle } from "drizzle-orm/pglite";
 import * as appSchema from "../src/db/app-schema";
 import * as authSchema from "../src/db/schema";
+import { migrateLocalD1 } from "../src/test/d1-db";
+import { registerLocalRuntime } from "./local-runtime";
 
 const localDir = process.env.PUSHSTACK_LOCAL_DIR;
 const authUrl = new URL(process.env.BETTER_AUTH_URL ?? "http://localhost:3000");
 if (
 	!localDir ||
 	process.env.NODE_ENV === "production" ||
-	process.env.DATABASE_URL ||
 	authUrl.protocol !== "http:" ||
 	!["localhost", "127.0.0.1", "[::1]"].includes(authUrl.hostname)
 ) {
 	throw new Error("Demo data may only be created in an offline local database");
 }
 
-// PGlite has one owner at a time: schema setup closes before application helpers
-// open their client, and that client closes before the dev server starts.
 mkdirSync(localDir, { recursive: true });
-const client = new PGlite(path.join(localDir, "db"));
-try {
-	const { apply, hints } = await pushSchema(
-		{ ...authSchema, ...appSchema },
-		drizzle({ client }),
-	);
-	if (hints.length > 0) throw new Error(hints.join("\n"));
-	await apply();
-} finally {
-	await client.close();
-}
 
-// Application stores import Vite raw-text templates; the offline setup process
-// reads those same files without starting a second Vite server.
-const rawTextHooks = registerHooks({
-	resolve(specifier, context, nextResolve) {
-		if (specifier === "cloudflare:workers") {
-			return {
-				url: new URL("../src/test/cloudflare-workers.ts", import.meta.url).href,
-				shortCircuit: true,
-			};
-		}
-		return nextResolve(specifier, context);
-	},
-	load(url, context, nextLoad) {
-		if (url.startsWith("file:") && new URL(url).search === "?raw") {
-			return {
-				format: "module",
-				shortCircuit: true,
-				source: `export default ${JSON.stringify(readFileSync(fileURLToPath(url), "utf8"))}`,
-			};
-		}
-		return nextLoad(url, context);
-	},
-});
-
+await migrateLocalD1(localDir);
+const hooks = registerLocalRuntime();
 const { db } = await import("../src/db");
 try {
 	await seedDemo();
 } finally {
-	await (db as unknown as { $client: PGlite }).$client.close();
-	rawTextHooks.deregister();
+	hooks.deregister();
 }
 
 async function seedDemo() {

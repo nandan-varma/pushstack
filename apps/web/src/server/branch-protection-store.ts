@@ -4,7 +4,7 @@
  * name — GitHub's model, where a branch has exactly one rule — so the rules
  * are read oldest first and the first match wins.
  */
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "#/db";
 import {
 	branchProtectionRules,
@@ -14,6 +14,7 @@ import {
 	MAX_BRANCH_PROTECTION_PATTERN_CHARS,
 	MAX_BRANCH_PROTECTION_RULES_PER_REPO,
 } from "#/lib/limits";
+import { inJsonArray } from "./db-filters";
 
 export interface BranchProtectionStatusCheck {
 	context: string;
@@ -93,7 +94,7 @@ export async function listBranchProtections(
 		})
 		.from(branchProtectionStatusChecks)
 		.where(
-			inArray(
+			inJsonArray(
 				branchProtectionStatusChecks.ruleId,
 				rules.map((rule) => rule.id),
 			),
@@ -200,39 +201,64 @@ export async function writeBranchProtection(
 	write: BranchProtectionWrite,
 ): Promise<BranchProtection> {
 	const { statusChecks, ...fields } = write;
-	const existing = await findBranchProtectionRule(repoId, pattern);
-	if (!existing) {
-		const rules = await listBranchProtectionRules(repoId);
-		if (rules.length >= MAX_BRANCH_PROTECTION_RULES_PER_REPO) {
-			throw new BranchProtectionLimitError();
-		}
-	}
-	const values = { ...fields, updatedAt: new Date() };
-	const [rule] = await db
-		.insert(branchProtectionRules)
-		.values({ repoId, pattern, ...values })
-		.onConflictDoUpdate({
-			target: [branchProtectionRules.repoId, branchProtectionRules.pattern],
-			set: values,
-		})
-		.returning();
-	if (!rule) throw new Error("branch protection write returned no row");
-	await db
-		.delete(branchProtectionStatusChecks)
-		.where(eq(branchProtectionStatusChecks.ruleId, rule.id));
-	// GitHub disables the contexts with `required_status_checks`; keeping them
-	// would make a later re-enable silently require what was never resubmitted.
+	// Disabling required status checks also removes their contexts.
 	const contexts =
-		rule.requiredStatusChecksStrict === null ? [] : uniqueChecks(statusChecks);
-	if (contexts.length > 0) {
-		await db.insert(branchProtectionStatusChecks).values(
-			contexts.map((check) => ({
-				ruleId: rule.id,
-				context: check.context,
-				appId: check.appId,
-			})),
-		);
-	}
+		fields.requiredStatusChecksStrict === null
+			? []
+			: uniqueChecks(statusChecks);
+	const values = { ...fields, updatedAt: new Date() };
+	const identity = and(
+		eq(branchProtectionRules.repoId, repoId),
+		eq(branchProtectionRules.pattern, pattern),
+	);
+	const ruleId = db
+		.select({ id: branchProtectionRules.id })
+		.from(branchProtectionRules)
+		.where(identity);
+	const [[rule]] = await db.batch([
+		db
+			.insert(
+				branchProtectionRules,
+				"repoId",
+				"pattern",
+				"requiresPullRequest",
+				"requiredApprovingReviewCount",
+				"dismissStaleReviews",
+				"requireCodeOwnerReviews",
+				"requiredStatusChecksStrict",
+				"enforceAdmins",
+				"allowForcePushes",
+				"allowDeletions",
+				"updatedAt",
+			)
+			.select(sql`
+				select ${repoId}, ${pattern}, ${Number(values.requiresPullRequest)},
+					${values.requiredApprovingReviewCount}, ${Number(values.dismissStaleReviews)},
+					${Number(values.requireCodeOwnerReviews)},
+					${values.requiredStatusChecksStrict === null ? null : Number(values.requiredStatusChecksStrict)},
+					${Number(values.enforceAdmins)}, ${Number(values.allowForcePushes)},
+					${Number(values.allowDeletions)}, ${values.updatedAt.getTime()}
+				where exists ${ruleId} or (
+					select count(*) from ${branchProtectionRules} where ${branchProtectionRules.repoId} = ${repoId}
+				) < ${MAX_BRANCH_PROTECTION_RULES_PER_REPO}
+			`)
+			.onConflictDoUpdate({
+				target: [branchProtectionRules.repoId, branchProtectionRules.pattern],
+				set: values,
+			})
+			.returning(),
+		db
+			.delete(branchProtectionStatusChecks)
+			.where(sql`${branchProtectionStatusChecks.ruleId} = ${ruleId}`),
+		db
+			.insert(branchProtectionStatusChecks, "ruleId", "context", "appId")
+			.select(sql`
+				select ${branchProtectionRules.id}, value ->> 'context', value ->> 'appId'
+				from ${branchProtectionRules}, json_each(${JSON.stringify(contexts)})
+				where ${identity}
+			`),
+	]);
+	if (!rule) throw new BranchProtectionLimitError();
 	return { rule, statusChecks: contexts };
 }
 

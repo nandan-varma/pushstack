@@ -7,13 +7,14 @@
  * silently, and asking again is allowed. Plain server-only helpers behind the
  * server functions in `review-requests.ts` and the REST API.
  */
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "#/db";
 import {
 	pullRequestReviewRequests,
 	repositoryCollaborators,
 } from "#/db/app-schema";
 import { MAX_REVIEWERS_PER_REQUEST } from "#/lib/limits";
+import { inJsonArray } from "./db-filters";
 import { recordThreadActivity } from "./notification-store";
 import { type PublicUser, publicUserFields } from "./repository-lookup";
 import { recordTimelineEvent } from "./timeline-store";
@@ -37,7 +38,10 @@ export async function requestedReviewersByIssue(
 	if (issueIds.length === 0) return out;
 	const rows = await db.query.pullRequestReviewRequests.findMany({
 		columns: { issueId: true },
-		where: { issueId: { in: issueIds } },
+		where: {
+			// biome-ignore lint/correctness/noComponentHookFactories: Drizzle relational filter
+			RAW: (table) => inJsonArray(table.issueId, issueIds),
+		},
 		with: { user: publicUserFields },
 		orderBy: { createdAt: "asc", id: "asc" },
 	});
@@ -65,11 +69,14 @@ export async function listReviewerCandidates(
 	const users = await db.query.user.findMany({
 		...publicUserFields,
 		where: {
-			id: {
-				in: [repo.ownerId, ...collaborators.map((c) => c.userId)].filter(
-					(id): id is string => id !== null,
+			// biome-ignore lint/correctness/noComponentHookFactories: Drizzle relational filter
+			RAW: (table) =>
+				inJsonArray(
+					table.id,
+					[repo.ownerId, ...collaborators.map((c) => c.userId)].filter(
+						(id): id is string => id !== null,
+					),
 				),
-			},
 		},
 	});
 	return users.sort((a, b) => a.username.localeCompare(b.username));
@@ -163,7 +170,7 @@ export async function removeReviewRequests(
 		.where(
 			and(
 				eq(pullRequestReviewRequests.issueId, pr.id),
-				inArray(
+				inJsonArray(
 					pullRequestReviewRequests.userId,
 					found.map((u) => u.id),
 				),

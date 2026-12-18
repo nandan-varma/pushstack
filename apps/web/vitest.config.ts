@@ -18,13 +18,10 @@ export default defineConfig({
 		],
 	},
 	test: {
-		// Each behavior-test worker boots Postgres WASM; bound memory and startup contention.
 		maxWorkers: 2,
 		globalSetup: ["./src/test/global-setup.ts"],
 		environment: "jsdom",
-		// src/db requires a URL at import; nothing connects until a query runs.
 		env: {
-			DATABASE_URL: "postgresql://test@localhost/test",
 			EMAIL_MODE: "log",
 		},
 		setupFiles: ["./src/test/setup.ts"],

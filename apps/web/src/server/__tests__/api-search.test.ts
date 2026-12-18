@@ -2,7 +2,7 @@
  * @vitest-environment node
  *
  * `GET /search/repositories`, `GET /search/issues` and `GET /meta` over the real
- * dispatcher and pglite: what each query finds for an anonymous caller and for
+ * dispatcher and D1: what each query finds for an anonymous caller and for
  * readers, what it refuses (a 422 naming the qualifier, never a wider answer),
  * and the sort, order and page bounds.
  */
@@ -11,7 +11,7 @@ import pkg from "../../../package.json" with { type: "json" };
 
 const { queries } = vi.hoisted(() => ({ queries: [] as string[] }));
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb({
+	db: await (await import("../../test/d1-db")).createTestDb({
 		onQuery: (query) => queries.push(query),
 	}),
 }));
@@ -24,6 +24,7 @@ vi.mock(
 const { createUsers, signIn } = await import("../../test/app-harness");
 const { call, mintToken, patch, post } = await import("../../test/api-client");
 const files = await import("../files");
+const { searchRepositories } = await import("../search");
 
 const users = await createUsers("alice", "bob");
 let alice: string;
@@ -161,7 +162,7 @@ describe("GET /search/repositories", () => {
 		});
 	});
 
-	it("narrows by user: and is:, and ANDs topics and words", async () => {
+	it("narrows by user: and is:", async () => {
 		expect(
 			names((await call("/search/repositories?q=target+user:bob")).body),
 		).toEqual(["bob/bobs"]);
@@ -172,6 +173,39 @@ describe("GET /search/repositories", () => {
 			(await call("/search/repositories?q=is:public+user:alice")).body
 				.total_count,
 		).toBe(1);
+	});
+
+	it("matches exact topic values and requires every topic and search term", async () => {
+		const topics = await call("/repos/alice/proj/topics", {
+			...post(alice, { names: ["javascript", "testing"] }),
+			method: "PUT",
+		});
+		expect(topics.status).toBe(200);
+		expect(
+			names(
+				(
+					await call(
+						"/search/repositories?q=target+topic:javascript+topic:testing",
+					)
+				).body,
+			),
+		).toEqual(["alice/proj"]);
+		expect(
+			names(
+				(await call("/search/repositories?q=target+topic:java+topic:testing"))
+					.body,
+			),
+		).toEqual([]);
+		expect(
+			(
+				await searchRepositories({
+					data: { query: "PROJ topic:javascript topic:testing" },
+				})
+			).map(({ name }) => name),
+		).toEqual(["proj"]);
+		expect(
+			await searchRepositories({ data: { query: "wrong topic:javascript" } }),
+		).toEqual([]);
 	});
 
 	it("refuses qualifiers it does not serve with a 422 that names them", async () => {

@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  *
- * Source archives end to end over pglite and the in-memory store: the web
+ * Source archives end to end over D1 and the in-memory store: the web
  * `/archive/…` URLs stream a zip or tar.gz that the system `unzip` and `tar`
  * accept, the REST `zipball`/`tarball` routes redirect to them, private
  * repositories stay private, and refs are validated.
@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

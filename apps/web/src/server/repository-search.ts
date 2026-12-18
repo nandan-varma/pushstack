@@ -4,22 +4,12 @@
  * topics) and one page of rows with their totals. Shared by the REST
  * `/search/repositories` and the GraphQL `search`. Plain server-only module.
  */
-import {
-	and,
-	count,
-	desc,
-	eq,
-	ilike,
-	inArray,
-	or,
-	type SQL,
-	sql,
-} from "drizzle-orm";
+import { and, count, desc, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { repositories } from "#/db/app-schema";
 import { user } from "#/db/schema";
 import type { RepositorySearchQuery } from "#/lib/repository-search-query";
-import { containing } from "./db-filters";
+import { jsonArrayContains, likeContains } from "./db-filters";
 import { readableRepositoriesCondition } from "./repo-access";
 import {
 	type RepositoryRowWithOwner,
@@ -38,8 +28,8 @@ export function repositorySearchWhere(
 			: eq(repositories.visibility, "public"),
 		...query.terms.map((term) =>
 			or(
-				ilike(repositories.name, containing(term)),
-				ilike(repositories.description, containing(term)),
+				likeContains(repositories.name, term),
+				likeContains(repositories.description, term),
 			),
 		),
 		query.owner === undefined
@@ -54,9 +44,8 @@ export function repositorySearchWhere(
 		query.visibility === undefined
 			? undefined
 			: eq(repositories.visibility, query.visibility),
-		...query.topics.map(
-			(topic) =>
-				sql`${repositories.topics} @> ${JSON.stringify([topic])}::jsonb`,
+		...query.topics.map((topic) =>
+			jsonArrayContains(repositories.topics, topic),
 		),
 	) as SQL;
 }

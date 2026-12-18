@@ -4,8 +4,7 @@
  * caches); warm is the p50 of the following calls.
  *
  * Needs a local data dir with repositories in it (`pnpm dev:local` creates
- * one; push a repository first). Run with the dev server stopped, because
- * pglite allows one process at a time:
+ * one; push a repository first):
  *
  *   PUSHSTACK_LOCAL_DIR=.pushstack-local pnpm perf:git
  */

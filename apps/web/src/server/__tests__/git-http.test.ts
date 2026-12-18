@@ -2,7 +2,7 @@
  * @vitest-environment node
  *
  * git-http.ts: URL routing, the streamed body cap, and request handling
- * through serveGitRequest (real Postgres via pglite, in-memory git storage).
+ * through serveGitRequest (real D1, in-memory git storage).
  * Full clone/fetch/push flows are covered by git-user-lifecycle.test.ts and
  * the native-git smoke test.
  */
@@ -10,7 +10,7 @@ import { gzipSync } from "node:zlib";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

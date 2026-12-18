@@ -47,12 +47,11 @@ export default defineConfig(({ mode }) => {
 			limits: { cpuMs: 30_000 },
 			exports: { RepoStore: exports.durableObject({ storage: "sqlite" }) },
 			env: {
-				// Staging has its own database (pushstack_staging) behind its own
-				// Hyperdrive config, never production's.
-				HYPERDRIVE: bindings.hyperdrive({
+				DB: bindings.d1({
+					name: production ? "pushstack" : "pushstack-staging",
 					id: production
-						? "80e403e77bff48d1a4775b78dc67b1bf"
-						: "051855701c3c41239407dd80dc18fb7e",
+						? "42df7822-931d-4144-a968-5884e0144967"
+						: "4962a073-74f5-43b8-a5dd-f90dfbaf9995",
 				}),
 				STORAGE: bindings.r2({
 					name: production ? "pushstack" : "pushstack-staging",

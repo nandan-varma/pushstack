@@ -10,6 +10,7 @@ import { getGitBaseUrl } from "#/lib/git-utils";
 import { MAX_RELEASES_PER_REPOSITORY } from "#/lib/limits";
 import { createRef } from "./git-objects";
 import { getCommit, getCommitsBetween, getTags } from "./git-read";
+import { withRepositoryLock } from "./git-repo-lock";
 import { ownerKeyOf } from "./git-storage-naming";
 import { deleteReleaseAssetObjects } from "./release-assets";
 import {
@@ -22,10 +23,7 @@ import {
 	type ReleaseRow,
 	updateReleaseRow,
 } from "./release-store";
-import {
-	assertRepositoryCapacity,
-	withRepositoryCapacityLock,
-} from "./repository-capacity";
+import { assertRepositoryCapacity } from "./repository-capacity";
 
 /** The parts of a repository these functions read. */
 export interface ReleaseRepo {
@@ -91,10 +89,9 @@ export async function createRelease(
 	input: ReleaseInput,
 ): Promise<number> {
 	assertTagName(input.tagName);
-	// The cap is count-then-insert, so it holds the repository's capacity lock;
-	// `ensureTag` takes the separate git write lease for the tag, and this key
-	// is not that one, so the two cannot deadlock.
-	return withRepositoryCapacityLock(repo.id, async () => {
+	// Serialize the cap check, git tag creation and release insert. This lease
+	// is distinct from the git write lease acquired by ensureTag.
+	return withRepositoryLock("@releases", String(repo.id), async () => {
 		assertRepositoryCapacity(
 			await countReleases(repo.id, true),
 			MAX_RELEASES_PER_REPOSITORY,

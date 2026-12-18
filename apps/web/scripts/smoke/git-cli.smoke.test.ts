@@ -5,7 +5,7 @@
  * route handlers at the clone URL (src/routes/$owner.$name.{info.refs,git-*}.ts)
  * on a loopback HTTP server, over
  * the real storage stack (git-fs.ts over an in-memory R2 binding), with an
- * in-memory Postgres (pglite) for the
+ * in-memory D1 for the
  * app's own tables. Nothing here touches the network, a real database, or —
  * importantly — the user's own git configuration: every git invocation gets
  * a scratch HOME and GIT_CONFIG_GLOBAL, with system config disabled.
@@ -25,14 +25,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 const run = promisify(execFile);
 
 vi.hoisted(() => {
-	process.env.DATABASE_URL ??= "postgresql://test@localhost/test";
 	process.env.BETTER_AUTH_SECRET ??=
 		"test-better-auth-secret-with-32-plus-characters";
 	process.env.BETTER_AUTH_URL ??= "http://localhost:3000";
 });
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../src/test/pglite-db")).createTestDb(),
+	db: await (await import("../../src/test/d1-db")).createTestDb(),
 }));
 
 vi.mock("#/lib/auth", () => ({

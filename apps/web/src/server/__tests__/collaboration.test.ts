@@ -2,13 +2,13 @@
  * @vitest-environment node
  *
  * Issues, pull requests, comments, search, profiles and git auth, end to end:
- * real Postgres (pglite), real git over git-fs.ts's in-memory store; only the
+ * real D1, real git over git-fs.ts's in-memory store; only the
  * session is faked.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

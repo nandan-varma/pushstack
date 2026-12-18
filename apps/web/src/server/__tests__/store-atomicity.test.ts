@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  *
- * The Neon HTTP driver has no transactions, so multi-step writes undo
+ * D1 has no interactive transactions, so multi-step writes undo
  * themselves on failure. Failures are injected by SQL text in the query
  * logger (it runs before the statement, so a throw fails that statement).
  * Covers: a comment, a pull request and a merge record that die midway leave
@@ -15,7 +15,7 @@ let failOn: RegExp | undefined;
 let failCleanup: RegExp | undefined;
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb({
+	db: await (await import("../../test/d1-db")).createTestDb({
 		onQuery: (query) => {
 			if (failCleanup?.test(query)) throw new Error("cleanup failure");
 			if (failOn?.test(query)) throw new Error("injected failure");

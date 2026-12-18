@@ -14,7 +14,7 @@
 		"format": "biome format --write",
 		"db:generate": "pnpm --filter @pushstack/web db:generate",
 		"db:migrate": "pnpm --filter @pushstack/web db:migrate",
-		"db:studio": "pnpm --filter @pushstack/web db:studio",
+		"db:migrate:local": "pnpm --filter @pushstack/web db:migrate:local",
 		"prepare": "husky",
 		"lint": "turbo run lint",
 		"test:workspace": "node --test scripts/workspace.test.mjs scripts/sync-dogfood.test.mjs"

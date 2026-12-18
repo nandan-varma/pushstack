@@ -2,13 +2,13 @@
  * @vitest-environment node
  *
  * The REST API's repository content surface (`/api/v3`): contents, commits,
- * compare and the Git database reads, end to end over pglite and git-fs.ts's
+ * compare and the Git database reads, end to end over D1 and git-fs.ts's
  * in-memory store.
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

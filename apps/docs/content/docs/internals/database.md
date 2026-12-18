@@ -1,32 +1,30 @@
 ---
 title: "Database"
-description: "Postgres via Drizzle: schema rules, migrations and multi-step writes."
+description: "Cloudflare D1 via Drizzle: schema rules, migrations and multi-step writes."
 ---
 
-Neon Postgres through Drizzle (`pg` + `drizzle-orm/node-postgres`). In the
-Worker each request gets its own pool from the `HYPERDRIVE` binding
-(`src/db/index.ts`); local dev/tests use pglite, and local scripts may use
-`DATABASE_URL`. Postgres holds application metadata; Git objects live in R2,
-and refs and HEAD live in RepoStore (see [git-storage.md](/docs/internals/git-storage)).
+Cloudflare D1 holds application metadata. Drizzle uses the Worker's `DB`
+binding; Git objects live in R2, and refs and HEAD live in
+[RepoStore](/docs/internals/git-storage).
 
 ## Schema rules
 
-- `schema.ts` is Better Auth's tables and is kept in sync by hand. A mismatch
-  fails at request time only, so `build`, `typecheck` and `test` stay green
-  through it: 1.7.2 added a required `account.issuer` column and 1.7.3 removed
-  it, breaking every sign-in both times. **Before bumping `better-auth`, diff
-  `node_modules/@better-auth/core/dist/db/get-tables.mjs` against
-  `schema.ts`.**
-- `user.username` is `NOT NULL` and immutable (`auth.ts` enforces both): it is
-  the first segment of every storage key. `user.apiId` is app-owned, outside
-  Better Auth's schema, and serves GitHub's numeric user `id`; push the schema
-  before deploying code that selects it.
-- Every app timestamp is `timestamptz()`: a plain `timestamp` defaulted by
-  `now()` stores the session's wall clock and reads back shifted by its UTC
-  offset, so pglite (dev, tests) disagreed with Neon's GMT session.
-- Postgres indexes no foreign key on its own; give each one an index matching
-  the query it serves. `(owner, name)` on repositories is unique because
-  storage keys derive from the name.
+- Generate `schema.ts` from the real Better Auth configuration before migrating
+  changes to auth. From `apps/web`:
+
+  ```bash
+  pnpm dlx auth@1.7.15 generate --config scripts/auth-cli.config.ts --adapter drizzle --dialect sqlite --output src/db/schema.ts --yes
+  ```
+
+  Keep the generated table definitions and drop the CLI's generated relation
+  declarations; the app uses Drizzle's `defineRelations` in `src/db/relations.ts`.
+- Usernames are required and immutable because they determine storage keys.
+  The insert trigger allocates `user.apiId` from a counter in the same write.
+  Read the allocated ID after the insert; SQLite's `RETURNING` sees the row
+  before the trigger changes it.
+- Timestamps are integer milliseconds mapped to `Date`. Date-only fields stay
+  ISO dates in text columns. JSON is stored as text. Foreign keys are enforced.
+  SQLite does not index child foreign keys automatically.
 
 **A pull request and a discussion are issues**, as in GitHub: one `issues` row
 per thread with `kind`, plus a `pull_requests` or `discussions` row keyed by the
@@ -41,16 +39,28 @@ Thread reads go through `thread-store.ts`: one list query serves the web and
 REST lists — a single indexed `SELECT` per page, with the total from
 `count(*) over ()` and a separate count only for a page past the end.
 
+## D1 limits that shape the code
+
+| Limit | Effect |
+| --- | --- |
+| 100 bound parameters per statement | Variable-size inserts go through `insertAll` (`src/db/bulk.ts`), which splits rows into statements that fit and sends one atomic `db.batch()`. Variable `IN` lists use `inJsonArray` (`db-filters.ts`), which packs the values into one JSON parameter. |
+| 2 MB per row or value | Large payloads (Git objects, release assets, wiki and gist content) live in R2 and Durable Objects, never in D1 columns. |
+| 10 GB per database | Holds metadata only; repository bytes are in R2. |
+| No interactive transactions | Atomic multi-step writes are `db.batch()`; cross-step caps use a guarded single statement or the `RepoStore` lease. |
+
 ## Migrations
 
-`pnpm db:push` is the only path: drizzle-kit diffs the schema files against the
-live database, so editing a schema alone changes nothing. Run
-`pnpm --filter @pushstack/web db:push --explain` against the intended rollout
-schema and review the whole plan for unexpected drops and rewrites; a change
-that drops or tightens columns needs its data fixed first. `--force` only skips
-confirmation.
+From `apps/web`, generate with `pnpm db:generate`, review the SQL in
+`drizzle/<timestamp>_<name>/migration.sql`, and run `pnpm db:migrate:local`
+to apply it to the local Workers simulation. The orchestrator applies
+remote migrations with `pnpm db:migrate <database-id>` before deploying code
+that depends on them. Apply to staging before production.
 
 ## Multi-step writes
+
+Use `db.batch()` for unconditional writes that must commit together. D1 does
+not support interactive transactions, and each statement can bind at most
+100 parameters.
 
 A write that uses compensating operations handles failures according to when
 they occur:

@@ -4,7 +4,7 @@ import path from "node:path";
 
 /**
  * Machine-wide limit on concurrent full test runs. One run already uses
- * several workers and Postgres WASM, so a dozen at once (parallel agents, a
+ * several workers, so a dozen at once (parallel agents, a
  * watcher plus a CI-style run) starve the machine and make timing-based tests
  * flake. A run waits for a free slot; a slot whose process is gone is reused.
  * CI runs alone and skips this.

@@ -16,11 +16,12 @@ pnpm install
 pnpm dev:local   # http://localhost:3000
 ```
 
-Local development uses PGlite and on-disk Git under `apps/web/.pushstack-local/`,
+Local development uses SQLite and on-disk Git under `apps/web/.pushstack-local/`,
 needs no cloud accounts, and prints verification and password-reset links in the
-terminal. Startup also creates a public walkthrough for the homepage showcases.
-Its accounts are local fixtures; create your own account to try writing and reviews.
-Existing walkthrough data is kept when the server restarts.
+terminal. Startup applies migrations and keeps existing local data. To seed the
+walkthrough separately, run
+`PUSHSTACK_LOCAL_DIR=.pushstack-local pnpm exec tsx scripts/seed-local.ts` from
+`apps/web`.
 
 To run against real services, copy `apps/web/.env.example` to
 `apps/web/.env.local`; the

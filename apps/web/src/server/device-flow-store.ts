@@ -132,15 +132,16 @@ export async function pollDeviceCode(input: {
 	// The polling gate is one conditional write. A poll is admitted only if the
 	// previous one is at least `interval` seconds old, and the check and the
 	// stamp are the same statement, so two racing polls cannot both pass it.
+	const pollTime = sql`cast(unixepoch('subsecond') * 1000 as integer)`;
 	const [admitted] = await db
 		.update(deviceCodes)
-		.set({ lastPolledAt: sql`now()` })
+		.set({ lastPolledAt: pollTime })
 		.where(
 			and(
 				eq(deviceCodes.id, row.id),
 				or(
 					isNull(deviceCodes.lastPolledAt),
-					sql`${deviceCodes.lastPolledAt} <= now() - make_interval(secs => ${deviceCodes.interval})`,
+					sql`${deviceCodes.lastPolledAt} <= ${pollTime} - ${deviceCodes.interval} * 1000`,
 				),
 			),
 		)
@@ -152,7 +153,7 @@ export async function pollDeviceCode(input: {
 			.update(deviceCodes)
 			.set({
 				interval: sql`${deviceCodes.interval} + ${SLOW_DOWN_STEP_SECONDS}`,
-				lastPolledAt: sql`now()`,
+				lastPolledAt: pollTime,
 			})
 			.where(eq(deviceCodes.id, row.id))
 			.returning({ interval: deviceCodes.interval });

@@ -1,12 +1,9 @@
+import path from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import dotenv from "dotenv";
-
-// Load DATABASE_URL etc. so both the dev webServer and test files (which need
-// direct DB access to verify test-user emails) see the same env as `pnpm dev`.
-dotenv.config({ path: ".env.local" });
 
 const remoteBaseURL = process.env.E2E_BASE_URL;
 const baseURL = remoteBaseURL ?? "http://localhost:3000";
+process.env.PUSHSTACK_LOCAL_DIR ??= path.resolve(".pushstack-local/e2e");
 
 export default defineConfig({
 	testDir: "./e2e",
@@ -43,9 +40,9 @@ export default defineConfig({
 	webServer: remoteBaseURL
 		? undefined
 		: {
-				command: "pnpm dev",
+				command: "pnpm dev:local",
 				url: baseURL,
-				reuseExistingServer: !process.env.CI,
+				reuseExistingServer: false,
 				timeout: 120 * 1000,
 			},
 });

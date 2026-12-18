@@ -1,10 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, type SQL, sql } from "drizzle-orm";
+import { and, desc, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
 import { parseRepositoryQuery } from "#/lib/topics";
 import { listUserActivity } from "./activity";
-import { containing } from "./db-filters";
+import { jsonArrayContains, likeContains } from "./db-filters";
 import { perfContext } from "./perf-log";
 import { publicUserFields } from "./repository-lookup";
 import { getCurrentUserOptional } from "./session";
@@ -25,15 +25,12 @@ export const searchRepositories = createServerFn({ method: "GET" })
 		const { text, topics } = parseRepositoryQuery(data.query);
 		return db.query.repositories.findMany({
 			where: {
-				...(text && { name: { ilike: containing(text) } }),
-				...(topics.length > 0 && {
+				...((text || topics.length > 0) && {
 					// biome-ignore lint/correctness/noComponentHookFactories: RAW is Drizzle's relational-query filter key, not a React component
 					RAW: (table) =>
 						and(
-							...topics.map(
-								(topic) =>
-									sql`${table.topics} @> ${JSON.stringify([topic])}::jsonb`,
-							),
+							text ? likeContains(table.name, text) : undefined,
+							...topics.map((topic) => jsonArrayContains(table.topics, topic)),
 						) as SQL,
 				}),
 				OR: [
@@ -54,10 +51,12 @@ export const searchUsers = createServerFn({ method: "GET" })
 		db.query.user.findMany({
 			...publicUserFields,
 			where: {
-				OR: [
-					{ name: { ilike: containing(data.query) } },
-					{ username: { ilike: containing(data.query) } },
-				],
+				// biome-ignore lint/correctness/noComponentHookFactories: RAW is Drizzle's relational-query filter key, not a React component
+				RAW: (table) =>
+					or(
+						likeContains(table.name, data.query),
+						likeContains(table.username, data.query),
+					) as SQL,
 			},
 			limit: data.limit,
 		}),

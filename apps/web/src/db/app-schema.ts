@@ -1,21 +1,15 @@
 import { sql } from "drizzle-orm";
 import {
-	type AnyPgColumn,
-	bigint,
-	boolean,
+	type AnySQLiteColumn,
 	check,
-	date,
-	doublePrecision,
 	index,
 	integer,
-	jsonb,
-	pgTable,
 	primaryKey,
-	serial,
+	real,
+	sqliteTable,
 	text,
-	timestamp,
 	uniqueIndex,
-} from "drizzle-orm/pg-core";
+} from "drizzle-orm/sqlite-core";
 import type { ActivityMetadata, ActivityType } from "#/lib/activity-types";
 import type { DeviceCodeStatus } from "#/lib/device-flow";
 import type { DiscussionStateReason } from "#/lib/discussions";
@@ -31,17 +25,19 @@ import type {
 import type { TokenScope } from "#/lib/token-scopes";
 import { user } from "./schema";
 
-/**
- * Every app timestamp is `timestamp with time zone`. A plain `timestamp`
- * filled by the database's `now()` stores the session's wall clock, which
- * reads back shifted unless that session happens to be UTC.
- */
-const timestamptz = (name: string) => timestamp(name, { withTimezone: true });
+const timestamptz = (name: string) => integer(name, { mode: "timestamp_ms" });
+const now = sql`(cast(unixepoch('subsecond') * 1000 as integer))`;
 
-export const repositories = pgTable(
+// The baseline's user insert trigger allocates GitHub API IDs from row 1.
+export const userApiIdCounter = sqliteTable("user_api_id_counter", {
+	id: integer("id").primaryKey(),
+	value: integer("value").notNull(),
+});
+
+export const repositories = sqliteTable(
 	"repositories",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		/** Exactly one of `ownerId` and `organizationId` is set (the check below). */
 		ownerId: text("owner_id").references(() => user.id, {
 			onDelete: "cascade",
@@ -58,43 +54,62 @@ export const repositories = pgTable(
 			.default("public"),
 		defaultBranch: text("default_branch").notNull().default("main"),
 		/** Read-only: pushes and every write (issues, comments, PRs) are refused. */
-		archived: boolean("archived").notNull().default(false),
+		archived: integer("archived", { mode: "boolean" }).notNull().default(false),
 		homepage: text("homepage"),
 		/** Lowercase, at most 20 (`MAX_REPO_TOPICS`). */
-		topics: jsonb("topics").$type<string[]>().notNull().default([]),
-		isTemplate: boolean("is_template").notNull().default(false),
+		topics: text("topics", { mode: "json" })
+			.$type<string[]>()
+			.notNull()
+			.default([]),
+		isTemplate: integer("is_template", { mode: "boolean" })
+			.notNull()
+			.default(false),
 		/**
 		 * The repository this one was forked from (GitHub's `parent`). Null for a
 		 * repository that is not a fork, or once its parent is deleted.
 		 */
 		forkOfId: integer("fork_of_id").references(
-			(): AnyPgColumn => repositories.id,
+			(): AnySQLiteColumn => repositories.id,
 			{ onDelete: "set null" },
 		),
 		/** GitHub's `fork`: stays true after the parent is deleted. */
-		isFork: boolean("is_fork").notNull().default(false),
-		hasIssues: boolean("has_issues").notNull().default(true),
-		hasWiki: boolean("has_wiki").notNull().default(true),
+		isFork: integer("is_fork", { mode: "boolean" }).notNull().default(false),
+		hasIssues: integer("has_issues", { mode: "boolean" })
+			.notNull()
+			.default(true),
+		hasWiki: integer("has_wiki", { mode: "boolean" }).notNull().default(true),
 		/** GitHub's "restrict editing to collaborators only". */
-		wikiEditRestricted: boolean("wiki_edit_restricted")
+		wikiEditRestricted: integer("wiki_edit_restricted", { mode: "boolean" })
 			.notNull()
 			.default(false),
 		/** No projects exist yet, so they default off (GitHub: on). */
-		hasProjects: boolean("has_projects").notNull().default(false),
+		hasProjects: integer("has_projects", { mode: "boolean" })
+			.notNull()
+			.default(false),
 		/** GitHub enables discussions on a new repository. */
-		hasDiscussions: boolean("has_discussions").notNull().default(true),
+		hasDiscussions: integer("has_discussions", { mode: "boolean" })
+			.notNull()
+			.default(true),
 		/**
 		 * Which merge methods a pull request may use; all on by default. At least
 		 * one stays on: `updateRepositorySettings` refuses a patch that leaves none.
 		 */
-		allowMergeCommit: boolean("allow_merge_commit").notNull().default(true),
-		allowSquashMerge: boolean("allow_squash_merge").notNull().default(true),
-		allowRebaseMerge: boolean("allow_rebase_merge").notNull().default(true),
+		allowMergeCommit: integer("allow_merge_commit", { mode: "boolean" })
+			.notNull()
+			.default(true),
+		allowSquashMerge: integer("allow_squash_merge", { mode: "boolean" })
+			.notNull()
+			.default(true),
+		allowRebaseMerge: integer("allow_rebase_merge", { mode: "boolean" })
+			.notNull()
+			.default(true),
 		/** The tree view's per-file "last commit" column — a history walk per view, so opt-in. */
-		showLastCommitColumn: boolean("show_last_commit_column")
+		showLastCommitColumn: integer("show_last_commit_column", {
+			mode: "boolean",
+		})
 			.notNull()
 			.default(false),
-		autoRefreshPrDiffs: boolean("auto_refresh_pr_diffs")
+		autoRefreshPrDiffs: integer("auto_refresh_pr_diffs", { mode: "boolean" })
 			.notNull()
 			.default(false),
 		/**
@@ -104,29 +119,23 @@ export const repositories = pgTable(
 		nextIssueNumber: integer("next_issue_number").notNull().default(1),
 		/** The next milestone `number` (its own per-repo sequence), claimed atomically. */
 		nextMilestoneNumber: integer("next_milestone_number").notNull().default(1),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
+	(table) => [
 		// Unique: storage keys derive from (owner, name), so a duplicate would
 		// share another repository's git data.
-		ownerNameIdx: uniqueIndex("repo_owner_name_idx").on(
-			table.ownerId,
-			table.name,
-		),
-		orgNameIdx: uniqueIndex("repo_org_name_idx").on(
-			table.organizationId,
-			table.name,
-		),
-		nameIdx: index("repo_name_idx").on(table.name),
-		visibilityIdx: index("repo_visibility_idx").on(table.visibility),
-		forkOfIdx: index("repo_fork_of_idx").on(table.forkOfId),
-		orgIdx: index("repo_org_idx").on(table.organizationId),
-		singleOwner: check(
+		uniqueIndex("repo_owner_name_idx").on(table.ownerId, table.name),
+		uniqueIndex("repo_org_name_idx").on(table.organizationId, table.name),
+		index("repo_name_idx").on(table.name),
+		index("repo_visibility_idx").on(table.visibility),
+		index("repo_fork_of_idx").on(table.forkOfId),
+		index("repo_org_idx").on(table.organizationId),
+		check(
 			"repositories_single_owner",
-			sql`num_nonnulls(${table.ownerId}, ${table.organizationId}) = 1`,
+			sql`(${table.ownerId} is null) <> (${table.organizationId} is null)`,
 		),
-	}),
+	],
 );
 
 /**
@@ -136,18 +145,18 @@ export const repositories = pgTable(
  * (their storage keys would collide) and a login cannot belong to a user and
  * an organization at once.
  */
-export const logins = pgTable(
+export const logins = sqliteTable(
 	"logins",
 	{
 		login: text("login").notNull(),
 		kind: text("kind").$type<"user" | "organization">().notNull(),
 		refId: text("ref_id").notNull(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		loginIdx: uniqueIndex("logins_login_idx").on(sql`lower(${table.login})`),
-		refIdx: uniqueIndex("logins_ref_idx").on(table.kind, table.refId),
-	}),
+	(table) => [
+		uniqueIndex("logins_login_idx").on(sql`lower(${table.login})`),
+		uniqueIndex("logins_ref_idx").on(table.kind, table.refId),
+	],
 );
 
 /**
@@ -156,10 +165,10 @@ export const logins = pgTable(
  * a separate operation. Settings that belong to a profile are here; members
  * and their roles live in `org_memberships`.
  */
-export const organizations = pgTable(
+export const organizations = sqliteTable(
 	"organizations",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		login: text("login").notNull(),
 		name: text("name"),
 		description: text("description"),
@@ -171,15 +180,15 @@ export const organizations = pgTable(
 			.$type<"none" | "read" | "write" | "admin">()
 			.notNull()
 			.default("read"),
-		membersCanCreateRepositories: boolean("members_can_create_repositories")
+		membersCanCreateRepositories: integer("members_can_create_repositories", {
+			mode: "boolean",
+		})
 			.notNull()
 			.default(true),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		loginIdx: uniqueIndex("org_login_idx").on(sql`lower(${table.login})`),
-	}),
+	(table) => [uniqueIndex("org_login_idx").on(sql`lower(${table.login})`)],
 );
 
 /**
@@ -187,7 +196,7 @@ export const organizations = pgTable(
  * is accepted, and only `active` grants the organization's base permission.
  * `role` is organization administration, never repository ownership.
  */
-export const orgMemberships = pgTable(
+export const orgMemberships = sqliteTable(
 	"org_memberships",
 	{
 		orgId: integer("org_id")
@@ -201,12 +210,12 @@ export const orgMemberships = pgTable(
 			.$type<"active" | "pending">()
 			.notNull()
 			.default("active"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.orgId, table.userId] }),
-		userIdx: index("org_membership_user_idx").on(table.userId),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.orgId, table.userId] }),
+		index("org_membership_user_idx").on(table.userId),
+	],
 );
 
 /**
@@ -215,10 +224,10 @@ export const orgMemberships = pgTable(
  * inherits its ancestors' repository grants. `privacy` is `secret` (invisible
  * to non-members) or `closed` (visible to every member).
  */
-export const teams = pgTable(
+export const teams = sqliteTable(
 	"teams",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		orgId: integer("org_id")
 			.notNull()
 			.references(() => organizations.id, { onDelete: "cascade" }),
@@ -230,25 +239,22 @@ export const teams = pgTable(
 			.notNull()
 			.default("closed"),
 		parentTeamId: integer("parent_team_id").references(
-			(): AnyPgColumn => teams.id,
+			(): AnySQLiteColumn => teams.id,
 			{ onDelete: "set null" },
 		),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
+	(table) => [
 		/** Case-insensitive, so `Core` and `core` cannot be two teams. */
-		slugIdx: uniqueIndex("team_org_slug_idx").on(
-			table.orgId,
-			sql`lower(${table.slug})`,
-		),
-		orgIdx: index("team_org_idx").on(table.orgId),
-		parentIdx: index("team_parent_idx").on(table.parentTeamId),
-	}),
+		uniqueIndex("team_org_slug_idx").on(table.orgId, sql`lower(${table.slug})`),
+		index("team_org_idx").on(table.orgId),
+		index("team_parent_idx").on(table.parentTeamId),
+	],
 );
 
 /** A member of a team: `maintainer` may change the team's repositories. */
-export const teamMemberships = pgTable(
+export const teamMemberships = sqliteTable(
 	"team_memberships",
 	{
 		teamId: integer("team_id")
@@ -261,16 +267,16 @@ export const teamMemberships = pgTable(
 			.$type<"member" | "maintainer">()
 			.notNull()
 			.default("member"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.teamId, table.userId] }),
-		userIdx: index("team_membership_user_idx").on(table.userId),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.teamId, table.userId] }),
+		index("team_membership_user_idx").on(table.userId),
+	],
 );
 
 /** A team's grant on one repository, on the same ladder as a collaborator. */
-export const teamRepositories = pgTable(
+export const teamRepositories = sqliteTable(
 	"team_repositories",
 	{
 		teamId: integer("team_id")
@@ -283,12 +289,12 @@ export const teamRepositories = pgTable(
 			.$type<"read" | "triage" | "write" | "maintain" | "admin">()
 			.notNull()
 			.default("read"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.teamId, table.repoId] }),
-		repoIdx: index("team_repository_repo_idx").on(table.repoId),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.teamId, table.repoId] }),
+		index("team_repository_repo_idx").on(table.repoId),
+	],
 );
 
 /**
@@ -299,10 +305,10 @@ export const teamRepositories = pgTable(
  * the issue state; a merged pull request is `closed` with
  * `pull_requests.merged_at` set.
  */
-export const issues = pgTable(
+export const issues = sqliteTable(
 	"issues",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -316,10 +322,10 @@ export const issues = pgTable(
 		title: text("title").notNull(),
 		body: text("body"),
 		status: text("status").$type<"open" | "closed">().notNull().default("open"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 		/** When the body was last edited by hand (the "edited" marker); null if never. */
 		editedAt: timestamptz("edited_at"),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 		closedAt: timestamptz("closed_at"),
 		/** GitHub's `closed_by`: who closed it (or merged it); null while open. */
 		closedById: text("closed_by_id").references(() => user.id, {
@@ -329,48 +335,45 @@ export const issues = pgTable(
 		stateReason: text("state_reason").$type<IssueStateReason>(),
 		/** GitHub's `milestone`: at most one; deleting the milestone clears it. */
 		milestoneId: integer("milestone_id").references(
-			(): AnyPgColumn => milestones.id,
+			(): AnySQLiteColumn => milestones.id,
 			{ onDelete: "set null" },
 		),
 	},
-	(table) => ({
-		milestoneIdx: index("issue_milestone_idx").on(table.milestoneId),
-		repoNumberIdx: uniqueIndex("issue_repo_number_idx").on(
-			table.repoId,
-			table.number,
-		),
+	(table) => [
+		index("issue_milestone_idx").on(table.milestoneId),
+		uniqueIndex("issue_repo_number_idx").on(table.repoId, table.number),
 		// The list sorts: both kinds together (the REST issues list) and one
 		// kind (the web lists, the REST pulls list), by created and by updated.
-		repoStateCreatedIdx: index("issue_repo_state_created_idx").on(
+		index("issue_repo_state_created_idx").on(
 			table.repoId,
 			table.status,
 			table.createdAt,
 		),
-		repoStateUpdatedIdx: index("issue_repo_state_updated_idx").on(
+		index("issue_repo_state_updated_idx").on(
 			table.repoId,
 			table.status,
 			table.updatedAt,
 		),
-		repoKindStateCreatedIdx: index("issue_repo_kind_state_created_idx").on(
+		index("issue_repo_kind_state_created_idx").on(
 			table.repoId,
 			table.kind,
 			table.status,
 			table.createdAt,
 		),
-		repoKindStateUpdatedIdx: index("issue_repo_kind_state_updated_idx").on(
+		index("issue_repo_kind_state_updated_idx").on(
 			table.repoId,
 			table.kind,
 			table.status,
 			table.updatedAt,
 		),
-	}),
+	],
 );
 
 /** A repository's milestones; `number` is a per-repo sequence separate from `#N`. */
-export const milestones = pgTable(
+export const milestones = sqliteTable(
 	"milestones",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -382,26 +385,23 @@ export const milestones = pgTable(
 		creatorId: text("creator_id").references(() => user.id, {
 			onDelete: "set null",
 		}),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 		closedAt: timestamptz("closed_at"),
 	},
-	(table) => ({
-		repoNumberIdx: uniqueIndex("milestone_repo_number_idx").on(
-			table.repoId,
-			table.number,
-		),
-		repoTitleIdx: uniqueIndex("milestone_repo_title_idx").on(
+	(table) => [
+		uniqueIndex("milestone_repo_number_idx").on(table.repoId, table.number),
+		uniqueIndex("milestone_repo_title_idx").on(
 			table.repoId,
 			sql`lower(${table.title})`,
 		),
-	}),
+	],
 );
 
-export const labels = pgTable(
+export const labels = sqliteTable(
 	"labels",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -409,17 +409,17 @@ export const labels = pgTable(
 		/** Lowercase hex without `#`, as the REST API returns it. */
 		color: text("color").notNull(),
 		description: text("description"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		repoNameIdx: uniqueIndex("label_repo_name_idx").on(
+	(table) => [
+		uniqueIndex("label_repo_name_idx").on(
 			table.repoId,
 			sql`lower(${table.name})`,
 		),
-	}),
+	],
 );
 
-export const threadLabels = pgTable(
+export const threadLabels = sqliteTable(
 	"thread_labels",
 	{
 		issueId: integer("issue_id")
@@ -429,32 +429,32 @@ export const threadLabels = pgTable(
 			.notNull()
 			.references(() => labels.id, { onDelete: "cascade" }),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.issueId, table.labelId] }),
-		labelIdx: index("thread_label_label_idx").on(table.labelId),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.issueId, table.labelId] }),
+		index("thread_label_label_idx").on(table.labelId),
+	],
 );
 
 /** Who an issue or pull request is assigned to (GitHub: up to 10, each with write access). */
-export const threadAssignees = pgTable(
+export const threadAssignees = sqliteTable(
 	"thread_assignees",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		issueId: integer("issue_id")
 			.notNull()
 			.references(() => issues.id, { onDelete: "cascade" }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		issueUserIdx: uniqueIndex("thread_assignee_issue_user_idx").on(
+	(table) => [
+		uniqueIndex("thread_assignee_issue_user_idx").on(
 			table.issueId,
 			table.userId,
 		),
-		userIdx: index("thread_assignee_user_idx").on(table.userId),
-	}),
+		index("thread_assignee_user_idx").on(table.userId),
+	],
 );
 
 /**
@@ -462,10 +462,10 @@ export const threadAssignees = pgTable(
  * `requested_reviewers`). A submitted review or an explicit removal deletes the
  * row; requesting again re-adds it. Teams are not modelled yet.
  */
-export const pullRequestReviewRequests = pgTable(
+export const pullRequestReviewRequests = sqliteTable(
 	"pull_request_review_requests",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		issueId: integer("issue_id")
 			.notNull()
 			.references(() => issues.id, { onDelete: "cascade" }),
@@ -475,22 +475,22 @@ export const pullRequestReviewRequests = pgTable(
 		requesterId: text("requester_id").references(() => user.id, {
 			onDelete: "set null",
 		}),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		issueUserIdx: uniqueIndex("review_request_issue_user_idx").on(
+	(table) => [
+		uniqueIndex("review_request_issue_user_idx").on(
 			table.issueId,
 			table.userId,
 		),
-		userIdx: index("review_request_user_idx").on(table.userId),
-	}),
+		index("review_request_user_idx").on(table.userId),
+	],
 );
 
 /**
  * What a pull request adds to its issue (1:1 by `issue_id`): the branches,
  * and once merged, who merged it, when, and the exact commit range.
  */
-export const pullRequests = pgTable(
+export const pullRequests = sqliteTable(
 	"pull_requests",
 	{
 		issueId: integer("issue_id")
@@ -516,24 +516,21 @@ export const pullRequests = pgTable(
 		mergedBy: text("merged_by").references(() => user.id),
 		mergeCommitSha: text("merge_commit_sha"),
 		/** A draft can't be merged until it is marked ready for review. */
-		isDraft: boolean("is_draft").notNull().default(false),
+		isDraft: integer("is_draft", { mode: "boolean" }).notNull().default(false),
 		/** The base and head tips that were merged: the PR's exact commit range. */
 		baseSha: text("base_sha"),
 		headSha: text("head_sha"),
 	},
-	(table) => ({
+	(table) => [
 		// The REST list's `head`/`base` filters and the duplicate-PR check.
-		branchesIdx: index("pr_branches_idx").on(
-			table.sourceBranch,
-			table.targetBranch,
-		),
-	}),
+		index("pr_branches_idx").on(table.sourceBranch, table.targetBranch),
+	],
 );
 
-export const comments = pgTable(
+export const comments = sqliteTable(
 	"comments",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -549,30 +546,27 @@ export const comments = pgTable(
 		 * target must be a top-level comment.
 		 */
 		replyToId: integer("reply_to_id").references(
-			(): AnyPgColumn => comments.id,
+			(): AnySQLiteColumn => comments.id,
 			{ onDelete: "cascade" },
 		),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 		/** When the body was last edited by hand (the "edited" marker); null if never. */
 		editedAt: timestamptz("edited_at"),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		issueCreatedIdx: index("comment_issue_created_idx").on(
-			table.issueId,
-			table.createdAt,
-		),
-	}),
+	(table) => [
+		index("comment_issue_created_idx").on(table.issueId, table.createdAt),
+	],
 );
 
 /**
  * A repository's discussion categories. `format` drives GraphQL's
  * `isAnswerable` (`q_and_a`) and the write-access rule for announcements.
  */
-export const discussionCategories = pgTable(
+export const discussionCategories = sqliteTable(
 	"discussion_categories",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -585,25 +579,25 @@ export const discussionCategories = pgTable(
 			.notNull()
 			.default("open"),
 		position: integer("position").notNull().default(0),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		repoSlugIdx: uniqueIndex("discussion_category_repo_slug_idx").on(
+	(table) => [
+		uniqueIndex("discussion_category_repo_slug_idx").on(
 			table.repoId,
 			table.slug,
 		),
-		repoNameIdx: uniqueIndex("discussion_category_repo_name_idx").on(
+		uniqueIndex("discussion_category_repo_name_idx").on(
 			table.repoId,
 			sql`lower(${table.name})`,
 		),
-	}),
+	],
 );
 
 /**
  * What a discussion adds to its issue (1:1 by `issue_id`), as
  * `pull_requests` does for a pull request.
  */
-export const discussions = pgTable(
+export const discussions = sqliteTable(
 	"discussions",
 	{
 		issueId: integer("issue_id")
@@ -613,14 +607,14 @@ export const discussions = pgTable(
 			.notNull()
 			.references(() => discussionCategories.id, { onDelete: "restrict" }),
 		answerCommentId: integer("answer_comment_id").references(
-			(): AnyPgColumn => comments.id,
+			(): AnySQLiteColumn => comments.id,
 			{ onDelete: "set null" },
 		),
 		answerChosenAt: timestamptz("answer_chosen_at"),
 		answerChosenById: text("answer_chosen_by_id").references(() => user.id, {
 			onDelete: "set null",
 		}),
-		locked: boolean("locked").notNull().default(false),
+		locked: integer("locked", { mode: "boolean" }).notNull().default(false),
 		pinnedAt: timestamptz("pinned_at"),
 		/**
 		 * GitHub's `DiscussionStateReason`, kept apart from an issue's: a
@@ -628,23 +622,23 @@ export const discussions = pgTable(
 		 */
 		stateReason: text("state_reason").$type<DiscussionStateReason>(),
 	},
-	(table) => ({
-		categoryPinnedIdx: index("discussion_category_pinned_idx").on(
+	(table) => [
+		index("discussion_category_pinned_idx").on(
 			table.categoryId,
 			table.pinnedAt,
 		),
-		answerIdx: index("discussion_answer_idx").on(table.answerCommentId),
-	}),
+		index("discussion_answer_idx").on(table.answerCommentId),
+	],
 );
 
 /**
  * An upvote on a discussion or one of its comments. It is not a reaction:
  * GitHub counts `upvoteCount` separately from `reactionGroups`.
  */
-export const discussionUpvotes = pgTable(
+export const discussionUpvotes = sqliteTable(
 	"discussion_upvotes",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		issueId: integer("issue_id")
 			.notNull()
 			.references(() => issues.id, { onDelete: "cascade" }),
@@ -654,16 +648,16 @@ export const discussionUpvotes = pgTable(
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		discussionUserIdx: uniqueIndex("discussion_upvote_discussion_idx")
+	(table) => [
+		uniqueIndex("discussion_upvote_discussion_idx")
 			.on(table.issueId, table.userId)
 			.where(sql`${table.commentId} is null`),
-		commentUserIdx: uniqueIndex("discussion_upvote_comment_idx")
+		uniqueIndex("discussion_upvote_comment_idx")
 			.on(table.commentId, table.userId)
 			.where(sql`${table.commentId} is not null`),
-	}),
+	],
 );
 
 /**
@@ -671,10 +665,10 @@ export const discussionUpvotes = pgTable(
  * anchored to a file (`path`) and a line of its diff (`position`, GitHub's
  * diff-relative index) or of the file (`line`).
  */
-export const commitComments = pgTable(
+export const commitComments = sqliteTable(
 	"commit_comments",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -687,21 +681,18 @@ export const commitComments = pgTable(
 		path: text("path"),
 		position: integer("position"),
 		line: integer("line"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 		editedAt: timestamptz("edited_at"),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		repoCommitIdx: index("commit_comment_repo_commit_idx").on(
+	(table) => [
+		index("commit_comment_repo_commit_idx").on(
 			table.repoId,
 			table.commitSha,
 			table.createdAt,
 		),
-		repoCreatedIdx: index("commit_comment_repo_created_idx").on(
-			table.repoId,
-			table.createdAt,
-		),
-	}),
+		index("commit_comment_repo_created_idx").on(table.repoId, table.createdAt),
+	],
 );
 
 /**
@@ -709,10 +700,10 @@ export const commitComments = pgTable(
  * of an external CI for a commit and `context`. Rows are append-only; the
  * current status of a context is its newest row (highest id).
  */
-export const commitStatuses = pgTable(
+export const commitStatuses = sqliteTable(
 	"commit_statuses",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -727,26 +718,26 @@ export const commitStatuses = pgTable(
 		creatorId: text("creator_id")
 			.notNull()
 			.references(() => user.id),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		repoShaContextIdx: index("commit_status_repo_sha_context_idx").on(
+	(table) => [
+		index("commit_status_repo_sha_context_idx").on(
 			table.repoId,
 			table.sha,
 			table.context,
 			table.id,
 		),
-	}),
+	],
 );
 
 /**
  * A check suite: the group of check runs reported for one commit. PushStack
  * has no GitHub Apps, so a commit has at most one suite (per repository).
  */
-export const checkSuites = pgTable(
+export const checkSuites = sqliteTable(
 	"check_suites",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -754,22 +745,19 @@ export const checkSuites = pgTable(
 		headSha: text("head_sha").notNull(),
 		/** The branch the caller named when creating the suite, if any. */
 		headBranch: text("head_branch"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		repoShaIdx: uniqueIndex("check_suite_repo_sha_idx").on(
-			table.repoId,
-			table.headSha,
-		),
-	}),
+	(table) => [
+		uniqueIndex("check_suite_repo_sha_idx").on(table.repoId, table.headSha),
+	],
 );
 
 /** A check run (GitHub's checks API) reported by an external CI. */
-export const checkRuns = pgTable(
+export const checkRuns = sqliteTable(
 	"check_runs",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -801,17 +789,13 @@ export const checkRuns = pgTable(
 		outputTitle: text("output_title"),
 		outputSummary: text("output_summary"),
 		outputText: text("output_text"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		repoShaIdx: index("check_run_repo_sha_idx").on(
-			table.repoId,
-			table.headSha,
-			table.id,
-		),
-		suiteIdx: index("check_run_suite_idx").on(table.suiteId, table.id),
-	}),
+	(table) => [
+		index("check_run_repo_sha_idx").on(table.repoId, table.headSha, table.id),
+		index("check_run_suite_idx").on(table.suiteId, table.id),
+	],
 );
 
 /**
@@ -820,10 +804,10 @@ export const checkRuns = pgTable(
  * draft, as on GitHub). Published releases are unique per tag; drafts may
  * repeat a tag. `make_latest` is GitHub's `true`/`false`/`legacy`.
  */
-export const releases = pgTable(
+export const releases = sqliteTable(
 	"releases",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -831,8 +815,10 @@ export const releases = pgTable(
 		targetCommitish: text("target_commitish").notNull(),
 		name: text("name"),
 		body: text("body"),
-		draft: boolean("draft").notNull().default(false),
-		prerelease: boolean("prerelease").notNull().default(false),
+		draft: integer("draft", { mode: "boolean" }).notNull().default(false),
+		prerelease: integer("prerelease", { mode: "boolean" })
+			.notNull()
+			.default(false),
 		makeLatest: text("make_latest")
 			.$type<"true" | "false" | "legacy">()
 			.notNull()
@@ -840,20 +826,17 @@ export const releases = pgTable(
 		authorId: text("author_id")
 			.notNull()
 			.references(() => user.id),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 		/** Null while a draft; set when it is published. */
 		publishedAt: timestamptz("published_at"),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		repoCreatedIdx: index("release_repo_created_idx").on(
-			table.repoId,
-			table.createdAt,
-		),
-		publishedTagIdx: uniqueIndex("release_published_tag_idx")
+	(table) => [
+		index("release_repo_created_idx").on(table.repoId, table.createdAt),
+		uniqueIndex("release_published_tag_idx")
 			.on(table.repoId, table.tagName)
 			.where(sql`${table.draft} = false`),
-	}),
+	],
 );
 
 /**
@@ -861,32 +844,35 @@ export const releases = pgTable(
  * `getReleaseAssetKey(owner, repo, id)`; incomplete uploads are private until
  * R2 verifies the stored size.
  */
-export const releaseAssets = pgTable(
+export const releaseAssets = sqliteTable(
 	"release_assets",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		releaseId: integer("release_id")
 			.notNull()
 			.references(() => releases.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
 		label: text("label"),
 		contentType: text("content_type").notNull(),
-		size: bigint("size", { mode: "number" }).notNull(),
+		size: integer("size").notNull(),
 		state: text("state").$type<"open" | "finishing" | "uploaded">().notNull(),
-		multipart: jsonb("multipart").$type<{ key: string; uploadId: string }>(),
+		multipart: text("multipart", { mode: "json" }).$type<{
+			key: string;
+			uploadId: string;
+		}>(),
 		downloadCount: integer("download_count").notNull().default(0),
 		uploaderId: text("uploader_id")
 			.notNull()
 			.references(() => user.id),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		releaseNameIdx: uniqueIndex("release_asset_release_name_idx").on(
+	(table) => [
+		uniqueIndex("release_asset_release_name_idx").on(
 			table.releaseId,
 			table.name,
 		),
-	}),
+	],
 );
 
 /**
@@ -895,10 +881,10 @@ export const releaseAssets = pgTable(
  * the thread, so a thread's rollups are one indexed read. One row per user,
  * subject and content.
  */
-export const reactions = pgTable(
+export const reactions = sqliteTable(
 	"reactions",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		issueId: integer("issue_id")
 			.notNull()
 			.references(() => issues.id, { onDelete: "cascade" }),
@@ -909,17 +895,17 @@ export const reactions = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		content: text("content").$type<ReactionContent>().notNull(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		issueUserContentIdx: uniqueIndex("reaction_issue_user_content_idx")
+	(table) => [
+		uniqueIndex("reaction_issue_user_content_idx")
 			.on(table.issueId, table.userId, table.content)
 			.where(sql`${table.commentId} is null`),
-		commentUserContentIdx: uniqueIndex("reaction_comment_user_content_idx")
+		uniqueIndex("reaction_comment_user_content_idx")
 			.on(table.commentId, table.userId, table.content)
 			.where(sql`${table.commentId} is not null`),
-		userIdx: index("reaction_user_idx").on(table.userId),
-	}),
+		index("reaction_user_idx").on(table.userId),
+	],
 );
 
 /**
@@ -929,7 +915,7 @@ export const reactions = pgTable(
  * explicit unsubscribe, which later activity must not overwrite. Subscribers
  * are notified of new activity (src/server/notification-store.ts).
  */
-export const threadSubscriptions = pgTable(
+export const threadSubscriptions = sqliteTable(
 	"thread_subscriptions",
 	{
 		issueId: integer("issue_id")
@@ -938,15 +924,17 @@ export const threadSubscriptions = pgTable(
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		subscribed: boolean("subscribed").notNull().default(true),
+		subscribed: integer("subscribed", { mode: "boolean" })
+			.notNull()
+			.default(true),
 		reason: text("reason").$type<NotificationReason>().notNull(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.issueId, table.userId] }),
-		userIdx: index("thread_subscription_user_idx").on(table.userId),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.issueId, table.userId] }),
+		index("thread_subscription_user_idx").on(table.userId),
+	],
 );
 
 /**
@@ -955,10 +943,10 @@ export const threadSubscriptions = pgTable(
  * The inbox reads `(user_id, updated_at)`, the unread badge and filter the
  * partial `(user_id, updated_at) where unread`.
  */
-export const notifications = pgTable(
+export const notifications = sqliteTable(
 	"notifications",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -969,25 +957,19 @@ export const notifications = pgTable(
 			.notNull()
 			.references(() => issues.id, { onDelete: "cascade" }),
 		reason: text("reason").$type<NotificationReason>().notNull(),
-		unread: boolean("unread").notNull().default(true),
+		unread: integer("unread", { mode: "boolean" }).notNull().default(true),
 		lastReadAt: timestamptz("last_read_at"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		userIssueIdx: uniqueIndex("notification_user_issue_idx").on(
-			table.userId,
-			table.issueId,
-		),
-		userUpdatedIdx: index("notification_user_updated_idx").on(
-			table.userId,
-			table.updatedAt,
-		),
-		userUnreadIdx: index("notification_user_unread_idx")
+	(table) => [
+		uniqueIndex("notification_user_issue_idx").on(table.userId, table.issueId),
+		index("notification_user_updated_idx").on(table.userId, table.updatedAt),
+		index("notification_user_unread_idx")
 			.on(table.userId, table.updatedAt)
 			.where(sql`${table.unread}`),
-		issueIdx: index("notification_issue_idx").on(table.issueId),
-	}),
+		index("notification_issue_idx").on(table.issueId),
+	],
 );
 
 /**
@@ -995,10 +977,10 @@ export const notifications = pgTable(
  * reviewer's unsubmitted draft; submitting sets one of the other states and
  * `submittedAt`. At most one pending review per reviewer per pull request.
  */
-export const pullRequestReviews = pgTable(
+export const pullRequestReviews = sqliteTable(
 	"pull_request_reviews",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -1013,22 +995,19 @@ export const pullRequestReviews = pgTable(
 		/** The head tip the review was submitted against (GitHub's `commit_id`). */
 		commitSha: text("commit_sha"),
 		submittedAt: timestamptz("submitted_at"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
+	(table) => [
 		// One pending review per reviewer per pull request; submitted reviews
 		// accumulate. The partial index is what makes "find or create" safe
 		// under a concurrent double-click.
-		pendingIdx: uniqueIndex("review_pending_idx")
+		uniqueIndex("review_pending_idx")
 			.on(table.repoId, table.pullRequestId, table.authorId)
 			.where(sql`${table.state} = 'pending'`),
-		prCreatedIdx: index("review_pr_created_idx").on(
-			table.pullRequestId,
-			table.createdAt,
-		),
-		authorIdx: index("review_author_idx").on(table.authorId),
-	}),
+		index("review_pr_created_idx").on(table.pullRequestId, table.createdAt),
+		index("review_author_idx").on(table.authorId),
+	],
 );
 
 /**
@@ -1036,10 +1015,10 @@ export const pullRequestReviews = pgTable(
  * plus its replies; `resolvedAt`/`resolvedById` live on the root. The anchor is
  * `(path, side, line)`, validated against the pull request's diff when written.
  */
-export const pullRequestReviewComments = pgTable(
+export const pullRequestReviewComments = sqliteTable(
 	"pull_request_review_comments",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -1060,44 +1039,41 @@ export const pullRequestReviewComments = pgTable(
 		commitSha: text("commit_sha"),
 		/** The comment this replies to; null for a thread root. */
 		inReplyToId: integer("in_reply_to_id").references(
-			(): AnyPgColumn => pullRequestReviewComments.id,
+			(): AnySQLiteColumn => pullRequestReviewComments.id,
 			{ onDelete: "cascade" },
 		),
 		/** Thread resolution, set on the root comment only. */
 		resolvedAt: timestamptz("resolved_at"),
 		resolvedById: text("resolved_by_id").references(() => user.id),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		prCreatedIdx: index("review_comment_pr_created_idx").on(
+	(table) => [
+		index("review_comment_pr_created_idx").on(
 			table.pullRequestId,
 			table.createdAt,
 		),
-		reviewIdx: index("review_comment_review_idx").on(table.reviewId),
-		replyIdx: index("review_comment_reply_idx").on(table.inReplyToId),
-	}),
+		index("review_comment_review_idx").on(table.reviewId),
+		index("review_comment_reply_idx").on(table.inReplyToId),
+	],
 );
 
-export const stars = pgTable(
+export const stars = sqliteTable(
 	"stars",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		repoUserIdx: uniqueIndex("star_repo_user_idx").on(
-			table.repoId,
-			table.userId,
-		),
-		userIdx: index("star_user_idx").on(table.userId),
-	}),
+	(table) => [
+		uniqueIndex("star_repo_user_idx").on(table.repoId, table.userId),
+		index("star_user_idx").on(table.userId),
+	],
 );
 
 /**
@@ -1105,7 +1081,7 @@ export const stars = pgTable(
  * `ignored = false` is "all activity", `ignored = true` is "ignore". No row
  * is "participating and @mentions" (the default).
  */
-export const repositorySubscriptions = pgTable(
+export const repositorySubscriptions = sqliteTable(
 	"repository_subscriptions",
 	{
 		repoId: integer("repo_id")
@@ -1114,13 +1090,13 @@ export const repositorySubscriptions = pgTable(
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		ignored: boolean("ignored").notNull().default(false),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		ignored: integer("ignored", { mode: "boolean" }).notNull().default(false),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.repoId, table.userId] }),
-		userIdx: index("repository_subscription_user_idx").on(table.userId),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.repoId, table.userId] }),
+		index("repository_subscription_user_idx").on(table.userId),
+	],
 );
 
 /**
@@ -1128,10 +1104,10 @@ export const repositorySubscriptions = pgTable(
  * with AES-256-GCM (webhook-secret.ts) and never read back by the API; the
  * delivery state is denormalized onto the row so listing hooks is one read.
  */
-export const webhooks = pgTable(
+export const webhooks = sqliteTable(
 	"webhooks",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -1141,55 +1117,55 @@ export const webhooks = pgTable(
 			.notNull()
 			.default("form"),
 		secretSealed: text("secret_sealed"),
-		events: jsonb("events").$type<string[]>().notNull().default(["push"]),
-		active: boolean("active").notNull().default(true),
+		events: text("events", { mode: "json" })
+			.$type<string[]>()
+			.notNull()
+			.default(["push"]),
+		active: integer("active", { mode: "boolean" }).notNull().default(true),
 		lastStatusCode: integer("last_status_code"),
 		lastStatus: text("last_status"),
 		lastMessage: text("last_message"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		repoIdx: index("webhook_repo_idx").on(table.repoId),
-	}),
+	(table) => [index("webhook_repo_idx").on(table.repoId)],
 );
 
 /** One outbound delivery attempt; only the newest per hook are kept. */
-export const webhookDeliveries = pgTable(
+export const webhookDeliveries = sqliteTable(
 	"webhook_deliveries",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		webhookId: integer("webhook_id")
 			.notNull()
 			.references(() => webhooks.id, { onDelete: "cascade" }),
 		guid: text("guid").notNull(),
 		event: text("event").notNull(),
 		action: text("action"),
-		requestHeaders: jsonb("request_headers")
+		requestHeaders: text("request_headers", { mode: "json" })
 			.$type<Record<string, string>>()
 			.notNull(),
 		requestPayload: text("request_payload"),
 		status: text("status").$type<"success" | "failure">().notNull(),
 		statusCode: integer("status_code"),
-		responseHeaders: jsonb("response_headers").$type<Record<
+		responseHeaders: text("response_headers", { mode: "json" }).$type<Record<
 			string,
 			string
 		> | null>(),
 		responsePayload: text("response_payload"),
 		durationMs: integer("duration_ms").notNull(),
-		redelivery: boolean("redelivery").notNull().default(false),
-		deliveredAt: timestamptz("delivered_at").notNull().defaultNow(),
+		redelivery: integer("redelivery", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		deliveredAt: timestamptz("delivered_at").notNull().default(now),
 	},
-	(table) => ({
-		webhookIdx: index("webhook_delivery_webhook_idx").on(
-			table.webhookId,
-			table.id,
-		),
-	}),
+	(table) => [
+		index("webhook_delivery_webhook_idx").on(table.webhookId, table.id),
+	],
 );
 
 /** `follower_id` follows `followee_id` (never themselves). */
-export const follows = pgTable(
+export const follows = sqliteTable(
 	"follows",
 	{
 		followerId: text("follower_id")
@@ -1198,25 +1174,19 @@ export const follows = pgTable(
 		followeeId: text("followee_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.followerId, table.followeeId] }),
-		followeeIdx: index("follow_followee_idx").on(
-			table.followeeId,
-			table.createdAt,
-		),
-		notSelf: check(
-			"follow_not_self",
-			sql`${table.followerId} <> ${table.followeeId}`,
-		),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.followerId, table.followeeId] }),
+		index("follow_followee_idx").on(table.followeeId, table.createdAt),
+		check("follow_not_self", sql`${table.followerId} <> ${table.followeeId}`),
+	],
 );
 
-export const repositoryCollaborators = pgTable(
+export const repositoryCollaborators = sqliteTable(
 	"repository_collaborators",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
@@ -1227,15 +1197,12 @@ export const repositoryCollaborators = pgTable(
 			.$type<"read" | "triage" | "write" | "maintain" | "admin">()
 			.notNull()
 			.default("read"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		repoUserIdx: uniqueIndex("collab_repo_user_idx").on(
-			table.repoId,
-			table.userId,
-		),
-		userIdx: index("collab_user_idx").on(table.userId),
-	}),
+	(table) => [
+		uniqueIndex("collab_repo_user_idx").on(table.repoId, table.userId),
+		index("collab_user_idx").on(table.userId),
+	],
 );
 
 /**
@@ -1244,50 +1211,60 @@ export const repositoryCollaborators = pgTable(
  * branch has at most one rule, as on GitHub). `required_status_checks_strict`
  * null is GitHub's `required_status_checks: null`.
  */
-export const branchProtectionRules = pgTable(
+export const branchProtectionRules = sqliteTable(
 	"branch_protection_rules",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		repoId: integer("repo_id")
 			.notNull()
 			.references(() => repositories.id, { onDelete: "cascade" }),
 		pattern: text("pattern").notNull(),
-		requiresPullRequest: boolean("requires_pull_request")
+		requiresPullRequest: integer("requires_pull_request", { mode: "boolean" })
 			.notNull()
 			.default(false),
 		requiredApprovingReviewCount: integer("required_approving_review_count")
 			.notNull()
 			.default(0),
-		dismissStaleReviews: boolean("dismiss_stale_reviews")
+		dismissStaleReviews: integer("dismiss_stale_reviews", { mode: "boolean" })
 			.notNull()
 			.default(false),
-		requireCodeOwnerReviews: boolean("require_code_owner_reviews")
+		requireCodeOwnerReviews: integer("require_code_owner_reviews", {
+			mode: "boolean",
+		})
 			.notNull()
 			.default(false),
-		requiredStatusChecksStrict: boolean("required_status_checks_strict"),
-		enforceAdmins: boolean("enforce_admins").notNull().default(false),
-		allowForcePushes: boolean("allow_force_pushes").notNull().default(false),
-		allowDeletions: boolean("allow_deletions").notNull().default(false),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		requiredStatusChecksStrict: integer("required_status_checks_strict", {
+			mode: "boolean",
+		}),
+		enforceAdmins: integer("enforce_admins", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		allowForcePushes: integer("allow_force_pushes", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		allowDeletions: integer("allow_deletions", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		repoPatternIdx: uniqueIndex("branch_protection_repo_pattern_idx").on(
+	(table) => [
+		uniqueIndex("branch_protection_repo_pattern_idx").on(
 			table.repoId,
 			table.pattern,
 		),
-		repoCreatedIdx: index("branch_protection_repo_created_idx").on(
+		index("branch_protection_repo_created_idx").on(
 			table.repoId,
 			table.createdAt,
 		),
-	}),
+	],
 );
 
 /**
  * A context a rule requires; `app_id` null means any app, as on GitHub.
  * `(rule_id, context)` is also the read order the REST object returns.
  */
-export const branchProtectionStatusChecks = pgTable(
+export const branchProtectionStatusChecks = sqliteTable(
 	"branch_protection_status_checks",
 	{
 		ruleId: integer("rule_id")
@@ -1296,15 +1273,13 @@ export const branchProtectionStatusChecks = pgTable(
 		context: text("context").notNull(),
 		appId: integer("app_id"),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.ruleId, table.context] }),
-	}),
+	(table) => [primaryKey({ columns: [table.ruleId, table.context] })],
 );
 
-export const activities = pgTable(
+export const activities = sqliteTable(
 	"activities",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -1313,54 +1288,48 @@ export const activities = pgTable(
 		}),
 		/** With `metadata`, one ActivityEvent — written only via recordActivity. */
 		type: text("type").$type<ActivityType>().notNull(),
-		metadata: jsonb("metadata").$type<ActivityMetadata>(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		metadata: text("metadata", { mode: "json" }).$type<ActivityMetadata>(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		userCreatedIdx: index("activity_user_created_idx").on(
-			table.userId,
-			table.createdAt,
-		),
-		repoCreatedIdx: index("activity_repo_created_idx").on(
-			table.repoId,
-			table.createdAt,
-		),
-	}),
+	(table) => [
+		index("activity_user_created_idx").on(table.userId, table.createdAt),
+		index("activity_repo_created_idx").on(table.repoId, table.createdAt),
+	],
 );
 
 /** Personal access tokens for git over HTTPS; only the SHA-256 is stored. */
-export const tokens = pgTable(
+export const tokens = sqliteTable(
 	"tokens",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		name: text("name").notNull(),
 		tokenHash: text("token_hash").notNull().unique(),
-		scopes: jsonb("scopes").$type<TokenScope[]>().notNull(),
+		scopes: text("scopes", { mode: "json" }).$type<TokenScope[]>().notNull(),
 		lastUsedAt: timestamptz("last_used_at"),
 		expiresAt: timestamptz("expires_at"),
 		/** Set on tokens issued through an OAuth app's authorization code flow. */
 		oauthAppId: integer("oauth_app_id").references(() => oauthApps.id, {
 			onDelete: "cascade",
 		}),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		userIdx: index("token_user_idx").on(table.userId),
-		oauthAppIdx: index("token_oauth_app_idx").on(table.oauthAppId),
-	}),
+	(table) => [
+		index("token_user_idx").on(table.userId),
+		index("token_oauth_app_idx").on(table.oauthAppId),
+	],
 );
 
 /**
  * OAuth apps a user registered at /settings/developers. The client secret is
  * shown once and only its SHA-256 is stored, like a token.
  */
-export const oauthApps = pgTable(
+export const oauthApps = sqliteTable(
 	"oauth_apps",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -1369,18 +1338,16 @@ export const oauthApps = pgTable(
 		callbackUrl: text("callback_url").notNull(),
 		clientId: text("client_id").notNull().unique(),
 		clientSecretHash: text("client_secret_hash").notNull(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		userIdx: index("oauth_app_user_idx").on(table.userId),
-	}),
+	(table) => [index("oauth_app_user_idx").on(table.userId)],
 );
 
 /**
  * Authorization codes from /login/oauth/authorize, exchanged once at
  * /login/oauth/access_token. Only the SHA-256 of the code is stored.
  */
-export const oauthCodes = pgTable(
+export const oauthCodes = sqliteTable(
 	"oauth_codes",
 	{
 		codeHash: text("code_hash").primaryKey(),
@@ -1391,14 +1358,12 @@ export const oauthCodes = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		redirectUri: text("redirect_uri").notNull(),
-		scopes: jsonb("scopes").$type<TokenScope[]>().notNull(),
+		scopes: text("scopes", { mode: "json" }).$type<TokenScope[]>().notNull(),
 		expiresAt: timestamptz("expires_at").notNull(),
 		consumedAt: timestamptz("consumed_at"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		expiresIdx: index("oauth_code_expires_idx").on(table.expiresAt),
-	}),
+	(table) => [index("oauth_code_expires_idx").on(table.expiresAt)],
 );
 
 /**
@@ -1406,15 +1371,15 @@ export const oauthCodes = pgTable(
  * code is stored; the user code is the short code typed on `/login/device`.
  * A row is single-use: `consumedAt` is set when its token is issued.
  */
-export const deviceCodes = pgTable(
+export const deviceCodes = sqliteTable(
 	"device_codes",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		deviceCodeHash: text("device_code_hash").notNull().unique(),
 		/** Canonical `XXXX-XXXX` form. */
 		userCode: text("user_code").notNull().unique(),
 		clientId: text("client_id").notNull(),
-		scopes: jsonb("scopes").$type<TokenScope[]>().notNull(),
+		scopes: text("scopes", { mode: "json" }).$type<TokenScope[]>().notNull(),
 		status: text("status").$type<DeviceCodeStatus>().notNull(),
 		/** Set on approval or denial. */
 		userId: text("user_id").references(() => user.id, { onDelete: "cascade" }),
@@ -1423,11 +1388,9 @@ export const deviceCodes = pgTable(
 		lastPolledAt: timestamptz("last_polled_at"),
 		expiresAt: timestamptz("expires_at").notNull(),
 		consumedAt: timestamptz("consumed_at"),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		expiresIdx: index("device_code_expires_idx").on(table.expiresAt),
-	}),
+	(table) => [index("device_code_expires_idx").on(table.expiresAt)],
 );
 
 /**
@@ -1435,17 +1398,17 @@ export const deviceCodes = pgTable(
  * (src/server/rate-limit.ts). One small row per rate-limited caller per
  * window; `key` is Better Auth's own limiter key (client IP + route).
  */
-export const rateLimits = pgTable(
+export const rateLimits = sqliteTable(
 	"rate_limits",
 	{
 		key: text("key").primaryKey(),
 		count: integer("count").notNull(),
 		windowStartedAt: timestamptz("window_started_at").notNull(),
 	},
-	(table) => ({
+	(table) => [
 		// Supports the periodic expiry prune; without it every prune is a scan.
-		windowIdx: index("rate_limit_window_idx").on(table.windowStartedAt),
-	}),
+		index("rate_limit_window_idx").on(table.windowStartedAt),
+	],
 );
 
 /**
@@ -1454,24 +1417,25 @@ export const rateLimits = pgTable(
  * (uppercase hex) so a signature's issuer is matched without re-parsing every
  * key on every commit read.
  */
-export const gpgKeys = pgTable(
+export const gpgKeys = sqliteTable(
 	"gpg_keys",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		primaryKeyId: text("primary_key_id").notNull(),
-		keyIds: jsonb("key_ids").$type<string[]>().notNull(),
+		keyIds: text("key_ids", { mode: "json" }).$type<string[]>().notNull(),
 		publicKey: text("public_key").notNull(),
-		emails: jsonb("emails").$type<string[]>().notNull().default([]),
-		canSign: boolean("can_sign").notNull().default(true),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		emails: text("emails", { mode: "json" })
+			.$type<string[]>()
+			.notNull()
+			.default([]),
+		canSign: integer("can_sign", { mode: "boolean" }).notNull().default(true),
+		createdAt: timestamptz("created_at").notNull().default(now),
 		expiresAt: timestamptz("expires_at"),
 	},
-	(table) => ({
-		userIdx: index("gpg_key_user_idx").on(table.userId),
-	}),
+	(table) => [index("gpg_key_user_idx").on(table.userId)],
 );
 
 /**
@@ -1479,21 +1443,19 @@ export const gpgKeys = pgTable(
  * `POST /user/ssh_signing_keys`. The fingerprint is OpenSSH's SHA256 form:
  * it is shown to the user and matched against an SSHSIG signature's key.
  */
-export const sshSigningKeys = pgTable(
+export const sshSigningKeys = sqliteTable(
 	"ssh_signing_keys",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		title: text("title").notNull(),
 		key: text("key").notNull(),
 		fingerprint: text("fingerprint").notNull(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		userIdx: index("ssh_signing_key_user_idx").on(table.userId),
-	}),
+	(table) => [index("ssh_signing_key_user_idx").on(table.userId)],
 );
 
 export type Repository = typeof repositories.$inferSelect;
@@ -1515,10 +1477,10 @@ export type CollaboratorRole =
  * src/server/timeline-store.ts, on the issue (or pull request) `issue_id`.
  * `payload` is the event minus its `event` name.
  */
-export const timelineEvents = pgTable(
+export const timelineEvents = sqliteTable(
 	"timeline_events",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		issueId: integer("issue_id")
 			.notNull()
 			.references(() => issues.id, { onDelete: "cascade" }),
@@ -1526,7 +1488,7 @@ export const timelineEvents = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		event: text("event").$type<TimelineEventType>().notNull(),
-		payload: jsonb("payload")
+		payload: text("payload", { mode: "json" })
 			.$type<Omit<TimelineEvent, "event">>()
 			.notNull()
 			.default({}),
@@ -1534,14 +1496,14 @@ export const timelineEvents = pgTable(
 		sourceIssueId: integer("source_issue_id").references(() => issues.id, {
 			onDelete: "cascade",
 		}),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		issueIdx: index("timeline_issue_idx").on(table.issueId, table.createdAt),
-		crossReferenceIdx: uniqueIndex("timeline_cross_reference_idx")
+	(table) => [
+		index("timeline_issue_idx").on(table.issueId, table.createdAt),
+		uniqueIndex("timeline_cross_reference_idx")
 			.on(table.issueId, table.sourceIssueId)
 			.where(sql`${table.event} = 'cross-referenced'`),
-	}),
+	],
 );
 
 /**
@@ -1550,7 +1512,7 @@ export const timelineEvents = pgTable(
  * Secret means unlisted, not private: anyone holding the id reads it. Its git
  * bytes live at `gists/{id}/git` in R2.
  */
-export const gists = pgTable(
+export const gists = sqliteTable(
 	"gists",
 	{
 		/** 32 lowercase hex (GitHub's shape); the id is also the storage segment. */
@@ -1564,30 +1526,24 @@ export const gists = pgTable(
 			.notNull()
 			.default("public"),
 		/** The gist this one was forked from; null once the parent is deleted. */
-		forkOfId: text("fork_of_id").references((): AnyPgColumn => gists.id, {
+		forkOfId: text("fork_of_id").references((): AnySQLiteColumn => gists.id, {
 			onDelete: "set null",
 		}),
 		/** GitHub's `fork`: stays true after the parent is deleted. */
-		isFork: boolean("is_fork").notNull().default(false),
+		isFork: integer("is_fork", { mode: "boolean" }).notNull().default(false),
 		/** Last REST update or push (GitHub's `pushed_at`). */
-		pushedAt: timestamptz("pushed_at").notNull().defaultNow(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		pushedAt: timestamptz("pushed_at").notNull().default(now),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		ownerCreatedIdx: index("gist_owner_created_idx").on(
-			table.ownerId,
-			table.createdAt,
-		),
-		visibilityUpdatedIdx: index("gist_visibility_updated_idx").on(
-			table.visibility,
-			table.updatedAt,
-		),
-		forkOfIdx: index("gist_fork_of_idx").on(table.forkOfId),
-	}),
+	(table) => [
+		index("gist_owner_created_idx").on(table.ownerId, table.createdAt),
+		index("gist_visibility_updated_idx").on(table.visibility, table.updatedAt),
+		index("gist_fork_of_idx").on(table.forkOfId),
+	],
 );
 
-export const gistStars = pgTable(
+export const gistStars = sqliteTable(
 	"gist_stars",
 	{
 		gistId: text("gist_id")
@@ -1596,18 +1552,18 @@ export const gistStars = pgTable(
 		userId: text("user_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
 	},
-	(table) => ({
-		pk: primaryKey({ columns: [table.gistId, table.userId] }),
-		userIdx: index("gist_star_user_idx").on(table.userId),
-	}),
+	(table) => [
+		primaryKey({ columns: [table.gistId, table.userId] }),
+		index("gist_star_user_idx").on(table.userId),
+	],
 );
 
-export const gistComments = pgTable(
+export const gistComments = sqliteTable(
 	"gist_comments",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		gistId: text("gist_id")
 			.notNull()
 			.references(() => gists.id, { onDelete: "cascade" }),
@@ -1615,26 +1571,23 @@ export const gistComments = pgTable(
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
 		body: text("body").notNull(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		gistCreatedIdx: index("gist_comment_gist_created_idx").on(
-			table.gistId,
-			table.createdAt,
-		),
-		userIdx: index("gist_comment_user_idx").on(table.userId),
-	}),
+	(table) => [
+		index("gist_comment_gist_created_idx").on(table.gistId, table.createdAt),
+		index("gist_comment_user_idx").on(table.userId),
+	],
 );
 
 /**
  * Projects v2 owned by a user. `number` is a per-owner sequence, claimed from
  * `users.next_project_number` with one atomic UPDATE.
  */
-export const projectV2 = pgTable(
+export const projectV2 = sqliteTable(
 	"project_v2",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		ownerId: text("owner_id")
 			.notNull()
 			.references(() => user.id, { onDelete: "cascade" }),
@@ -1642,25 +1595,22 @@ export const projectV2 = pgTable(
 		title: text("title").notNull(),
 		shortDescription: text("short_description"),
 		readme: text("readme"),
-		public: boolean("public").notNull().default(false),
-		closed: boolean("closed").notNull().default(false),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		public: integer("public", { mode: "boolean" }).notNull().default(false),
+		closed: integer("closed", { mode: "boolean" }).notNull().default(false),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 		closedAt: timestamptz("closed_at"),
 	},
-	(table) => ({
-		ownerNumberIdx: uniqueIndex("project_v2_owner_number_idx").on(
-			table.ownerId,
-			table.number,
-		),
-	}),
+	(table) => [
+		uniqueIndex("project_v2_owner_number_idx").on(table.ownerId, table.number),
+	],
 );
 
 /** A project's fields: the built-in `Status` plus the custom ones. */
-export const projectV2Fields = pgTable(
+export const projectV2Fields = sqliteTable(
 	"project_v2_fields",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		projectId: integer("project_id")
 			.notNull()
 			.references(() => projectV2.id, { onDelete: "cascade" }),
@@ -1669,21 +1619,21 @@ export const projectV2Fields = pgTable(
 			.$type<"TEXT" | "NUMBER" | "DATE" | "SINGLE_SELECT">()
 			.notNull(),
 		position: integer("position").notNull(),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		projectNameIdx: uniqueIndex("project_v2_field_name_idx").on(
+	(table) => [
+		uniqueIndex("project_v2_field_name_idx").on(
 			table.projectId,
 			sql`lower(${table.name})`,
 		),
-	}),
+	],
 );
 
-export const projectV2SingleSelectOptions = pgTable(
+export const projectV2SingleSelectOptions = sqliteTable(
 	"project_v2_single_select_options",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		fieldId: integer("field_id")
 			.notNull()
 			.references(() => projectV2Fields.id, { onDelete: "cascade" }),
@@ -1691,22 +1641,22 @@ export const projectV2SingleSelectOptions = pgTable(
 		color: text("color").notNull(),
 		position: integer("position").notNull(),
 	},
-	(table) => ({
-		fieldNameIdx: uniqueIndex("project_v2_option_name_idx").on(
+	(table) => [
+		uniqueIndex("project_v2_option_name_idx").on(
 			table.fieldId,
 			sql`lower(${table.name})`,
 		),
-	}),
+	],
 );
 
 /**
  * An item's content is either an issue or pull request (`issueId`) or draft
  * text; the check keeps exactly one set.
  */
-export const projectV2Items = pgTable(
+export const projectV2Items = sqliteTable(
 	"project_v2_items",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		projectId: integer("project_id")
 			.notNull()
 			.references(() => projectV2.id, { onDelete: "cascade" }),
@@ -1715,31 +1665,25 @@ export const projectV2Items = pgTable(
 		}),
 		draftTitle: text("draft_title"),
 		draftBody: text("draft_body"),
-		archived: boolean("archived").notNull().default(false),
-		createdAt: timestamptz("created_at").notNull().defaultNow(),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		archived: integer("archived", { mode: "boolean" }).notNull().default(false),
+		createdAt: timestamptz("created_at").notNull().default(now),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		projectIssueIdx: uniqueIndex("project_v2_item_issue_idx").on(
-			table.projectId,
-			table.issueId,
-		),
-		projectCreatedIdx: index("project_v2_item_created_idx").on(
-			table.projectId,
-			table.createdAt,
-		),
-		oneContent: check(
+	(table) => [
+		uniqueIndex("project_v2_item_issue_idx").on(table.projectId, table.issueId),
+		index("project_v2_item_created_idx").on(table.projectId, table.createdAt),
+		check(
 			"project_v2_item_content",
 			sql`(${table.issueId} is null) <> (${table.draftTitle} is null)`,
 		),
-	}),
+	],
 );
 
 /** One value per item and field; the store sets the column matching the field's type. */
-export const projectV2ItemFieldValues = pgTable(
+export const projectV2ItemFieldValues = sqliteTable(
 	"project_v2_item_field_values",
 	{
-		id: serial("id").primaryKey(),
+		id: integer("id").primaryKey({ autoIncrement: true }),
 		itemId: integer("item_id")
 			.notNull()
 			.references(() => projectV2Items.id, { onDelete: "cascade" }),
@@ -1747,18 +1691,18 @@ export const projectV2ItemFieldValues = pgTable(
 			.notNull()
 			.references(() => projectV2Fields.id, { onDelete: "cascade" }),
 		valueText: text("value_text"),
-		valueNumber: doublePrecision("value_number"),
-		valueDate: date("value_date", { mode: "string" }),
+		valueNumber: real("value_number"),
+		valueDate: text("value_date"),
 		optionId: integer("option_id").references(
 			() => projectV2SingleSelectOptions.id,
 			{ onDelete: "cascade" },
 		),
-		updatedAt: timestamptz("updated_at").notNull().defaultNow(),
+		updatedAt: timestamptz("updated_at").notNull().default(now),
 	},
-	(table) => ({
-		itemFieldIdx: uniqueIndex("project_v2_value_item_field_idx").on(
+	(table) => [
+		uniqueIndex("project_v2_value_item_field_idx").on(
 			table.itemId,
 			table.fieldId,
 		),
-	}),
+	],
 );

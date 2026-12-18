@@ -12,7 +12,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(
@@ -246,7 +246,9 @@ describe("the rule cap", () => {
 			.from(repositories)
 			.where(eq(repositories.name, "guarded"));
 		if (!repo) throw new Error("no repository guarded");
-		await db.insert(branchProtectionRules).values(
+		const { insertAll } = await import("#/db/bulk");
+		await insertAll(
+			branchProtectionRules,
 			Array.from({ length: 100 }, (_, index) => ({
 				repoId: repo.id,
 				pattern: `branch-${index}`,

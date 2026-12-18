@@ -16,7 +16,6 @@ import {
 	eq,
 	exists,
 	gte,
-	ilike,
 	inArray,
 	isNotNull,
 	isNull,
@@ -43,7 +42,7 @@ import {
 import { user } from "#/db/schema";
 import type { LabelView } from "#/lib/labels";
 import type { ThreadKind } from "#/lib/thread-kind";
-import { containing } from "./db-filters";
+import { inJsonArray, likeContains, parseJson } from "./db-filters";
 import { type MilestoneView, threadMilestoneJson } from "./milestone-store";
 import { type PublicUser, publicUserColumns } from "./repository-lookup";
 
@@ -154,54 +153,53 @@ export interface ThreadSort {
 
 const DEFAULT_SORT: ThreadSort = { by: "created", direction: "desc" };
 
-/** A json value as the driver returns it (parsed, or text on some drivers). */
-const json = <T>(value: unknown): T =>
-	(typeof value === "string" ? JSON.parse(value) : value) as T;
-
-const userJson = (id: AnyColumn) => sql`json_build_object(
+const userJson = (id: AnyColumn) => sql`json_object(
 	'id', ${user.id}, 'apiId', ${user.apiId}, 'username', ${user.username},
 	'name', ${user.name}, 'image', ${user.image}) from ${user} where ${user.id} = ${id}`;
 
-const commentCount = sql<number>`(select count(*)::int from ${comments} where ${comments.issueId} = ${issues.id})`;
+const commentCount = sql<number>`(select count(*) from ${comments} where ${comments.issueId} = ${issues.id})`;
 
 const threadColumns = {
 	issue: issues,
 	pr: pullRequests,
 	author: publicUserColumns,
-	labels: sql`coalesce((select json_agg(json_build_object(
+	labels: sql`(select json_group_array(json_object(
 		'id', ${labels.id}, 'name', ${labels.name}, 'color', ${labels.color},
 		'description', ${labels.description}) order by lower(${labels.name}))
 		from ${threadLabels} inner join ${labels} on ${labels.id} = ${threadLabels.labelId}
-		where ${threadLabels.issueId} = ${issues.id}), '[]'::json)`.mapWith(
-		json<LabelView[]>,
+		where ${threadLabels.issueId} = ${issues.id})`.mapWith(
+		parseJson<LabelView[]>,
 	),
-	assignees: sql`coalesce((select json_agg(json_build_object(
+	assignees: sql`(select json_group_array(json_object(
 		'id', ${user.id}, 'apiId', ${user.apiId}, 'username', ${user.username},
 		'name', ${user.name}, 'image', ${user.image}) order by ${threadAssignees.id})
 		from ${threadAssignees} inner join ${user} on ${user.id} = ${threadAssignees.userId}
-		where ${threadAssignees.issueId} = ${issues.id}), '[]'::json)`.mapWith(
-		json<PublicUser[]>,
+		where ${threadAssignees.issueId} = ${issues.id})`.mapWith(
+		parseJson<PublicUser[]>,
 	),
-	requestedReviewers: sql`coalesce((select json_agg(json_build_object(
+	requestedReviewers: sql`(select json_group_array(json_object(
 		'id', ${user.id}, 'apiId', ${user.apiId}, 'username', ${user.username},
 		'name', ${user.name}, 'image', ${user.image}) order by ${pullRequestReviewRequests.id})
 		from ${pullRequestReviewRequests} inner join ${user} on ${user.id} = ${pullRequestReviewRequests.userId}
-		where ${pullRequestReviewRequests.issueId} = ${issues.id}), '[]'::json)`.mapWith(
-		json<PublicUser[]>,
+		where ${pullRequestReviewRequests.issueId} = ${issues.id})`.mapWith(
+		parseJson<PublicUser[]>,
 	),
 	milestone: threadMilestoneJson,
 	closedBy: sql`(select ${userJson(issues.closedById)})`.mapWith(
-		json<PublicUser | null>,
+		parseJson<PublicUser | null>,
 	),
 	mergedBy: sql`(select ${userJson(pullRequests.mergedBy)})`.mapWith(
-		json<PublicUser | null>,
+		parseJson<PublicUser | null>,
 	),
 	commentsCount: commentCount.mapWith(Number),
 	total: sql<number>`count(*) over ()`.mapWith(Number),
 };
 
-const mentionPattern = (username: string) =>
-	`@${username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9._-])`;
+function mentionsUser(column: AnyColumn, username: string) {
+	const login = username.toLowerCase().replace(/[[*?]/g, "[$&]");
+	// Appending a delimiter makes a mention at the end match the same pattern.
+	return sql`(lower(${column}) || ' ') glob ${`*@${login}[^a-z0-9._-]*`}`;
+}
 
 /** One assignee filter value: a username, `none` or `*`. */
 function assigneeCondition(assignee: string): SQL {
@@ -243,7 +241,7 @@ function issuesWithLabels(names: string[]) {
 				eq(labels.repoId, issues.repoId),
 			),
 		)
-		.where(inArray(sql`lower(${labels.name})`, wanted))
+		.where(inJsonArray(sql`lower(${labels.name})`, wanted))
 		.groupBy(threadLabels.issueId)
 		.having(sql`count(distinct ${labels.id}) = ${wanted.length}`);
 }
@@ -269,15 +267,10 @@ function whereOf(filter: ThreadFilter): SQL | undefined {
 				: isNull(pullRequests.mergedAt),
 		);
 	}
-	if (filter.numbers) add(inArray(issues.number, filter.numbers));
+	if (filter.numbers) add(inJsonArray(issues.number, filter.numbers));
 	if (filter.updatedSince) add(gte(issues.updatedAt, filter.updatedSince));
 	for (const term of filter.terms ?? []) {
-		add(
-			or(
-				ilike(issues.title, containing(term)),
-				ilike(issues.body, containing(term)),
-			),
-		);
+		add(or(likeContains(issues.title, term), likeContains(issues.body, term)));
 	}
 	for (const username of filter.authors ?? []) {
 		add(
@@ -291,11 +284,10 @@ function whereOf(filter: ThreadFilter): SQL | undefined {
 		);
 	}
 	for (const username of filter.mentions ?? []) {
-		const pattern = mentionPattern(username);
 		add(
 			or(
-				sql`${issues.title} ~* ${pattern}`,
-				sql`${issues.body} ~* ${pattern}`,
+				mentionsUser(issues.title, username),
+				mentionsUser(issues.body, username),
 				exists(
 					db
 						.select({ one: sql`1` })
@@ -303,7 +295,7 @@ function whereOf(filter: ThreadFilter): SQL | undefined {
 						.where(
 							and(
 								eq(comments.issueId, issues.id),
-								sql`${comments.body} ~* ${pattern}`,
+								mentionsUser(comments.body, username),
 							),
 						),
 				),
@@ -494,7 +486,7 @@ export async function listThreads(
 	if (first) return { threads: records.map(toThread), total: first.total };
 	if (!options.offset) return { threads: [], total: 0 };
 	const [row] = await db
-		.select({ total: sql<number>`count(*)::int`.mapWith(Number) })
+		.select({ total: sql<number>`count(*)`.mapWith(Number) })
 		.from(issues)
 		.leftJoin(pullRequests, eq(pullRequests.issueId, issues.id))
 		.where(where);

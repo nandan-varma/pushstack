@@ -1,13 +1,13 @@
 /**
  * Shared setup for behavior tests that run the real server functions against
- * real storage: pglite Postgres (the app's schema) and git-fs.ts's in-memory
+ * real storage: D1 via in-memory SQLite and git-fs.ts's in-memory
  * object store. Only the session is faked — `signIn(user)` / `signOut()`
  * pick who's calling.
  *
  * Use with, at the top of a test file (vi.mock is hoisted, so these lines
  * must be literal):
  *
- *   vi.mock("#/db", async () => ({ db: await (await import("<rel>/test/pglite-db")).createTestDb() }));
+ *   vi.mock("#/db", async () => ({ db: await (await import("<rel>/test/d1-db")).createTestDb() }));
  *   vi.mock("@tanstack/react-start", () => import("<rel>/test/server-test-utils"));
  *   vi.mock("#/server/session", () => import("<rel>/test/app-harness").then((h) => h.sessionModule));
  */
@@ -56,26 +56,30 @@ export async function createUsers<N extends string>(
 		email: `${name}@example.com`,
 	}));
 	const now = new Date();
-	await db.insert(user).values(
-		users.map((u) => ({
-			id: u.id,
-			username: u.username,
-			name: u.name,
-			email: u.email,
-			emailVerified: true,
-			createdAt: now,
-			updatedAt: now,
-		})),
-	);
-	// Signup claims the login in the same transaction (src/lib/auth.ts); tests
-	// that create users directly get the same registry state.
-	await db.insert(logins).values(
-		users.map((u) => ({
-			login: u.username,
-			kind: "user" as const,
-			refId: u.id,
-		})),
-	);
+	// Nine bound parameters per user; D1 allows 100 per statement.
+	for (let offset = 0; offset < users.length; offset += 11) {
+		const chunk = users.slice(offset, offset + 11);
+		await db.batch([
+			db.insert(user).values(
+				chunk.map((u) => ({
+					id: u.id,
+					username: u.username,
+					name: u.name,
+					email: u.email,
+					emailVerified: true,
+					createdAt: now,
+					updatedAt: now,
+				})),
+			),
+			db.insert(logins).values(
+				chunk.map((u) => ({
+					login: u.username,
+					kind: "user" as const,
+					refId: u.id,
+				})),
+			),
+		]);
+	}
 	return Object.fromEntries(users.map((u) => [u.username, u])) as Record<
 		string,
 		TestUser
