@@ -862,7 +862,7 @@ async function applyReceivePackAfterInit(
 			newTips,
 			hooks,
 			haveOids,
-			{ incoming: stored?.graph },
+			{ incoming: stored?.graph, trustStored: true },
 		);
 		if (!complete) {
 			await discardIncoming();

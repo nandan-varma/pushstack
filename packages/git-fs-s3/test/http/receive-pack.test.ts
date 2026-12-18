@@ -418,6 +418,79 @@ describe("applyReceivePack", () => {
 		readSpy.mockRestore();
 	});
 
+	it("accepts a new branch at an old commit without re-walking its ancestry", async () => {
+		const inner = new MemoryObjectStore();
+		const reads: string[] = [];
+		const counted: {
+			[k: string]: (...args: never[]) => Promise<unknown>;
+		} = {};
+		for (const name of [
+			"get",
+			"getRange",
+			"getStream",
+			"putStream",
+			"copy",
+			"put",
+			"delete",
+			"head",
+			"list",
+		] as const) {
+			counted[name] = async (...args: unknown[]) => {
+				if (/^(get|getRange|getStream|head|list)$/.test(name)) {
+					reads.push(`${name} ${String(args[0])}`);
+				}
+				return (
+					inner as unknown as Record<
+						string,
+						(...a: unknown[]) => Promise<unknown>
+					>
+				)[name]!(...args);
+			};
+		}
+		const repo: Repo = {
+			fs: createGitFs(counted as unknown as MemoryObjectStore),
+			gitdir: "git",
+			cache: {},
+		};
+		await git.init({
+			...repo,
+			dir: repo.gitdir,
+			bare: true,
+			defaultBranch: "main",
+		});
+		let oldCommit: string | undefined;
+		for (let i = 0; i < 40; i++) {
+			const oid = await commitFilesToBare(repo, {
+				branch: "main",
+				message: `commit ${i}\n`,
+				author,
+				files: [{ path: "file.txt", content: `v${i}\n` }],
+			});
+			if (i === 10) oldCommit = oid;
+		}
+		if (!oldCommit) throw new Error("fixture commit missing");
+
+		reads.length = 0;
+		const { results } = await applyReceivePack(
+			repo,
+			parseReceivePackBody(
+				concatBuffers(
+					pktLine(`${ZERO_OID} ${oldCommit} refs/heads/old-branch\n`),
+					new TextEncoder().encode("0000"),
+				),
+			),
+			{ defaultBranch: "main", repack: false },
+		);
+		// The stored commit is verified once; its ancestry is not re-walked.
+		const objectReads = reads.filter((call) => {
+			const key = call.slice(call.indexOf(" ") + 1);
+			return key.includes("/objects/") && !key.endsWith(".idx");
+		});
+
+		expect(results).toEqual([{ refName: "refs/heads/old-branch", ok: true }]);
+		expect(objectReads.length).toBeLessThanOrEqual(60);
+	});
+
 	it("still accepts a fast-forward push when pre-existing history has become unreadable", async () => {
 		// Regression test for a real incident: the object-graph validation
 		// walked the *entire* history reachable from the new tip on every
