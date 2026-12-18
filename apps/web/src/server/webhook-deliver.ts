@@ -37,8 +37,7 @@ export interface WebhookHttpResponse {
 }
 
 export type WebhookAttempt =
-	| { response: WebhookHttpResponse }
-	| { failure: string; retryable: boolean };
+	{ response: WebhookHttpResponse } | { failure: string; retryable: boolean };
 
 export interface WebhookTransportRequest {
 	url: URL;

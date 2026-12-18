@@ -3,7 +3,7 @@
  * `createPullRequest`: the head is a branch of the repository, or a branch of
  * a fork in its network, copied in and pinned as `refs/pull/<n>/head`.
  */
-import { analyzeMerge, getBranches } from "./git-read";
+import { getBranches } from "./git-read";
 import { safeBranchNameSchema } from "./git-ref-name";
 import { repoFor } from "./git-repo";
 import { withRepositoryLock } from "./git-repo-lock";
@@ -88,13 +88,6 @@ export async function createPullRequest(
 				`No commits between ${input.base} and ${head.branch}`,
 			);
 		}
-		const { canMerge } = await analyzeMerge(
-			ownerKey,
-			repo.name,
-			head.branch,
-			input.base,
-		);
-		if (!canMerge) throw invalid("head");
 	} else {
 		fork = head.repo
 			? await acceptForkHead(repo, head.repo, input.userId)

@@ -3,7 +3,7 @@
  *
  * Implement this interface to back git with any storage system. Two
  * implementations ship with the package: {@link ../stores/memory.MemoryObjectStore}
- * and {@link ../stores/s3.S3ObjectStore}.
+ * and {@link ../stores/s3.createS3Store}.
  */
 export interface ObjectStore {
 	/** Return the object's bytes, or `null` if the key does not exist. */
@@ -93,6 +93,11 @@ export interface GitFsOptions {
 	hintTtlMs?: number;
 	/** Diagnostic sink for notable fs events (hint detection results). */
 	onNote?: (message: string) => void;
+	/**
+	 * The scope a loose-object detection is shared within; see
+	 * `CacheOptions.coalesceScope`. Default: the whole process.
+	 */
+	coalesceScope?: () => object | undefined;
 }
 
 export type Encoding = "utf8";

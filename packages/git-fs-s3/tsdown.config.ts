@@ -4,7 +4,6 @@ export default defineConfig({
 	entry: {
 		index: "src/index.ts",
 		s3: "src/stores/s3.ts",
-		"fetch-s3": "src/stores/fetch-s3.ts",
 		r2: "src/stores/r2-binding.ts",
 		node: "src/stores/file.ts",
 		ops: "src/ops/index.ts",
@@ -21,6 +20,6 @@ export default defineConfig({
 	sourcemap: true,
 	clean: true,
 	deps: {
-		neverBundle: ["@aws-sdk/client-s3", "aws4fetch", "isomorphic-git", "diff"],
+		neverBundle: ["aws4fetch", "isomorphic-git", "diff"],
 	},
 });

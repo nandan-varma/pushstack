@@ -1,6 +1,6 @@
 {
 	"name": "git-fs-s3",
-	"version": "0.20.0",
+	"version": "0.21.0",
 	"description": "isomorphic-git filesystem backend for S3-compatible object storage (AWS S3, Cloudflare R2, MinIO) — run git servers without a disk",
 	"type": "module",
 	"exports": {
@@ -11,10 +11,6 @@
 		"./s3": {
 			"types": "./dist/types/stores/s3.d.ts",
 			"import": "./dist/s3.js"
-		},
-		"./fetch-s3": {
-			"types": "./dist/types/stores/fetch-s3.d.ts",
-			"import": "./dist/fetch-s3.js"
 		},
 		"./r2": {
 			"types": "./dist/types/stores/r2-binding.d.ts",
@@ -81,20 +77,16 @@
 	},
 	"dependencies": {
 		"fast-xml-parser": "5.12.1",
-		"lru-cache": "^11.5.3",
+		"lru-cache": "^11.6.0",
 		"p-limit": "^7.3.3",
 		"pako": "^1.0.11"
 	},
 	"peerDependencies": {
-		"@aws-sdk/client-s3": ">=3.0.0",
 		"aws4fetch": ">=1.0.0",
 		"diff": ">=5.0.0",
 		"isomorphic-git": ">=1.44.3"
 	},
 	"peerDependenciesMeta": {
-		"@aws-sdk/client-s3": {
-			"optional": true
-		},
 		"aws4fetch": {
 			"optional": true
 		},
@@ -106,14 +98,13 @@
 		}
 	},
 	"devDependencies": {
-		"@aws-sdk/client-s3": "^3.1161.0",
 		"@pushstack/tsconfig": "workspace:*",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.12",
 		"aws4fetch": "^1.0.20",
 		"diff": "^9.0.0",
-		"isomorphic-git": "^1.44.9",
-		"tsdown": "^0.23.4",
+		"isomorphic-git": "^1.45.13",
+		"tsdown": "^0.23.10",
 		"typescript": "^7.0.2",
-		"vitest": "^5.0.5"
+		"vitest": "^5.1.2"
 	}
 }

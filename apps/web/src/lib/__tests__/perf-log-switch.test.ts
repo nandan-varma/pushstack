@@ -13,6 +13,7 @@ describe("browser perf-log switch", () => {
 
 	it("is on in dev regardless of storage", () => {
 		vi.stubEnv("DEV", true);
+		vi.stubEnv("MODE", "development");
 		expect(isPerfLogEnabled()).toBe(true);
 	});
 

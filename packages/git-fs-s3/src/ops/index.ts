@@ -77,7 +77,6 @@ export {
 	summarizeCommit,
 } from "./history.js";
 export { getLastCommitsForTree } from "./last-commit.js";
-export { analyzeMerge, fastForwardMerge, type MergeAnalysis } from "./merge.js";
 export { type PackedWritesOptions, withPackedWrites } from "./packed-writes.js";
 export {
 	getSubmodules,

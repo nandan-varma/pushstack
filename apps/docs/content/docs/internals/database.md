@@ -51,8 +51,8 @@ REST lists — a single indexed `SELECT` per page, with the total from
 ## Migrations
 
 From `apps/web`, generate with `pnpm db:generate`, review the SQL in
-`drizzle/<timestamp>_<name>/migration.sql`, and run `pnpm db:migrate:local`
-to apply it to the local Workers simulation. The orchestrator applies
+`drizzle/<timestamp>_<name>/migration.sql`; `pnpm dev` and the tests apply
+it to their local SQLite on start. The orchestrator applies
 remote migrations with `pnpm db:migrate <database-id>` before deploying code
 that depends on them.
 

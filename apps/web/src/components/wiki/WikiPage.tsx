@@ -4,6 +4,7 @@ import { lazy, Suspense } from "react";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { wikiPageTitle } from "@/components/wiki/WikiHistory";
 import {
 	repositoryByNameQueryOptions,
 	repositoryWikiPageQueryOptions,
@@ -11,11 +12,6 @@ import {
 } from "@/lib/query-options";
 
 const MarkdownRenderer = lazy(() => import("@/components/MarkdownRenderer"));
-
-/** GitHub titles a page from its file name: `Second-Page.md` is "Second Page". */
-function pageTitle(name: string): string {
-	return name.replace(/-/g, " ");
-}
 
 export function WikiPage({
 	owner,
@@ -46,17 +42,40 @@ export function WikiPage({
 	}
 
 	const current = data.page;
-	const title = pageTitle(current?.name ?? page ?? "Home");
+	const title = wikiPageTitle(current?.name ?? page ?? "Home");
 	const linkBase = `/${owner}/${name}/wiki`;
-	const newPage = (
-		<Link to="/$owner/$name/wiki/$page" params={{ owner, name, page: "_new" }}>
-			<Button variant={current ? "outline" : "default"}>New page</Button>
-		</Link>
+	const actions = (
+		<div className="flex gap-2">
+			{current && data.canEdit && (
+				<Link
+					to="/$owner/$name/wiki/$page/$action"
+					params={{ owner, name, page: current.name, action: "_edit" }}
+				>
+					<Button variant="outline">Edit</Button>
+				</Link>
+			)}
+			{current && (
+				<Link
+					to="/$owner/$name/wiki/$page/$action"
+					params={{ owner, name, page: current.name, action: "_history" }}
+				>
+					<Button variant="outline">History</Button>
+				</Link>
+			)}
+			{data.canEdit && (
+				<Link
+					to="/$owner/$name/wiki/$page"
+					params={{ owner, name, page: "_new" }}
+				>
+					<Button variant={current ? "outline" : "default"}>New page</Button>
+				</Link>
+			)}
+		</div>
 	);
 
 	return (
 		<div className="space-y-6">
-			<PageHeader title={title} actions={data.canEdit && newPage} />
+			<PageHeader title={title} actions={actions} />
 			<div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
 				<article className="min-w-0">
 					{current?.tooLarge ? (
@@ -112,7 +131,7 @@ export function WikiPage({
 											current?.name === wikiPage ? "page" : undefined
 										}
 									>
-										{pageTitle(wikiPage)}
+										{wikiPageTitle(wikiPage)}
 									</Link>
 								</li>
 							))}

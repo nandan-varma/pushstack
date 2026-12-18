@@ -69,10 +69,6 @@ export const MAX_OBJECT_BYTES = 32 * 1024 * 1024;
 
 /** Deepest delta chain followed to a base; git's own default is 50. */
 const MAX_DELTA_DEPTH = 64;
-/** Gap between two entries that one batched read still spans. */
-const BATCH_GAP_BYTES = 64 * 1024;
-/** The most one batched read fetches. */
-const BATCH_SPAN_BYTES = 4 * 1024 * 1024;
 /** Range reads one batch keeps in flight at once. */
 const BATCH_IN_FLIGHT = 8;
 /**
@@ -81,7 +77,7 @@ const BATCH_IN_FLIGHT = 8;
  * hit memory instead of issuing one range request per object.
  */
 const READ_BLOCK_BYTES = 1024 * 1024;
-const MAX_READ_BLOCKS = 8;
+const MAX_READ_BLOCKS = 12;
 /** Resolved objects kept for delta bases and repeated reads (per repository). */
 const RESOLVED_CACHE_BYTES = 8 * 1024 * 1024;
 /** Only objects up to this size are worth keeping resolved. */
@@ -174,6 +170,10 @@ function upperBound(sorted: Float64Array, value: number): number {
 /** One pack entry's identity, for caches and delta-chain bookkeeping. */
 function entryKey(pack: PackInfo, offset: number): string {
 	return `${pack.base}:${offset}`;
+}
+
+function blockKey(pack: PackInfo, blockBytes: number, index: number): string {
+	return `${pack.key}:${blockBytes}:${index}`;
 }
 
 export function entryEnd(pack: PackInfo, offset: number): number {
@@ -276,10 +276,6 @@ export class PackReader {
 	private readonly read: RangeRead;
 	private readonly maxObjectBytes: number;
 	private listing: Promise<PackInfo[]> | null = null;
-	private windows = new Map<
-		string,
-		Array<{ start: number; bytes: Uint8Array }>
-	>();
 	private readonly blocks = new Map<string, Uint8Array>();
 
 	constructor(
@@ -424,75 +420,52 @@ export class PackReader {
 			if (located) targets.push({ oid, located });
 		}
 		await this.prefetch(targets.map((target) => target.located));
-		try {
-			for (let i = 0; i < targets.length; i += 64) {
-				await Promise.all(
-					targets.slice(i, i + 64).map(async ({ oid, located }) => {
-						found.set(
-							oid,
-							await this.readAt(
-								located.pack,
-								located.offset,
-								0,
-								oid,
-								new Set(),
-							),
-						);
-					}),
-				);
-			}
-		} finally {
-			this.windows.clear();
+		for (let i = 0; i < targets.length; i += 64) {
+			await Promise.all(
+				targets.slice(i, i + 64).map(async ({ oid, located }) => {
+					found.set(
+						oid,
+						await this.readAt(located.pack, located.offset, 0, oid, new Set()),
+					);
+				}),
+			);
 		}
 		return found;
 	}
 
-	/** Fetch spans covering `targets` so the reads that follow hit memory. */
+	/**
+	 * Fetch the blocks holding `targets`, a few at a time, so the reads that
+	 * follow hit memory. Blocks outlive the batch: a walk's next level usually
+	 * lands in the same blocks, so a whole-history walk costs about one read
+	 * per block of the regions it touches rather than one per object.
+	 */
 	private async prefetch(targets: readonly Located[]): Promise<void> {
-		const byPack = new Map<PackInfo, number[]>();
+		const missing = new Map<
+			string,
+			{ pack: PackInfo; blockBytes: number; index: number }
+		>();
 		for (const { pack, offset } of targets) {
-			const list = byPack.get(pack) ?? [];
-			list.push(offset);
-			byPack.set(pack, list);
-		}
-		const tasks: Array<() => Promise<void>> = [];
-		for (const [pack, offsets] of byPack) {
-			offsets.sort((a, b) => a - b);
-			let spanStart = -1;
-			let spanEnd = -1;
-			const flush = () => {
-				if (spanStart < 0) return;
-				const start = spanStart;
-				const end = spanEnd;
-				tasks.push(async () => {
-					const bytes = await this.read(pack.key, start, end - 1);
-					if (!bytes) throw new PackVanishedError(pack.key);
-					const list = this.windows.get(pack.key) ?? [];
-					list.push({ start, bytes });
-					this.windows.set(pack.key, list);
-				});
-			};
-			for (const offset of offsets) {
-				const end = entryEnd(pack, offset);
-				if (
-					spanStart >= 0 &&
-					offset - spanEnd <= BATCH_GAP_BYTES &&
-					end - spanStart <= BATCH_SPAN_BYTES
-				) {
-					spanEnd = Math.max(spanEnd, end);
-				} else {
-					flush();
-					spanStart = offset;
-					spanEnd = end;
+			const end = entryEnd(pack, offset);
+			if (end - offset > READ_BLOCK_BYTES) continue;
+			const blockBytes = this.blockBytes(pack);
+			const last = Math.floor((end - 1) / blockBytes);
+			for (
+				let index = Math.floor(offset / blockBytes);
+				index <= last;
+				index++
+			) {
+				const key = blockKey(pack, blockBytes, index);
+				if (!this.blocks.has(key) && missing.size < MAX_READ_BLOCKS) {
+					missing.set(key, { pack, blockBytes, index });
 				}
 			}
-			flush();
 		}
+		const tasks = [...missing.values()];
 		let next = 0;
 		const worker = async () => {
 			while (next < tasks.length) {
 				const task = tasks[next++];
-				if (task) await task();
+				if (task) await this.readBlock(task.pack, task.blockBytes, task.index);
 			}
 		};
 		await Promise.all(
@@ -516,11 +489,6 @@ export class PackReader {
 		start: number,
 		end: number,
 	): Promise<Uint8Array> {
-		for (const window of this.windows.get(pack.key) ?? []) {
-			if (start >= window.start && end <= window.start + window.bytes.length) {
-				return window.bytes.subarray(start - window.start, end - window.start);
-			}
-		}
 		const length = end - start;
 		if (length > READ_BLOCK_BYTES) {
 			const bytes = await this.read(pack.key, start, end - 1);
@@ -564,7 +532,7 @@ export class PackReader {
 		blockBytes: number,
 		index: number,
 	): Promise<Uint8Array> {
-		const key = `${pack.key}:${blockBytes}:${index}`;
+		const key = blockKey(pack, blockBytes, index);
 		const cached = this.blocks.get(key);
 		if (cached) {
 			this.blocks.delete(key);

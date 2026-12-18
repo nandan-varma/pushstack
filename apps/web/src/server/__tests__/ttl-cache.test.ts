@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { perfContext } from "../perf-log";
 import { createTtlCoalescedCache } from "../ttl-cache";
 
 function deferred<T>() {
@@ -26,32 +27,44 @@ describe("createTtlCoalescedCache", () => {
 		await expect(cache.get("k", async () => 2)).resolves.toBe(2);
 	});
 
-	it("coalesces concurrent fetches for one key and reports hit, miss and coalesce", async () => {
-		const onHit = vi.fn();
-		const onMiss = vi.fn();
-		const onCoalesce = vi.fn();
-		const cache = createTtlCoalescedCache<string>({
-			ttlMs: 1000,
-			onHit,
-			onMiss,
-			onCoalesce,
-		});
+	it("never shares a fetch between requests", async () => {
+		const cache = createTtlCoalescedCache<string>({ ttlMs: 1000 });
 		const gate = deferred<string>();
 		const compute = vi.fn(() => gate.promise);
-
-		const first = cache.get("k", compute);
-		const second = cache.get("k", async () => "ignored");
-		expect(compute).toHaveBeenCalledTimes(1);
-		expect(onMiss).toHaveBeenCalledWith("k");
-		expect(onCoalesce).toHaveBeenCalledWith("k");
-
+		const first = perfContext("a", () => cache.get("k", compute));
+		const second = perfContext("b", () => cache.get("k", compute));
 		gate.resolve("v");
 		await expect(Promise.all([first, second])).resolves.toEqual(["v", "v"]);
-
-		await expect(cache.get("k", compute)).resolves.toBe("v");
-		expect(onHit).toHaveBeenCalledWith("k");
-		expect(compute).toHaveBeenCalledTimes(1);
+		expect(compute).toHaveBeenCalledTimes(2);
 	});
+
+	it("coalesces concurrent fetches for one key within a request and reports hit, miss and coalesce", () =>
+		perfContext("request", async () => {
+			const onHit = vi.fn();
+			const onMiss = vi.fn();
+			const onCoalesce = vi.fn();
+			const cache = createTtlCoalescedCache<string>({
+				ttlMs: 1000,
+				onHit,
+				onMiss,
+				onCoalesce,
+			});
+			const gate = deferred<string>();
+			const compute = vi.fn(() => gate.promise);
+
+			const first = cache.get("k", compute);
+			const second = cache.get("k", async () => "ignored");
+			expect(compute).toHaveBeenCalledTimes(1);
+			expect(onMiss).toHaveBeenCalledWith("k");
+			expect(onCoalesce).toHaveBeenCalledWith("k");
+
+			gate.resolve("v");
+			await expect(Promise.all([first, second])).resolves.toEqual(["v", "v"]);
+
+			await expect(cache.get("k", compute)).resolves.toBe("v");
+			expect(onHit).toHaveBeenCalledWith("k");
+			expect(compute).toHaveBeenCalledTimes(1);
+		}));
 
 	it("caches null and false, but never treats an expired key as a hit", async () => {
 		const cache = createTtlCoalescedCache<null | false>({ ttlMs: 20 });

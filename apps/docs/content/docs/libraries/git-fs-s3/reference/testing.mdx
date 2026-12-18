@@ -30,16 +30,16 @@ It has no dependencies and no `node:` imports.
 	without a network.
 </ApiSignature>
 
-The result exposes `fetch` (pass it to `createFetchS3Store`), `objects` (the
+The result exposes `fetch` (pass it to `createS3Store`), `objects` (the
 backing `Map<string, Uint8Array>`, for seeding and assertions) and `requests`
 (every `{ method, key, query }` received, in order).
 
 ```typescript
-import { createFetchS3Store } from 'git-fs-s3/fetch-s3';
+import { createS3Store } from 'git-fs-s3/s3';
 import { createFakeS3 } from 'git-fs-s3/testing';
 
 const s3 = createFakeS3({ bucket: 'test', pageSize: 2 });
-const store = createFetchS3Store({
+const store = createS3Store({
 	endpoint: 'https://s3.test',
 	bucket: 'test',
 	accessKeyId: 'id',

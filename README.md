@@ -13,7 +13,7 @@ Node 26 (`.node-version`) and pnpm 12.14.0 (`packageManager`).
 ```bash
 npm install --global pnpm@12.14.0
 pnpm install
-pnpm dev:local   # http://localhost:3000
+pnpm dev   # http://localhost:3000
 ```
 
 Local development uses SQLite and on-disk Git under `apps/web/.pushstack-local/`,

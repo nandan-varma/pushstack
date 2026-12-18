@@ -2,6 +2,13 @@
 
 This changelog is derived from this repository's release history; it is ordered newest first.
 
+## [0.8.1] - 2026-12-17
+
+### Changed
+
+- Dependencies updated within their ranges; the README no longer points at
+  `git-fs-s3`'s removed `analyzeMerge`.
+
 ## [0.8.0] - 2026-11-18
 
 ### Changed

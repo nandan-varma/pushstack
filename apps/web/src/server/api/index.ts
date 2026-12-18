@@ -12,21 +12,15 @@ import {
 	addStatusCheckContexts,
 	deleteAdminBranchProtection,
 	deleteBranchProtection,
-	deleteDeletionProtection,
-	deleteForcePushProtection,
 	deletePullRequestReviewProtection,
 	getAdminBranchProtection,
 	getAllStatusCheckContexts,
 	getBranchProtection,
-	getDeletionProtection,
-	getForcePushProtection,
 	getPullRequestReviewProtection,
 	getStatusChecksProtection,
 	removeStatusCheckContexts,
 	removeStatusCheckProtection,
 	setAdminBranchProtection,
-	setDeletionProtection,
-	setForcePushProtection,
 	setStatusCheckContexts,
 	updateBranchProtection,
 	updatePullRequestReviewProtection,
@@ -257,7 +251,13 @@ import {
 	updateTeamHandler,
 } from "./teams";
 import { listEvents, listTimelineItems } from "./timeline";
-import { getAuthenticatedUser, getUser, getUserById } from "./users";
+import {
+	getAuthenticatedUser,
+	getUser,
+	getUserById,
+	listPublicKeysForUser,
+	listPublicSshKeysForCaller,
+} from "./users";
 import {
 	deleteRepoSubscriptionForCaller,
 	getRepoSubscriptionForCaller,
@@ -318,6 +318,9 @@ const HANDLERS = {
 	"users/create-gpg-key-for-authenticated-user": createGpgKeyForCaller,
 	"users/get-gpg-key-for-authenticated-user": getGpgKeyForCaller,
 	"users/delete-gpg-key-for-authenticated-user": deleteGpgKeyForCaller,
+	"users/list-public-ssh-keys-for-authenticated-user":
+		listPublicSshKeysForCaller,
+	"users/list-public-keys-for-user": listPublicKeysForUser,
 	"users/list-ssh-signing-keys-for-authenticated-user":
 		listSshSigningKeysForCaller,
 	"users/create-ssh-signing-key-for-authenticated-user":
@@ -410,12 +413,6 @@ const HANDLERS = {
 	"repos/get-admin-branch-protection": getAdminBranchProtection,
 	"repos/set-admin-branch-protection": setAdminBranchProtection,
 	"repos/delete-admin-branch-protection": deleteAdminBranchProtection,
-	"repos/get-force-push-protection": getForcePushProtection,
-	"repos/set-force-push-protection": setForcePushProtection,
-	"repos/delete-force-push-protection": deleteForcePushProtection,
-	"repos/get-deletion-protection": getDeletionProtection,
-	"repos/set-deletion-protection": setDeletionProtection,
-	"repos/delete-deletion-protection": deleteDeletionProtection,
 	"repos/get-branch": getBranch,
 	"repos/list-tags": listTags,
 	"repos/list-webhooks": listRepoWebhooks,

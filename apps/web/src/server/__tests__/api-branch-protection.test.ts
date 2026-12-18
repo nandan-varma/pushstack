@@ -128,8 +128,6 @@ describe("an unprotected branch", () => {
 			"required_status_checks/contexts",
 			"required_pull_request_reviews",
 			"enforce_admins",
-			"allow_force_pushes",
-			"allow_deletions",
 		]) {
 			const response = await call(`${protection("bare")}/${path}`);
 			expect(response.status, path).toBe(404);
@@ -173,14 +171,8 @@ describe("a protected branch", () => {
 				enabled: true,
 			},
 			required_linear_history: { enabled: false },
-			allow_force_pushes: {
-				url: `${BASE}/repos/alice/proj/branches/main/protection/allow_force_pushes`,
-				enabled: false,
-			},
-			allow_deletions: {
-				url: `${BASE}/repos/alice/proj/branches/main/protection/allow_deletions`,
-				enabled: false,
-			},
+			allow_force_pushes: { enabled: false },
+			allow_deletions: { enabled: false },
 			block_creations: { enabled: false },
 			required_conversation_resolution: { enabled: false },
 			lock_branch: { enabled: false },
@@ -209,11 +201,6 @@ describe("a protected branch", () => {
 			url: `${BASE}/repos/alice/proj/branches/main/protection/enforce_admins`,
 			enabled: true,
 		});
-
-		const forcePush = await call(`${protection("proj")}/allow_force_pushes`);
-		expect(forcePush.body.enabled).toBe(false);
-		const deletions = await call(`${protection("proj")}/allow_deletions`);
-		expect(deletions.body.enabled).toBe(false);
 	});
 
 	it("says protected: true on the branch and the branch list", async () => {

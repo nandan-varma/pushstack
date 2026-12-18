@@ -57,7 +57,7 @@ viewers, upload, comment forms) are covered only by e2e.
 Config is `apps/web/playwright.config.ts`; `pnpm test:e2e` (`:ui`, `:headed`)
 runs it. Two rules before touching it:
 
-- Playwright starts `pnpm dev:local` with a dedicated SQLite file under
+- Playwright starts `pnpm dev` with a dedicated SQLite file under
   `.pushstack-local/e2e/`. Tests that create, verify or delete users require that
   local database. Specs that don't use those fixtures can use `E2E_BASE_URL`.
 - It runs with one worker on purpose: all specs share one dev server, one
@@ -66,7 +66,7 @@ runs it. Two rules before touching it:
 
 ## Checking compatibility with real gh
 
-`gh` is the compatibility bar, so check it by hand against `pnpm dev:local`
+`gh` is the compatibility bar, so check it by hand against `pnpm dev`
 (port 3000, data in `.pushstack-local/`, verification links printed to the log),
 working from a scratch directory and never `~/.config/gh`:
 

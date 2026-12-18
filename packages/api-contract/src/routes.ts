@@ -242,6 +242,16 @@ export const routes = {
 		docs: `${DOCS}/users/gpg-keys#delete-a-gpg-key-for-the-authenticated-user`,
 		status: 204,
 	},
+	"users/list-public-ssh-keys-for-authenticated-user": {
+		method: "GET",
+		path: "/user/keys",
+		docs: `${DOCS}/users/keys#list-public-ssh-keys-for-the-authenticated-user`,
+	},
+	"users/list-public-keys-for-user": {
+		method: "GET",
+		path: "/users/{username}/keys",
+		docs: `${DOCS}/users/keys#list-public-keys-for-a-user`,
+	},
 	"users/list-ssh-signing-keys-for-authenticated-user": {
 		method: "GET",
 		path: "/user/ssh_signing_keys",
@@ -655,38 +665,6 @@ export const routes = {
 		method: "DELETE",
 		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/enforce_admins",
 		docs: `${DOCS}/branches/branch-protection#delete-admin-branch-protection`,
-		status: 204,
-	},
-	"repos/get-force-push-protection": {
-		method: "GET",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_force_pushes",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/set-force-push-protection": {
-		method: "POST",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_force_pushes",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/delete-force-push-protection": {
-		method: "DELETE",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_force_pushes",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-		status: 204,
-	},
-	"repos/get-deletion-protection": {
-		method: "GET",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_deletions",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/set-deletion-protection": {
-		method: "POST",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_deletions",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/delete-deletion-protection": {
-		method: "DELETE",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_deletions",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
 		status: 204,
 	},
 	"repos/get-branch": {

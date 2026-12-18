@@ -194,8 +194,7 @@ export async function getContents(ctx: ApiContext) {
 }
 
 type FileWriteOperation =
-	| "repos/create-or-update-file-contents"
-	| "repos/delete-file";
+	"repos/create-or-update-file-contents" | "repos/delete-file";
 type FileWriteBody = RequestBody<FileWriteOperation>;
 
 /** What every file write needs: a writable repo, a valid path and branch, an author. */

@@ -14,8 +14,10 @@ import {
 	listWikiPages,
 	readWikiChrome,
 	readWikiPage,
+	readWikiPageAt,
 	saveWikiPage as saveWikiPageToGit,
 	type WikiPage,
+	wikiPageHistory,
 } from "./wiki-git";
 
 const WIKI_HOME = "Home";
@@ -58,6 +60,42 @@ export const getWikiPage = createServerFn({ method: "GET" })
 		readWithAccess("getWikiPage", data.repoId, async (repo) => {
 			if (!repo.hasWiki) throw notFound();
 			return readWikiView(repo, data.page);
+		}),
+	);
+
+/** A page's revisions, newest first (`/wiki/{page}/_history`). */
+export const getWikiHistory = createServerFn({ method: "GET" })
+	.validator(z.object({ repoId: z.number(), page: safeWikiPageSchema }))
+	.handler(({ data }) =>
+		readWithAccess("getWikiHistory", data.repoId, async (repo) => {
+			if (!repo.hasWiki) throw notFound();
+			return {
+				page: data.page,
+				commits: await wikiPageHistory(repo.owner.login, repo.name, data.page),
+			};
+		}),
+	);
+
+/** A page as one revision left it (`/wiki/{page}/{sha}`); 404 outside its history. */
+export const getWikiRevision = createServerFn({ method: "GET" })
+	.validator(
+		z.object({
+			repoId: z.number(),
+			page: safeWikiPageSchema,
+			sha: z.string().regex(/^[0-9a-f]{40}$/),
+		}),
+	)
+	.handler(({ data }) =>
+		readWithAccess("getWikiRevision", data.repoId, async (repo) => {
+			if (!repo.hasWiki) throw notFound();
+			const revision = await readWikiPageAt(
+				repo.owner.login,
+				repo.name,
+				data.page,
+				data.sha,
+			);
+			if (!revision) throw notFound();
+			return revision;
 		}),
 	);
 

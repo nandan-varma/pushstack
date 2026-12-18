@@ -63,6 +63,14 @@ export function currentRequestId(): string | undefined {
 	return als.getStore()?.request.id;
 }
 
+/**
+ * The current request, as the scope storage reads are coalesced within: a
+ * Worker request must never await another request's I/O.
+ */
+export function requestScope(): object | undefined {
+	return als.getStore()?.request;
+}
+
 export function recentPerfTrees(): string[] {
 	return [...recent].reverse();
 }

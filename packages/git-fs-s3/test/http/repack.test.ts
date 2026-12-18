@@ -17,6 +17,7 @@ import git from "isomorphic-git";
 import { describe, expect, it, vi } from "vitest";
 import {
 	consolidateKeptPacks,
+	geometricRollup,
 	repackRepository,
 } from "../../src/http/repack.js";
 import { rawFs } from "../../src/http/types.js";
@@ -29,6 +30,7 @@ import {
 } from "../../src/ops/index.js";
 import { parsePackFileName } from "../../src/pack-files.js";
 import { readPackIndex } from "../../src/pack-index.js";
+import { getPackReader } from "../../src/pack-reader.js";
 import { storePack } from "../../src/pack-write.js";
 import { gitCommit, scratchGit } from "../support/git-cli.js";
 import { writeDeltaAgainstPrOnlyBlob } from "../support/packs.js";
@@ -86,6 +88,19 @@ async function deleteLooseObjects(repo: Repo, store: MemoryObjectStore) {
 		await store.delete(key);
 	}
 }
+
+describe("geometricRollup", () => {
+	const packs = (...counts: number[]) => counts.map((count) => ({ count }));
+	it("leaves a geometric progression alone", () => {
+		expect(geometricRollup(packs(1, 3, 10, 1000))).toEqual([]);
+	});
+	it("rolls up the small end until the next pack dominates it", () => {
+		expect(geometricRollup(packs(1000, 3, 1, 1, 10))).toEqual(packs(1, 1, 3));
+	});
+	it("rolls up everything when no pack dominates", () => {
+		expect(geometricRollup(packs(5, 6, 7, 8))).toHaveLength(4);
+	});
+});
 
 describe("repackRepository", () => {
 	it("streams five packs into one Git can verify, retaining PR heads and dropping unreachable objects", async () => {
@@ -279,13 +294,30 @@ describe("repackRepository", () => {
 		}
 
 		const sourceBytes = await packBytes();
-		const stale = await repackRepository(repo, { threshold: 4 });
+		const [largest] = [...(await getPackReader(repo).packs())].sort(
+			(a, b) => b.count - a.count,
+		);
+		const geometric = await repackRepository(repo, { threshold: 4 });
+		expect(geometric).toEqual(
+			expect.arrayContaining(small.map((n) => `objects/pack/${n}.pack`)),
+		);
+		expect(geometric).not.toContain(`objects/pack/${largest?.base}.pack`);
+		expect(
+			(await fsp.readdir(packDir)).filter((f) => f.endsWith(".pack")),
+		).toHaveLength(2);
+
+		const stale = await repackRepository(repo, { threshold: 0 });
 
 		expect(stale).toEqual(
 			expect.arrayContaining([
+				`objects/pack/${largest?.base}.pack`,
+				`objects/pack/${largest?.base}.idx`,
+			]),
+		);
+		expect(geometric).toEqual(
+			expect.arrayContaining([
 				`objects/pack/${base}.pack`,
 				`objects/pack/${base}.bitmap`,
-				...small.map((n) => `objects/pack/${n}.pack`),
 			]),
 		);
 		const remaining = await fsp.readdir(packDir);

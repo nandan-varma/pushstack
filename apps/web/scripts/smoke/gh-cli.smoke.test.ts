@@ -380,6 +380,11 @@ describe.skipIf(!enabled)(
 			expect((await gh("auth", "token", "--hostname", host)).stdout).toBe(PAT);
 		});
 
+		it("lists SSH keys without a warning (there are none)", async () => {
+			const listed = await gh("ssh-key", "list");
+			expect(listed.stderr).not.toMatch(/HTTP \d+/);
+		});
+
 		it("views a repository", async () => {
 			const { stdout } = await ghAs(
 				"repo-view",

@@ -46,11 +46,9 @@ to `.cloudflare/output/v1`. Check a Worker change locally with
 `pnpm exec cf build` and `pnpm exec cf deploy --dry-run`; never deploy from a
 worker branch.
 
-`pnpm dev` / `vite preview` run in workerd; apply the local D1 migrations
-before use and supply the bindings documented in `apps/web/.env.example`.
-`pnpm dev:local` instead runs Vite in Node with on-disk SQLite and Git under
-`.pushstack-local/`, and logs email. Both use the same Worker entry and D1
-driver. See [database migrations](/docs/internals/database) for deployment order.
+`pnpm dev` runs Vite in Node with on-disk SQLite and Git under
+`.pushstack-local/`, and logs email; it uses the same Worker entry and D1
+driver as production. See [database migrations](/docs/internals/database) for deployment order.
 
 ### Production deploys
 

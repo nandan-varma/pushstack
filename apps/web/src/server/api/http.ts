@@ -45,13 +45,7 @@ const BASE_HEADERS = {
 
 /** A custom media type the request asks for (`Accept: application/vnd.github.raw+json`). */
 export type MediaFormat =
-	| "json"
-	| "raw"
-	| "object"
-	| "html"
-	| "diff"
-	| "patch"
-	| "sha";
+	"json" | "raw" | "object" | "html" | "diff" | "patch" | "sha";
 
 const MEDIA_TYPE =
 	/application\/vnd\.github(?:\.v3)?\.(raw|object|html|diff|patch|sha)(?:\+json)?/i;

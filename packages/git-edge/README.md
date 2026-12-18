@@ -78,12 +78,6 @@ Merges `sourceRef` into `targetRef` at the object level — no worktree.
 
 Returns `{ commitOid }` — the new merge commit, or the fast-forwarded `targetRef`'s new oid.
 
-Want a cheap pre-merge check (resolve both refs, check ancestry, no tree walk
-— "would this be a fast-forward, or has it diverged") before deciding whether
-to show a "conflicts likely" hint in a UI? That's `git-fs-s3/ops`'s
-`analyzeMerge`, not this package's — it composes with `threeWayMerge` (same
-`{ fs, gitdir, cache? }` shape) without either package importing the other.
-
 ### `rebaseable(repo, sourceRef, targetRef)`
 
 Whether a rebase merge of `sourceRef` onto `targetRef` would succeed — GitHub's

@@ -128,11 +128,7 @@ function signature({ name, email, date }: GitIdentityInput) {
 }
 
 export type TreeEntryMode =
-	| "100644"
-	| "100755"
-	| "040000"
-	| "160000"
-	| "120000";
+	"100644" | "100755" | "040000" | "160000" | "120000";
 
 export interface TreeEntryInput {
 	path: string;

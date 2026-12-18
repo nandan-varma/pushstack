@@ -38,14 +38,14 @@ Measured with gh 2.102.1 by the real-gh smoke test
 | `gh repo delete` | REST `DELETE /repos/{owner}/{repo}` (GitHub has no delete mutation in GraphQL either) |
 | `gh repo archive` | Not yet (`archiveRepository` is not served; REST `PATCH` with `archived` is) |
 | `gh release …` | Served, not yet measured with real gh: `list` reads `Repository.releases`; `view`, `create`, `edit`, `delete`, `upload`, `download` use the REST release routes |
-| `gh issue list`, `gh issue view`, `gh issue status` | GraphQL reads served (`Repository.issues`/`issue`/`issueOrPullRequest`); `gh issue status` checked by hand with gh 2.103.1 against `pnpm dev:local`; fixture-tested |
+| `gh issue list`, `gh issue view`, `gh issue status` | GraphQL reads served (`Repository.issues`/`issue`/`issueOrPullRequest`); `gh issue status` checked by hand with gh 2.103.1 against `pnpm dev`; fixture-tested |
 | `gh label list` | GraphQL `Repository.labels` served; fixture-tested, not yet measured with real gh |
 | `gh issue create`, `gh issue comment`, `gh issue edit`, `gh issue close`, `gh issue reopen`, `gh label create/delete` | Measured with real gh 2.104.0 in the smoke (`pnpm smoke:git`); documents fixture-validated. `projectIds` is accepted when empty, as gh always sends it |
 | `gh issue create/edit/list --milestone`, `gh issue view --comments` | Measured with real gh 2.104.0 in the smoke: a title resolves through `Repository.milestones(states:)`, `createIssue`/`updateIssue` apply it, and `Issue.projectCards`/`projectItems` answer empty (gh asks for both) |
 | `gh pr create`, `gh pr view --json …` (every field), `gh pr diff`, `gh pr comment`, `gh pr review`, `gh pr edit`, `gh pr merge`, `gh pr close`, `gh pr reopen`, `gh pr ready` | Measured with real gh 2.104.0 in the smoke: a full pull request lifecycle. `gh pr create --head owner:branch` from a fork uses `headRepositoryId` (REST-tested; the smoke has one account). `files`, `changedFiles`, `mergeCommit`, `mergedBy`, `Commit.authors` and `messageBody` are served; `projectCards` (classic projects, which `pr edit` reads) is always empty |
 | `gh pr list` | GraphQL reads served; fixture-tested |
-| `gh pr status` | GraphQL `Query.search` (repository-scoped) and the PR status fields served; checked by hand with gh 2.103.1 against `pnpm dev:local`; fixture-tested |
-| `gh search repos`, `gh search issues`, `gh search prs` | REST `GET /search/repositories` and `GET /search/issues` (gh uses REST here, not GraphQL), plus `GET /meta`; checked by hand with gh 2.103.1 against `pnpm dev:local`; api-tested |
+| `gh pr status` | GraphQL `Query.search` (repository-scoped) and the PR status fields served; checked by hand with gh 2.103.1 against `pnpm dev`; fixture-tested |
+| `gh search repos`, `gh search issues`, `gh search prs` | REST `GET /search/repositories` and `GET /search/issues` (gh uses REST here, not GraphQL), plus `GET /meta`; checked by hand with gh 2.103.1 against `pnpm dev`; api-tested |
 
 ## Authentication and scopes
 
@@ -125,9 +125,9 @@ does not resolve through `node(id:)`.
 `defaultBranchRef`, `owner`, `stargazerCount`, `viewerHasStarred`,
 `viewerPermission`, `viewerCanAdminister`, merge-method flags and the
 `isArchived`, `isTemplate`, `homepageUrl`, `hasIssuesEnabled`, `hasWikiEnabled`,
-`hasProjectsEnabled` (the repository's settings; wikis and projects default off
-because none exist) and the always-false/null facts PushStack has no notion of
-(forks, mirrors, `parent`, `repositoryTopics`). `pushedAt` is `null` (not tracked yet;
+`hasProjectsEnabled` (the repository's settings; a new repository has a wiki,
+as on GitHub, and projects once enabled), `isFork` and `parent`, and the always-false/null
+facts PushStack has no notion of (mirrors, `repositoryTopics`). `pushedAt` is `null` (not tracked yet;
 `PUSHED_AT` ordering uses `updatedAt`, as the REST API's `pushed` sort does).
 `sshUrl` follows GitHub's format, but PushStack serves git over HTTPS only.
 
@@ -248,8 +248,9 @@ authorized session or PAT, just like other archive URLs.
 
 `createRepository` refuses what PushStack cannot do (`teamId`, `template`,
 `homepageUrl`, `INTERNAL`, disabling issues) with `UNPROCESSABLE`; it accepts
-`hasWikiEnabled`, which gh always sends, and the repository reports
-the default (`hasWikiEnabled: false`).
+`hasWikiEnabled`, which gh always sends; `updateRepository(hasWikiEnabled:)`
+turns the wiki on or off. Wiki pages themselves have no API, as on GitHub: they
+are a git repository at `{owner}/{repo}.wiki.git`.
 
 `Repository.issue(number:)`, `issueOrPullRequest(number:)` and `issues(first:,
 after:, last:, before:, states:, labels:, orderBy:, filterBy:)` serve `Issue`

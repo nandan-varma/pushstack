@@ -3,17 +3,18 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
 	MAX_BODY_CHARS,
-	MAX_LIST_SKIP,
 	MAX_PROJECT_DESCRIPTION_CHARS,
 	MAX_PROJECT_FIELD_NAME_CHARS,
 	MAX_PROJECT_FIELDS,
 	MAX_PROJECT_FILTER_CHARS,
+	MAX_PROJECT_ITEM_PAGE,
 	MAX_PROJECT_OPTION_NAME_CHARS,
 	MAX_PROJECT_SINGLE_SELECT_OPTIONS,
 	MAX_PROJECT_TEXT_VALUE_CHARS,
 	MAX_PROJECT_TITLE_CHARS,
 	MAX_PROJECTS_PER_USER,
 	MAX_THREAD_TITLE_CHARS,
+	PROJECT_ITEM_PAGE_SIZE,
 } from "#/lib/limits";
 import type { ProjectFilterItem, ProjectItemKind } from "#/lib/project-filter";
 import { perfContext } from "./perf-log";
@@ -46,7 +47,6 @@ import { readRepoByName } from "./repository-lookup";
 import { getCurrentUser, getCurrentUserOptional } from "./session";
 
 const PROJECT_PAGE_SIZE = 20;
-const ITEM_PAGE_SIZE = 50;
 
 export interface ProjectSummary {
 	number: number;
@@ -208,12 +208,7 @@ export const getUserProject = createServerFn({ method: "GET" })
 			q: z.string().max(MAX_PROJECT_FILTER_CHARS).optional(),
 			sort: z.string().max(MAX_PROJECT_FIELD_NAME_CHARS).optional(),
 			dir: z.enum(["asc", "desc"]).optional(),
-			page: z
-				.number()
-				.int()
-				.min(1)
-				.max(Math.floor(MAX_LIST_SKIP / ITEM_PAGE_SIZE) + 1)
-				.default(1),
+			page: z.number().int().min(1).max(MAX_PROJECT_ITEM_PAGE).default(1),
 		}),
 	)
 	.handler(({ data }) =>
@@ -225,7 +220,7 @@ export const getUserProject = createServerFn({ method: "GET" })
 				viewer?.id,
 			);
 			if (!project) throw notFound();
-			const [{ fields }, options, { items, total, itemCount }] =
+			const [{ fields }, options, { items, total, itemCount, sort }] =
 				await Promise.all([
 					listProjectFields(project.id, {
 						offset: 0,
@@ -233,8 +228,8 @@ export const getUserProject = createServerFn({ method: "GET" })
 					}),
 					listProjectFieldOptions(project.id),
 					listProjectBoardItems(project.id, viewer?.id, {
-						offset: (data.page - 1) * ITEM_PAGE_SIZE,
-						limit: ITEM_PAGE_SIZE,
+						offset: (data.page - 1) * PROJECT_ITEM_PAGE_SIZE,
+						limit: PROJECT_ITEM_PAGE_SIZE,
 						query: data.q,
 						sort: data.sort,
 						dir: data.dir,
@@ -280,7 +275,8 @@ export const getUserProject = createServerFn({ method: "GET" })
 				total,
 				itemCount,
 				page: data.page,
-				pageCount: Math.max(1, Math.ceil(total / ITEM_PAGE_SIZE)),
+				pageCount: Math.max(1, Math.ceil(total / PROJECT_ITEM_PAGE_SIZE)),
+				sort,
 			};
 		}),
 	);
@@ -565,7 +561,7 @@ export const searchUserProjectAddableItems = createServerFn({ method: "GET" })
 					project.id,
 					viewer.id,
 					data.query,
-					ITEM_PAGE_SIZE,
+					PROJECT_ITEM_PAGE_SIZE,
 				);
 				return { items };
 			},

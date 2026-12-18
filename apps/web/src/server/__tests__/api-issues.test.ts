@@ -998,11 +998,12 @@ describe("updating pull requests through issues", () => {
 	});
 	it("edits, closes and reopens a pull request with shared triage and PR events", async () => {
 		signIn(users.alice);
+		await files.createBranch({ data: { repoId, name: "triage-topic" } });
 		const pr = await pulls.createPullRequest({
 			data: {
 				repoId,
 				title: "Issues API PR",
-				sourceBranchName: "topic",
+				sourceBranchName: "triage-topic",
 				targetBranchName: "main",
 			},
 		});

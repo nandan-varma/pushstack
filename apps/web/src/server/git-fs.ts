@@ -42,6 +42,7 @@ import {
 	perfR2,
 	recordCacheHit,
 	recordCacheMiss,
+	requestScope,
 } from "./perf-log";
 
 /**
@@ -56,7 +57,7 @@ type RangeCapableStore = ObjectStore & {
 	copy: NonNullable<ObjectStore["copy"]>;
 };
 
-// `pnpm dev:local` stores bytes on disk under PUSHSTACK_LOCAL_DIR; tests can
+// `pnpm dev` stores bytes on disk under PUSHSTACK_LOCAL_DIR; tests can
 // use process memory. Production uses the STORAGE binding. The backend is
 // initialized on first use.
 let backend: { store: RangeCapableStore } | null = null;
@@ -158,11 +159,13 @@ const cachedStore = createCachedStore(networkStore, {
 	copy: false,
 	onHit: recordCacheHit,
 	onMiss: recordCacheMiss,
+	coalesceScope: requestScope,
 });
 
 export const gitFs = createGitFs(cachedStore, {
 	looseObjectHints: true,
 	onNote: perfNote,
+	coalesceScope: requestScope,
 });
 
 /**

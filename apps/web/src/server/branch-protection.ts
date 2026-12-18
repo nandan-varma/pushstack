@@ -79,8 +79,8 @@ export function branchProtectionView(
 		required_signatures: { enabled: false },
 		enforce_admins: toggle("enforce_admins", rule.enforceAdmins),
 		required_linear_history: { enabled: false },
-		allow_force_pushes: toggle("allow_force_pushes", rule.allowForcePushes),
-		allow_deletions: toggle("allow_deletions", rule.allowDeletions),
+		allow_force_pushes: { enabled: rule.allowForcePushes },
+		allow_deletions: { enabled: rule.allowDeletions },
 		block_creations: { enabled: false },
 		required_conversation_resolution: { enabled: false },
 		lock_branch: { enabled: false },
@@ -215,18 +215,10 @@ export async function deleteBlockedReason(
 
 /** GitHub's `MergeStateStatus` for a pull request. */
 export type MergeStateStatus =
-	| "UNKNOWN"
-	| "DRAFT"
-	| "BEHIND"
-	| "BLOCKED"
-	| "UNSTABLE"
-	| "CLEAN";
+	"UNKNOWN" | "DRAFT" | "BEHIND" | "BLOCKED" | "UNSTABLE" | "CLEAN";
 
 export type ReviewDecision =
-	| "APPROVED"
-	| "CHANGES_REQUESTED"
-	| "REVIEW_REQUIRED"
-	| null;
+	"APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
 
 /** A repository as the write paths hold it: its row, its owner's login and name. */
 export type ProtectedRepository = Repository &

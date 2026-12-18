@@ -19,7 +19,7 @@ import {
 	parsePackDirectory,
 } from "../pack-files.js";
 import { readPackIndex } from "../pack-index.js";
-import { getPackReader } from "../pack-reader.js";
+import { getPackReader, type PackInfo } from "../pack-reader.js";
 import { storeStreamedPack } from "../pack-store.js";
 import { looseReader, streamPack } from "../pack-writer.js";
 import { pullHeadRefName } from "../refs.js";
@@ -97,6 +97,68 @@ async function unlinkPackFiles(repo: Repo, files: PackFileName[]) {
 }
 
 /**
+ * Write one pack holding every object of `packs` (streamed, stored deltas
+ * kept) and delete them. Returns the gitdir-relative paths removed.
+ */
+async function mergePacks(
+	repo: Repo,
+	packs: readonly PackInfo[],
+	listed: readonly PackFileName[],
+): Promise<{ base: string; stale: string[] }> {
+	const oids = new Set<string>();
+	for (const pack of packs) {
+		const entries = readPackIndex(pack.idx);
+		if (!entries) throw new Error(`repack: unreadable index for ${pack.base}`);
+		for (const entry of entries) oids.add(entry.oid);
+	}
+	const wanted = [...oids];
+	const stored = await storeStreamedPack(
+		repo,
+		await streamPack(getPackReader(repo), wanted, {
+			readLoose: looseReader(repo),
+		}),
+	);
+	if (stored.objectCount !== wanted.length) {
+		throw new Error("repack: merged pack is missing objects");
+	}
+	const bases = new Set(packs.map((pack) => pack.base));
+	const stale = listed.filter(
+		(file) => bases.has(file.base) && file.base !== stored.base,
+	);
+	await unlinkPackFiles(repo, stale);
+	return {
+		base: stored.base,
+		stale: stale.map((file) => `objects/pack/${file.name}`),
+	};
+}
+
+/**
+ * The smallest packs to roll up so the rest form a geometric progression (each
+ * pack at least twice the objects of all smaller ones together), as
+ * `git repack --geometric=2` picks them. Rolling up only the small end keeps a
+ * push's repack cost proportional to recent writes, not to the repository.
+ */
+export function geometricRollup<T extends { count: number }>(
+	packs: readonly T[],
+): T[] {
+	const sorted = [...packs].sort((a, b) => a.count - b.count);
+	let split = 0;
+	for (let i = sorted.length - 1; i > 0; i--) {
+		if ((sorted[i] as T).count < 2 * (sorted[i - 1] as T).count) {
+			split = i + 1;
+			break;
+		}
+	}
+	let total = 0;
+	for (let i = 0; i < split; i++) total += (sorted[i] as T).count;
+	while (split < sorted.length && (sorted[split] as T).count < 2 * total) {
+		total += (sorted[split] as T).count;
+		split++;
+	}
+	return split < 2 ? [] : sorted.slice(0, split);
+}
+
+/**
  * Merge unexpired `keep-until` packs into one once `threshold` of them have
  * accumulated: objects written ahead of any ref (each its own small pack)
  * would otherwise pile up — every read lists and loads every index — until
@@ -115,42 +177,25 @@ export async function consolidateKeptPacks(
 	);
 	if (live.length < options.threshold) return [];
 
-	const fsp = rawFs(repo);
-	const packDir = `${repo.gitdir}/objects/pack`;
 	const bases = new Set(live.map(([base]) => base));
-	const oids = new Set<string>();
-	for (const base of bases) {
-		const idx = await fsp.readFile(`${packDir}/${packFileName(base, "idx")}`);
-		const entries = idx instanceof Uint8Array ? readPackIndex(idx) : null;
-		if (!entries) throw new Error(`consolidate: unreadable index for ${base}`);
-		for (const entry of entries) oids.add(entry.oid);
-	}
-	const wanted = [...oids];
-	const stored = await storeStreamedPack(
-		repo,
-		await streamPack(getPackReader(repo), wanted, {
-			readLoose: looseReader(repo),
-		}),
+	const packs = (await getPackReader(repo).refresh()).filter((pack) =>
+		bases.has(pack.base),
 	);
-	const newBase = stored.base;
-	if (stored.objectCount !== wanted.length) {
-		throw new Error("consolidate: merged pack is missing kept objects");
+	if (packs.length !== bases.size) {
+		throw new Error("consolidate: a kept pack has no index");
 	}
+	const merged = await mergePacks(repo, packs, listed);
 	const until = new Date(
 		Math.max(
 			options.keepUntil.getTime(),
 			...live.map(([, date]) => date.getTime()),
 		),
 	);
-	await fsp.writeFile(
-		`${packDir}/${packFileName(newBase, "keep")}`,
+	await rawFs(repo).writeFile(
+		`${repo.gitdir}/objects/pack/${packFileName(merged.base, "keep")}`,
 		keepFileContent(until),
 	);
-	const stale = listed.filter(
-		(file) => bases.has(file.base) && file.base !== newBase,
-	);
-	await unlinkPackFiles(repo, stale);
-	return stale.map((file) => `objects/pack/${file.name}`);
+	return merged.stale;
 }
 
 export interface RepackOptions {
@@ -185,7 +230,7 @@ export async function repackRepository(
 	hooks?: HttpHooks,
 ): Promise<string[]> {
 	const threshold = options?.threshold ?? REPACK_PACK_COUNT_THRESHOLD;
-	const fsp = rawFs(repo);
+	const _fsp = rawFs(repo);
 	const listed = options?.packDirectory
 		? parsePackDirectory([...options.packDirectory])
 		: await readPackDirectory(repo);
@@ -197,6 +242,15 @@ export async function repackRepository(
 	);
 	if (unkept.length < threshold) {
 		return [];
+	}
+	const unkeptBases = new Set(unkept.map((file) => file.base));
+	const candidates = (await getPackReader(repo).refresh()).filter((pack) =>
+		unkeptBases.has(pack.base),
+	);
+	const rollup = geometricRollup(candidates);
+	if (threshold > 0 && rollup.length < 2) return [];
+	if (threshold > 0 && rollup.length < candidates.length) {
+		return (await mergePacks(repo, rollup, listed)).stale;
 	}
 
 	// Pull head refs are roots too: a pull request's head commit lives only in

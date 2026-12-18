@@ -100,13 +100,7 @@ import { repositoryTemplateFields, templateTypeResolvers } from "./templates";
 import type { DomainResolvers, NodeLoader } from "./types";
 
 export type RepoRole =
-	| "owner"
-	| "admin"
-	| "maintain"
-	| "write"
-	| "triage"
-	| "read"
-	| "anonymous";
+	"owner" | "admin" | "maintain" | "write" | "triage" | "read" | "anonymous";
 export type RepoRow = Repository & { owner: PublicUser & { login: string } };
 
 export interface RepositoryNode {

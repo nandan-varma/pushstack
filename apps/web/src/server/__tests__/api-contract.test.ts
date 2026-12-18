@@ -190,6 +190,8 @@ beforeAll(async () => {
 	await check("/user/followers", auth);
 	await check("/users/alice/following");
 	await check("/users/alice/followers");
+	await check("/user/keys", auth);
+	await check("/users/alice/keys");
 	await check("/users/alice/following/bob");
 	await check("/user/following/bob", del(alice));
 
@@ -247,12 +249,6 @@ beforeAll(async () => {
 	await check(`${protection}/enforce_admins`);
 	await check(`${protection}/enforce_admins`, post(alice, {}));
 	await check(`${protection}/enforce_admins`, del(alice));
-	await check(`${protection}/allow_force_pushes`);
-	await check(`${protection}/allow_force_pushes`, post(alice, {}));
-	await check(`${protection}/allow_force_pushes`, del(alice));
-	await check(`${protection}/allow_deletions`);
-	await check(`${protection}/allow_deletions`, post(alice, {}));
-	await check(`${protection}/allow_deletions`, del(alice));
 	await check(`${protection}/required_pull_request_reviews`, del(alice));
 	await check(`${protection}/required_status_checks`, del(alice));
 	await check(protection, del(alice));

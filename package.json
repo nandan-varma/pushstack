@@ -4,8 +4,7 @@
 	"license": "AGPL-3.0-or-later",
 	"type": "module",
 	"scripts": {
-		"dev": "turbo run dev --filter=@pushstack/web",
-		"dev:local": "pnpm --filter @pushstack/web dev:local",
+		"dev": "pnpm --filter @pushstack/web dev",
 		"build": "turbo run build",
 		"typecheck": "turbo run typecheck",
 		"test": "pnpm test:workspace && turbo run test",
@@ -14,16 +13,15 @@
 		"format": "biome format --write",
 		"db:generate": "pnpm --filter @pushstack/web db:generate",
 		"db:migrate": "pnpm --filter @pushstack/web db:migrate",
-		"db:migrate:local": "pnpm --filter @pushstack/web db:migrate:local",
 		"prepare": "husky",
 		"lint": "turbo run lint",
 		"test:workspace": "node --test scripts/workspace.test.mjs scripts/sync-dogfood.test.mjs"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.6.4",
+		"@biomejs/biome": "2.6.11",
 		"husky": "^9.1.7",
-		"lint-staged": "^17.6.0",
-		"turbo": "^2.11.10"
+		"lint-staged": "^17.7.0",
+		"turbo": "^2.11.17"
 	},
 	"lint-staged": {
 		"*.{js,jsx,ts,tsx,json,css}": "biome check --write --no-errors-on-unmatched"

@@ -97,7 +97,7 @@ describe("issues and pull requests", () => {
 					targetBranchName: "main",
 				},
 			}),
-		).rejects.toThrow("Both branches must exist");
+		).rejects.toThrow("head is invalid");
 		await expect(
 			pulls.createPullRequest({
 				data: {
@@ -107,7 +107,7 @@ describe("issues and pull requests", () => {
 					targetBranchName: "main",
 				},
 			}),
-		).rejects.toThrow("two different branches");
+		).rejects.toThrow("No commits between main and main");
 	});
 
 	it("merges, closes the referenced issue, and is idempotent", async () => {

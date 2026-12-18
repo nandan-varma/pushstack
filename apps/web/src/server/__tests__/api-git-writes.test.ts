@@ -359,9 +359,9 @@ describe("unreferenced objects and repacks", () => {
 			git("blobs"),
 			post(alice, { content: "orphan for now" }),
 		);
-		// Force a consolidation: every unkept pack is replaced.
+		// Force a full consolidation: every unkept pack is replaced.
 		const removed = await repackRepository(repoFor("alice", "proj"), {
-			threshold: 1,
+			threshold: 0,
 		});
 		expect(removed.length).toBeGreaterThan(0);
 		afterRepositoryPush("alice", "proj");

@@ -90,6 +90,10 @@ export const compatibilityNotes: Record<OperationId, string> = {
 	"users/get-gpg-key-for-authenticated-user": "`404` for another user's key",
 	"users/delete-gpg-key-for-authenticated-user":
 		"needs a `repo:write` token; `204`; `404` for another user's key",
+	"users/list-public-ssh-keys-for-authenticated-user":
+		"always `[]`: there is no SSH git access, so no authentication keys",
+	"users/list-public-keys-for-user":
+		"always `[]` for an existing user: there is no SSH git access, so no authentication keys",
 	"users/list-ssh-signing-keys-for-authenticated-user":
 		"only the caller's keys; `ssh-ed25519`, `ssh-rsa` and ECDSA keys",
 	"users/create-ssh-signing-key-for-authenticated-user":
@@ -220,20 +224,8 @@ export const compatibilityNotes: Record<OperationId, string> = {
 		"admin or owner only; enables `enforce_admins` and returns the toggle; `404` when unprotected",
 	"repos/delete-admin-branch-protection":
 		"admin or owner only; `204`; disables `enforce_admins`; `404` when unprotected",
-	"repos/set-force-push-protection":
-		"no GitHub REST operation today (the toggle is set through `PUT …/protection`); admin or owner only; enables force pushes and returns the toggle; `404` when unprotected",
-	"repos/delete-force-push-protection":
-		"no GitHub REST operation today; admin or owner only; `204`; blocks force pushes; `404` when unprotected",
-	"repos/set-deletion-protection":
-		"no GitHub REST operation today; admin or owner only; enables branch deletion and returns the toggle; `404` when unprotected",
-	"repos/delete-deletion-protection":
-		"no GitHub REST operation today; admin or owner only; `204`; blocks branch deletion; `404` when unprotected",
 	"repos/get-admin-branch-protection":
 		"the `enforce_admins` toggle of the matching rule; `404` when unprotected",
-	"repos/get-force-push-protection":
-		"no GitHub REST operation today (GitHub carries it only in the protection object); the same `{url, enabled}` toggle; `404` when unprotected",
-	"repos/get-deletion-protection":
-		"no GitHub REST operation today (GitHub carries it only in the protection object); the same `{url, enabled}` toggle; `404` when unprotected",
 	"repos/list-tags": "version order",
 	"repos/list-webhooks":
 		"needs a `repo:write` token (there is no `admin:repo_hook` scope) and ownership or admin; pagination; `config.secret` reads as `********`, never the secret",

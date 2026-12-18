@@ -182,20 +182,6 @@ export async function getAdminBranchProtection(ctx: ApiContext) {
 	);
 }
 
-export async function getForcePushProtection(ctx: ApiContext) {
-	const { fullName, branch, protection } = await protectedBranch(ctx);
-	return json(
-		branchProtectionView(fullName, branch, protection).allow_force_pushes,
-	);
-}
-
-export async function getDeletionProtection(ctx: ApiContext) {
-	const { fullName, branch, protection } = await protectedBranch(ctx);
-	return json(
-		branchProtectionView(fullName, branch, protection).allow_deletions,
-	);
-}
-
 export async function updateBranchProtection(ctx: ApiContext) {
 	const { repo, pattern, fullName } = await writableProtection(ctx);
 	const body = await requestBody(
@@ -362,33 +348,5 @@ export async function setAdminBranchProtection(ctx: ApiContext) {
 
 export async function deleteAdminBranchProtection(ctx: ApiContext) {
 	await rewrite(ctx, () => ({ enforceAdmins: false }));
-	return noContent();
-}
-
-export async function setForcePushProtection(ctx: ApiContext) {
-	const { fullName, pattern, protection } = await rewrite(ctx, () => ({
-		allowForcePushes: true,
-	}));
-	return json(
-		branchProtectionView(fullName, pattern, protection).allow_force_pushes,
-	);
-}
-
-export async function deleteForcePushProtection(ctx: ApiContext) {
-	await rewrite(ctx, () => ({ allowForcePushes: false }));
-	return noContent();
-}
-
-export async function setDeletionProtection(ctx: ApiContext) {
-	const { fullName, pattern, protection } = await rewrite(ctx, () => ({
-		allowDeletions: true,
-	}));
-	return json(
-		branchProtectionView(fullName, pattern, protection).allow_deletions,
-	);
-}
-
-export async function deleteDeletionProtection(ctx: ApiContext) {
-	await rewrite(ctx, () => ({ allowDeletions: false }));
 	return noContent();
 }

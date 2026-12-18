@@ -204,6 +204,12 @@ export const MAX_LIST_SKIP = 10_000;
  */
 export const MAX_HISTORY_WALK = MAX_LIST_SKIP + 100;
 
+/** Items per page of a project's table and board. */
+export const PROJECT_ITEM_PAGE_SIZE = 50;
+/** The last project item page {@link MAX_LIST_SKIP} reaches. */
+export const MAX_PROJECT_ITEM_PAGE =
+	Math.floor(MAX_LIST_SKIP / PROJECT_ITEM_PAGE_SIZE) + 1;
+
 /**
  * The most base64 characters that can decode to `byteLength` bytes — an exact
  * ceiling for validating an encoded payload before decoding it, so an oversized
@@ -243,6 +249,8 @@ export const MAX_DISCUSSION_CATEGORY_EMOJI_CHARS = 32;
 
 /** Wiki pages are a git tree: one page name is a path segment. */
 export const MAX_WIKI_PAGES = 1000;
+/** Revisions one wiki page history lists, newest first (GitHub's page size). */
+export const MAX_WIKI_HISTORY_PAGE_SIZE = 30;
 export const MAX_WIKI_PAGE_NAME_CHARS = 255;
 /**
  * A page larger than this renders a "clone it" notice instead: the bytes were

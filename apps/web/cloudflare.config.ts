@@ -49,6 +49,9 @@ export default defineConfig(({ mode }) => {
 			entrypoint,
 			domains: ["git.nandan.fyi"],
 			observability: { enabled: true },
+			// Every request makes several sequential D1 and R2 round trips; run
+			// the Worker next to them rather than next to the visitor.
+			placement: { mode: "smart" },
 			limits: { cpuMs: 30_000 },
 			exports: { RepoStore: exports.durableObject({ storage: "sqlite" }) },
 			env: {

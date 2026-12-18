@@ -446,6 +446,15 @@ export const endpoints = defineEndpoints({
 		params: z.object({ gpg_key_id: positiveInt }),
 		response: noContent,
 	},
+	"users/list-public-ssh-keys-for-authenticated-user": {
+		query: pagination,
+		response: z.array(z.object({ id: z.number(), key: z.string() })),
+	},
+	"users/list-public-keys-for-user": {
+		params: usernameParams,
+		query: pagination,
+		response: z.array(z.object({ id: z.number(), key: z.string() })),
+	},
 	"users/list-ssh-signing-keys-for-authenticated-user": {
 		response: z.array(sshSigningKey),
 	},
@@ -1116,30 +1125,6 @@ export const endpoints = defineEndpoints({
 		response: branchProtectionToggle,
 	},
 	"repos/delete-admin-branch-protection": {
-		params: branchParams,
-		response: noContent,
-	},
-	"repos/get-force-push-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/set-force-push-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/delete-force-push-protection": {
-		params: branchParams,
-		response: noContent,
-	},
-	"repos/get-deletion-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/set-deletion-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/delete-deletion-protection": {
 		params: branchParams,
 		response: noContent,
 	},
