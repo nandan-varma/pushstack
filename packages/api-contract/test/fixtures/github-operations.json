@@ -1009,6 +1009,14 @@
 			"query": ["page", "per_page"],
 			"body": []
 		},
+		"users/list-public-ssh-keys-for-authenticated-user": {
+			"query": ["page", "per_page"],
+			"body": []
+		},
+		"users/list-public-keys-for-user": {
+			"query": ["page", "per_page"],
+			"body": []
+		},
 		"users/list-followers-for-user": {
 			"query": ["page", "per_page"],
 			"body": []

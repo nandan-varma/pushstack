@@ -85,3 +85,21 @@ export async function getUser(ctx: ApiContext) {
 	]);
 	return json(serialize(row, counts.publicRepos, follow));
 }
+
+/** `GET /user/keys`: there is no SSH git access, so never any keys. */
+export async function listPublicSshKeysForCaller(ctx: ApiContext) {
+	requireCaller(ctx);
+	return json([]);
+}
+
+/** `GET /users/{username}/keys`: an existing user's (always empty) keys. */
+export async function listPublicKeysForUser(ctx: ApiContext) {
+	const { username } = pathParams(ctx, "users/list-public-keys-for-user");
+	if (!STORAGE_NAME_RE.test(username)) throw notFoundError();
+	const [row] = await db
+		.select({ id: user.id })
+		.from(user)
+		.where(eq(user.username, username));
+	if (!row) throw notFoundError();
+	return json([]);
+}

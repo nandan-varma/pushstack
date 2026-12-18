@@ -190,6 +190,8 @@ beforeAll(async () => {
 	await check("/user/followers", auth);
 	await check("/users/alice/following");
 	await check("/users/alice/followers");
+	await check("/user/keys", auth);
+	await check("/users/alice/keys");
 	await check("/users/alice/following/bob");
 	await check("/user/following/bob", del(alice));
 

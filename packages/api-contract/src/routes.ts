@@ -242,6 +242,16 @@ export const routes = {
 		docs: `${DOCS}/users/gpg-keys#delete-a-gpg-key-for-the-authenticated-user`,
 		status: 204,
 	},
+	"users/list-public-ssh-keys-for-authenticated-user": {
+		method: "GET",
+		path: "/user/keys",
+		docs: `${DOCS}/users/keys#list-public-ssh-keys-for-the-authenticated-user`,
+	},
+	"users/list-public-keys-for-user": {
+		method: "GET",
+		path: "/users/{username}/keys",
+		docs: `${DOCS}/users/keys#list-public-keys-for-a-user`,
+	},
 	"users/list-ssh-signing-keys-for-authenticated-user": {
 		method: "GET",
 		path: "/user/ssh_signing_keys",

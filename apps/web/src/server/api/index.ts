@@ -257,7 +257,13 @@ import {
 	updateTeamHandler,
 } from "./teams";
 import { listEvents, listTimelineItems } from "./timeline";
-import { getAuthenticatedUser, getUser, getUserById } from "./users";
+import {
+	getAuthenticatedUser,
+	getUser,
+	getUserById,
+	listPublicKeysForUser,
+	listPublicSshKeysForCaller,
+} from "./users";
 import {
 	deleteRepoSubscriptionForCaller,
 	getRepoSubscriptionForCaller,
@@ -318,6 +324,9 @@ const HANDLERS = {
 	"users/create-gpg-key-for-authenticated-user": createGpgKeyForCaller,
 	"users/get-gpg-key-for-authenticated-user": getGpgKeyForCaller,
 	"users/delete-gpg-key-for-authenticated-user": deleteGpgKeyForCaller,
+	"users/list-public-ssh-keys-for-authenticated-user":
+		listPublicSshKeysForCaller,
+	"users/list-public-keys-for-user": listPublicKeysForUser,
 	"users/list-ssh-signing-keys-for-authenticated-user":
 		listSshSigningKeysForCaller,
 	"users/create-ssh-signing-key-for-authenticated-user":

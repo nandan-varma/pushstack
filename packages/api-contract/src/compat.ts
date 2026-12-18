@@ -90,6 +90,10 @@ export const compatibilityNotes: Record<OperationId, string> = {
 	"users/get-gpg-key-for-authenticated-user": "`404` for another user's key",
 	"users/delete-gpg-key-for-authenticated-user":
 		"needs a `repo:write` token; `204`; `404` for another user's key",
+	"users/list-public-ssh-keys-for-authenticated-user":
+		"always `[]`: there is no SSH git access, so no authentication keys",
+	"users/list-public-keys-for-user":
+		"always `[]` for an existing user: there is no SSH git access, so no authentication keys",
 	"users/list-ssh-signing-keys-for-authenticated-user":
 		"only the caller's keys; `ssh-ed25519`, `ssh-rsa` and ECDSA keys",
 	"users/create-ssh-signing-key-for-authenticated-user":
