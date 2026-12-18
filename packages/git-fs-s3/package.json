@@ -81,7 +81,7 @@
 	},
 	"dependencies": {
 		"fast-xml-parser": "5.12.1",
-		"lru-cache": "^11.5.3",
+		"lru-cache": "^11.6.0",
 		"p-limit": "^7.3.3"
 	},
 	"peerDependencies": {
@@ -105,14 +105,14 @@
 		}
 	},
 	"devDependencies": {
-		"@aws-sdk/client-s3": "^3.1161.0",
+		"@aws-sdk/client-s3": "^3.1189.0",
 		"@pushstack/tsconfig": "workspace:*",
-		"@types/node": "^26.6.6",
+		"@types/node": "^26.6.12",
 		"aws4fetch": "^1.0.20",
 		"diff": "^9.0.0",
-		"isomorphic-git": "^1.44.9",
-		"tsdown": "^0.23.4",
+		"isomorphic-git": "^1.45.7",
+		"tsdown": "^0.23.10",
 		"typescript": "^7.0.2",
-		"vitest": "^5.0.5"
+		"vitest": "^5.1.2"
 	}
 }
