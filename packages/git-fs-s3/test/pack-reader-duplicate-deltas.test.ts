@@ -80,4 +80,53 @@ describe("objects stored in more than one pack", () => {
 		expect(types.get(firstOid)).toBe("blob");
 		expect(types.get(secondOid)).toBe("blob");
 	});
+	it("tries the other stored copy of a delta base when the first copy loops back", async () => {
+		const store = new MemoryObjectStore();
+		const repo: Repo = { fs: createGitFs(store), gitdir: "git" };
+		const first = encodeUtf8(
+			"first object, stored in the self-contained pack\n".repeat(4),
+		);
+		const second = encodeUtf8(
+			"second object, stored too, and also re-sent thin\n".repeat(4),
+		);
+		const firstOid = await hashGitObject("blob", first);
+		const secondOid = await hashGitObject("blob", second);
+
+		// A later re-sent copy of `second` as a delta against `first`, which only
+		// the older self-contained pack stores. It sorts first so readers meet it
+		// while looking for a base.
+		const resent = await buildPack([
+			{ kind: "ref-delta", content: second, base: first, baseOid: firstOid },
+		]);
+		const resentName = packBaseName(resent);
+
+		// Self-contained pack: `second` whole, `first` a delta against it.
+		let older: Uint8Array | undefined;
+		for (let pad = 0; pad < 512 && !older; pad++) {
+			const candidate = await buildPack([
+				{ kind: "whole", type: "blob", content: second },
+				{ kind: "ref-delta", content: first, base: second, baseOid: secondOid },
+				{
+					kind: "whole",
+					type: "blob",
+					content: encodeUtf8(`padding ${pad}\n`),
+				},
+			]);
+			if (packBaseName(candidate) > resentName) older = candidate;
+		}
+		if (!older) throw new Error("no older pack with a later name");
+
+		await storePack(repo, older);
+		await ingestPack(repo, stream(resent), DEFAULT_INGEST_LIMITS);
+
+		const reader = new PackReader(repo);
+		expect((await reader.readObject(firstOid))?.content).toEqual(first);
+		expect((await reader.readObject(secondOid))?.content).toEqual(second);
+		const batch = await reader.readObjects([firstOid, secondOid]);
+		expect(batch.get(firstOid)?.content).toEqual(first);
+		expect(batch.get(secondOid)?.content).toEqual(second);
+		const types = await getObjectTypes(repo, [firstOid, secondOid]);
+		expect(types.get(firstOid)).toBe("blob");
+		expect(types.get(secondOid)).toBe("blob");
+	});
 });

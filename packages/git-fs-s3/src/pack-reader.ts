@@ -356,22 +356,21 @@ export class PackReader {
 		);
 	}
 
-	/**
-	 * The pack and offset holding `oid`, or null. `avoid` skips copies whose
-	 * entry key is listed: the same object can sit in two packs (a thin push
-	 * re-sends an object a killed or deleted push left behind), each a delta of
-	 * the other's neighbour, so a chain must not resolve a base through an
-	 * entry it is already resolving.
-	 */
-	async locate(
-		oid: string,
-		avoid?: ReadonlySet<string>,
-	): Promise<Located | null> {
+	/** Every pack and offset holding `oid`, in pack order. */
+	async locateAll(oid: string): Promise<Located[]> {
+		const found: Located[] = [];
 		for (const pack of await this.packs()) {
 			const offset = findPackIndexOffset(pack.idx, oid);
-			if (offset !== null && !avoid?.has(entryKey(pack, offset))) {
-				return { pack, offset };
-			}
+			if (offset !== null) found.push({ pack, offset });
+		}
+		return found;
+	}
+
+	/** The first pack and offset holding `oid`, or null. */
+	async locate(oid: string): Promise<Located | null> {
+		for (const pack of await this.packs()) {
+			const offset = findPackIndexOffset(pack.idx, oid);
+			if (offset !== null) return { pack, offset };
 		}
 		return null;
 	}
@@ -591,7 +590,7 @@ export class PackReader {
 		offset: number,
 		depth: number,
 		oid: string | null,
-		chain: Set<string>,
+		chain: ReadonlySet<string>,
 	): Promise<PackedObject> {
 		if (depth > MAX_DELTA_DEPTH) {
 			throw new CorruptPackError("delta chain is too deep");
@@ -599,10 +598,11 @@ export class PackReader {
 		const key = entryKey(pack, offset);
 		const hit = this.shared.resolved.get(key);
 		if (hit) return hit;
-		chain.add(key);
+		const next = new Set(chain);
+		next.add(key);
 
-		const end = entryEnd(pack, offset);
-		const bytes = await this.entryBytes(pack, offset, end);
+		const endOffset = entryEnd(pack, offset);
+		const bytes = await this.entryBytes(pack, offset, endOffset);
 		const header = readEntryHeader(bytes, 0);
 		if (header.length > bytes.length) {
 			throw new CorruptPackError(
@@ -615,7 +615,7 @@ export class PackReader {
 		let bodyStart = header.length;
 		let resolved: PackedObject;
 		if (header.type === OBJ_OFS_DELTA || header.type === OBJ_REF_DELTA) {
-			let base: PackedObject;
+			let base: PackedObject | undefined;
 			if (header.type === OBJ_OFS_DELTA) {
 				const ofs = readOfsDeltaOffset(bytes, bodyStart);
 				bodyStart += ofs.length;
@@ -624,22 +624,35 @@ export class PackReader {
 					offset - ofs.distance,
 					depth + 1,
 					null,
-					chain,
+					next,
 				);
 			} else {
 				const baseOid = toHex(bytes.subarray(bodyStart, bodyStart + OID_BYTES));
 				bodyStart += OID_BYTES;
-				const located = await this.locate(baseOid, chain);
-				if (!located) {
-					throw new CorruptPackError(`delta base ${baseOid} is not stored`);
+				// A thin push can re-send an object an older pack already holds,
+				// as a delta against an object the older pack stores as a delta
+				// against it. Try every copy not already on this chain.
+				let failure: unknown;
+				for (const located of await this.locateAll(baseOid)) {
+					if (next.has(entryKey(located.pack, located.offset))) continue;
+					try {
+						base = await this.readAt(
+							located.pack,
+							located.offset,
+							depth + 1,
+							baseOid,
+							next,
+						);
+						break;
+					} catch (error) {
+						failure ??= error;
+					}
 				}
-				base = await this.readAt(
-					located.pack,
-					located.offset,
-					depth + 1,
-					baseOid,
-					chain,
-				);
+				if (!base) {
+					throw failure instanceof ObjectTooLargeError
+						? failure
+						: new CorruptPackError(`delta base ${baseOid} is not stored`);
+				}
 			}
 			const delta = await inflateExactly(
 				bytes.subarray(bodyStart),
