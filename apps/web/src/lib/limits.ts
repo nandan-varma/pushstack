@@ -143,13 +143,32 @@ export const MAX_WEB_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const UPLOAD_WARNING_BYTES = 10 * 1024 * 1024;
 
 /**
- * Largest object the raw file route will serve. That endpoint streams from memory, so a
- * file reaching it is a file held in the function's heap; this is the git push
- * body cap, and an object larger than it can only exist by growing through
- * successive deltas. Above it the honest answer is `git clone` (see
- * `apps/docs/content/docs/internals/security.md`).
+ * What git storage accepts, sized so a Worker isolate (128 MiB) can serve it:
+ * packs are streamed and read by range, never held whole, so only one object
+ * and one upload part are in memory at a time. Each is enforced where the
+ * bytes arrive — a push is cut off at `MAX_PUSH_BYTES` as it streams in — and
+ * the client sees the reason as `remote: error: …`.
  */
-export const MAX_RAW_BYTES = 50 * 1024 * 1024;
+/** One push (the pack, as sent). */
+export const MAX_PUSH_BYTES = 32 * 1024 * 1024;
+/** Everything one push may inflate to: bounds CPU against a zip bomb. */
+export const MAX_PUSH_INFLATED_BYTES = 256 * 1024 * 1024;
+/** Packed bytes one repository (and, separately, its wiki) may hold. */
+export const MAX_REPO_BYTES = 100 * 1024 * 1024;
+/** Objects one repository (and, separately, its wiki) may hold. */
+export const MAX_REPO_OBJECTS = 20_000;
+/** One git object, after delta resolution. */
+export const MAX_GIT_OBJECT_BYTES = 32 * 1024 * 1024;
+/** A clone or fetch request is a list of wants and haves, never a pack. */
+export const MAX_UPLOAD_PACK_REQUEST_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Largest object the raw file route will serve. That endpoint answers from
+ * memory, so a file reaching it is a file held in the Worker's heap: the cap is
+ * the largest git object storage accepts. Above it the honest answer is
+ * `git clone` (see `apps/docs/content/docs/internals/security.md`).
+ */
+export const MAX_RAW_BYTES = MAX_GIT_OBJECT_BYTES;
 
 /**
  * Bounds of one source archive (zipball/tarball). The archive streams, so
@@ -274,21 +293,19 @@ export const MAX_WEBHOOK_PR_SYNCHRONIZATIONS = 100;
 export const MAX_WEBHOOK_COMMIT_FILES = 300;
 
 /**
- * Bytes a fork may copy. A fork copies its parent's git prefix server-side in
- * one synchronous request (no background workers), so the copy's time and R2
- * cost grow with the source. Larger sources are refused with 422 until a
- * multipart copy exists; R2's single `CopyObject` tops out at 5 GiB.
+ * Bytes a fork may copy: its parent's whole git prefix, which a repository
+ * cannot grow past {@link MAX_REPO_BYTES}. The copy streams object by object
+ * inside one request (no background workers), so its time grows with the source.
  */
-export const MAX_FORK_COPY_BYTES = 1024 ** 3;
+export const MAX_FORK_COPY_BYTES = MAX_REPO_BYTES;
 
 /**
  * What one request may copy between repositories of a fork network (sync a
- * fork, a pull request from a fork). The copy holds the missing objects in
- * memory before writing one pack, so the caps are sized for a serverless
- * function, not for the 1 GiB a whole-repository fork may move.
+ * fork, a pull request from a fork): the missing objects are streamed into one
+ * pack, bounded by what a repository may hold.
  */
-export const MAX_IMPORT_OBJECTS = 100_000;
-export const MAX_IMPORT_BYTES = 128 * 1024 ** 2;
+export const MAX_IMPORT_OBJECTS = MAX_REPO_OBJECTS;
+export const MAX_IMPORT_BYTES = MAX_REPO_BYTES;
 
 export const MAX_TOKEN_NAME_CHARS = 100;
 

@@ -4,7 +4,7 @@
  *
  * Kept separate from the code that reads pack *entries*: an index lookup is how
  * you find out which bytes to look at, and it is the cheap half of any question
- * about a packed object's contents (`http/pack-reuse.ts` copies entries into a
+ * about a packed object's contents (`pack-writer.ts` copies entries into a
  * new pack; `object-size.ts` reads one entry's header).
  *
  * Edge-compatible: `Uint8Array` and `DataView` only.

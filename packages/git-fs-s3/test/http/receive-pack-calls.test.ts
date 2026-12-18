@@ -12,6 +12,7 @@ import {
 	type ObjectStore,
 } from "../../src/index.js";
 import { authorNow, type Repo } from "../../src/ops/index.js";
+import { createPackedObjectsRepo } from "../../src/packed-objects-fs.js";
 
 const author = authorNow("Test", "test@example.com");
 const ZERO_OID = "0".repeat(40);
@@ -25,6 +26,22 @@ function countingStore(): { store: ObjectStore; calls: string[] } {
 		async get(key) {
 			calls.push(`GET ${key}`);
 			return inner.get(key);
+		},
+		async getRange(key, start, end) {
+			calls.push(`RANGE ${key}`);
+			return inner.getRange(key, start, end);
+		},
+		async getStream(key, range) {
+			calls.push(`STREAM ${key}`);
+			return inner.getStream(key, range);
+		},
+		async putStream(key, stream) {
+			calls.push(`PUTSTREAM ${key}`);
+			return inner.putStream(key, stream);
+		},
+		async copy(from, to) {
+			calls.push(`COPY ${from} ${to}`);
+			return inner.copy(from, to);
 		},
 		async put(key, data) {
 			calls.push(`PUT ${key}`);
@@ -90,7 +107,7 @@ describe("applyReceivePack storage calls", () => {
 		const { store, calls } = countingStore();
 		const fs = createGitFs(store);
 		fs.registerGitdir("git", { absentFiles: ["packed-refs", "shallow"] });
-		const repo: Repo = { fs, gitdir: "git", cache: {} };
+		const repo = createPackedObjectsRepo({ fs, gitdir: "git", cache: {} });
 		const staging: Repo = {
 			fs: createGitFs(new MemoryObjectStore()),
 			gitdir: "git",
@@ -103,13 +120,16 @@ describe("applyReceivePack storage calls", () => {
 			defaultBranch: "main",
 		});
 		const first = await buildPack(staging, undefined, "first");
-		await applyReceivePack(
+		const accepted = await applyReceivePack(
 			repo,
 			parseReceivePackBody(
 				body(`${ZERO_OID} ${first.commit} refs/heads/main\n`, first.packfile),
 			),
 			{ defaultBranch: "main" },
 		);
+		expect(accepted.results).toEqual([
+			{ refName: "refs/heads/main", ok: true },
+		]);
 		const second = await buildPack(staging, first.commit, "second");
 		calls.length = 0;
 		const { results } = await applyReceivePack(
@@ -122,9 +142,8 @@ describe("applyReceivePack storage calls", () => {
 			),
 			{ defaultBranch: "main" },
 		);
-		expect(results[0]?.ok).toBe(true);
-		// Refs are listed once (one recursive LIST), never per namespace, and the
-		// repack reuses the pack listing taken before indexing. Before: 32 calls.
+		expect(results).toEqual([{ refName: "refs/heads/main", ok: true }]);
+		// One recursive ref listing avoids a separate round-trip per namespace.
 		expect(calls.filter((call) => call.startsWith("LIST git/refs"))).toEqual([
 			"LIST git/refs/",
 		]);
@@ -134,11 +153,13 @@ describe("applyReceivePack storage calls", () => {
 		expect(calls.filter((call) => call.startsWith("PUT git/refs"))).toEqual([
 			"PUT git/refs/heads/main",
 		]);
-		// Tree-name validation uses the incoming bytes, without storage reads.
 		expect(
-			calls.filter((call) => call === "LIST git/objects/pack/").length,
-		).toBe(5);
-		expect(calls.length).toBeLessThanOrEqual(23);
+			calls.filter((call) => call.startsWith("PUTSTREAM git/incoming/")),
+		).toHaveLength(1);
+		expect(
+			calls.filter((call) => call.startsWith("GET ") && call.endsWith(".pack")),
+		).toEqual([]);
+		expect(calls.length).toBeLessThanOrEqual(40);
 	});
 });
 

@@ -131,6 +131,9 @@ export function createCachedStore(
 	const cacheMisses = options.cacheMisses ?? false;
 	const cacheLists = options.cacheLists ?? false;
 	const range = store.getRange?.bind(store);
+	const getStream = store.getStream?.bind(store);
+	const putStream = store.putStream?.bind(store);
+	const copyObject = store.copy?.bind(store);
 	const maxRangeBytes = options.maxRangeBytes ?? 64 * 1024;
 	const coalesce = options.coalesce ?? true;
 	const copy = options.copy ?? true;
@@ -233,6 +236,25 @@ export function createCachedStore(
 		dropRanges(key);
 	}
 
+	async function write<T>(
+		key: string,
+		operation: () => Promise<T>,
+		data?: Uint8Array,
+	): Promise<T> {
+		let result: T;
+		noteWrite(key);
+		try {
+			result = await operation();
+		} finally {
+			// Even a failed write may have landed.
+			noteWrite(key);
+			cache.delete(key);
+			clearStaleListEntries(key);
+		}
+		if (data) admit(key, data);
+		return result;
+	}
+
 	function coalesced<T>(
 		pending: Map<string, Promise<T>>,
 		key: string,
@@ -271,19 +293,21 @@ export function createCachedStore(
 			return data === null ? null : clone(data);
 		},
 
-		async put(key: string, data: Uint8Array): Promise<void> {
-			noteWrite(key);
-			try {
-				await store.put(key, data);
-			} finally {
-				// Even a failed put may have landed; never keep serving the
-				// pre-write answer for this key.
-				noteWrite(key);
-				cache.delete(key);
-				clearStaleListEntries(key);
-			}
-			admit(key, data);
-		},
+		put: (key, data) => write(key, () => store.put(key, data), data),
+
+		...(getStream ? { getStream } : {}),
+		...(putStream
+			? {
+					putStream: (key: string, body: ReadableStream<Uint8Array>) =>
+						write(key, () => putStream(key, body)),
+				}
+			: {}),
+		...(copyObject
+			? {
+					copy: (from: string, to: string) =>
+						write(to, () => copyObject(from, to)),
+				}
+			: {}),
 
 		async delete(key: string): Promise<void> {
 			noteWrite(key);

@@ -4,13 +4,11 @@
  * traversal or a nested `.git` in an archive or a checkout.
  */
 
-import git from "isomorphic-git";
-import pLimit from "p-limit";
-import { createGitFs } from "../git-fs.js";
+import { parseTree, type TreeEntry } from "../object-parse.js";
 import { getObjectTypes } from "../object-size.js";
 import type { Repo } from "../ops/types.js";
-import { MemoryObjectStore } from "../stores/memory.js";
-import { rawFs } from "./types.js";
+import { getPackReader, type PackedObject } from "../pack-reader.js";
+import { readGraphObjects } from "./reachability.js";
 
 export interface TreeNameProblem {
 	/** git's fsck message id (`hasDotdot`, …). */
@@ -71,61 +69,39 @@ export function treeEntryNameProblem(name: string): TreeNameProblem | null {
 export async function findInvalidTree(
 	repo: Repo,
 	oids: Iterable<string>,
-	packed?: { base: string; pack: Uint8Array; index: Uint8Array },
 ): Promise<string | null> {
-	// A private read view keeps the incoming pack and freshly generated index
-	// in memory. Unknown types (including external delta bases) still use the
-	// repository below, so thin packs retain their existing validation.
-	let readRepo = repo;
-	if (packed) {
-		readRepo = {
-			fs: createGitFs(new MemoryObjectStore()),
-			gitdir: repo.gitdir,
-			cache: {},
-		};
-		const fsp = rawFs(readRepo);
-		const prefix = `${repo.gitdir}/objects/pack/${packed.base}`;
-		await fsp.writeFile(`${prefix}.pack`, packed.pack);
-		await fsp.writeFile(`${prefix}.idx`, packed.index);
-	}
-	const types = await getObjectTypes(readRepo, [...oids]);
+	const types = await getObjectTypes(repo, [...oids]);
 	// A type the headers could not give (null) fails closed: the object is
 	// read and checked if it is a tree, and rejected if it cannot be read.
-	const candidates = [...types].filter(
-		([, type]) => type === "tree" || type === null,
-	);
-	const reads = pLimit(16);
-	let found: string | null = null;
-	await Promise.all(
-		candidates.map(([oid, type]) =>
-			reads(async () => {
-				if (found) return;
-				try {
-					const obj = await git.readObject({
-						...(type === null ? repo : readRepo),
-						oid,
-					});
-					if (obj.type !== "tree") return;
-					for (const entry of obj.object as { path: string }[]) {
-						const problem = treeEntryNameProblem(entry.path);
-						if (problem) {
-							found ??= `object ${oid}: ${problem.id}: ${problem.message}`;
-							return;
-						}
-					}
-				} catch (error) {
-					// isomorphic-git refuses to parse `..`, `.git`, a backslash, …
-					const e = error as { code?: string; data?: { filepath?: string } };
-					if (e?.code === "UnsafeFilepathError") {
-						const name = e.data?.filepath ?? "";
-						const problem = treeEntryNameProblem(name);
-						found ??= `object ${oid}: ${problem?.id ?? "hasUnsafeName"}: ${problem?.message ?? `contains unsafe name '${name}'`}`;
-						return;
-					}
-					found ??= `object ${oid}: unreadable ${type === "tree" ? "tree" : "object"}`;
-				}
-			}),
-		),
-	);
-	return found;
+	const candidates = [...types]
+		.filter(([, type]) => type === "tree" || type === null)
+		.map(([oid]) => oid);
+	const reader = getPackReader(repo);
+	await reader.refresh();
+	const BATCH = 256;
+	for (let i = 0; i < candidates.length; i += BATCH) {
+		const batch = candidates.slice(i, i + BATCH);
+		let objects: Map<string, PackedObject>;
+		try {
+			objects = await readGraphObjects(repo, reader, batch);
+		} catch {
+			return `object ${batch[0]}: unreadable object`;
+		}
+		for (const oid of batch) {
+			const object = objects.get(oid);
+			if (!object) return `object ${oid}: unreadable object`;
+			if (object.type !== "tree") continue;
+			let entries: TreeEntry[];
+			try {
+				entries = parseTree(object.content);
+			} catch {
+				return `object ${oid}: unreadable tree`;
+			}
+			for (const entry of entries) {
+				const problem = treeEntryNameProblem(entry.path);
+				if (problem) return `object ${oid}: ${problem.id}: ${problem.message}`;
+			}
+		}
+	}
+	return null;
 }

@@ -586,14 +586,15 @@ describe("applyReceivePack", () => {
 		// writes can't be stored. Arming at the repack step keeps the failure
 		// after the ref update, where it used to be reported as a failed push.
 		const fsp = rawFs(repo);
-		const writeFile = fsp.writeFile.bind(fsp);
+		const putStream = fsp.putStream?.bind(fsp);
+		if (!putStream) throw new Error("expected streaming support");
 		let repacking = false;
 		const spy = vi
-			.spyOn(fsp, "writeFile")
-			.mockImplementation((path, data) =>
-				repacking && path.endsWith(".pack")
+			.spyOn(fsp, "putStream")
+			.mockImplementation((path, stream) =>
+				repacking
 					? Promise.reject(new Error("storage write failed"))
-					: writeFile(path, data),
+					: putStream(path, stream),
 			);
 		const warnings: string[] = [];
 		let result: Awaited<ReturnType<typeof applyReceivePack>>;

@@ -4,6 +4,7 @@ import {
 	GitPathNotFoundError,
 	GitRefNotFoundError,
 } from "../git-errors.js";
+import { getPackReader } from "../pack-reader.js";
 import { qualifyBranchRef } from "../refs.js";
 import { findTreeEntry, listTreeEntries, type TreeEntry } from "./tree.js";
 import { type OpsHooks, type Repo, runStep } from "./types.js";
@@ -184,13 +185,33 @@ export async function resolveCommit(repo: Repo, ref: string) {
 	return { oid, commit };
 }
 
-/** Read a blob's bytes by oid. */
-export async function getBlob(repo: Repo, sha: string): Promise<Uint8Array> {
+/**
+ * A blob's bytes. A packed blob is read straight from its pack entry (one
+ * range read, one copy); isomorphic-git, which would hold it two or three
+ * times over, only reads the loose ones.
+ */
+async function readBlobBytes(
+	repo: Repo,
+	oid: string,
+	context: string,
+): Promise<Uint8Array> {
+	const packed = await getPackReader(repo).readObject(oid);
+	if (packed) {
+		if (packed.type !== "blob") {
+			throw new GitObjectNotFoundError(`${context}: ${oid} is not a blob`);
+		}
+		return packed.content;
+	}
 	const { blob } = await wrapMissingObject(
-		git.readBlob({ ...repo, oid: sha }),
-		`${repo.gitdir} blob ${sha}`,
+		git.readBlob({ ...repo, oid }),
+		context,
 	);
 	return blob;
+}
+
+/** Read a blob's bytes by oid. */
+export async function getBlob(repo: Repo, sha: string): Promise<Uint8Array> {
+	return readBlobBytes(repo, sha, `${repo.gitdir} blob ${sha}`);
 }
 
 /** Read a file's bytes at a ref. Throws GitPathNotFoundError when absent. */
@@ -212,11 +233,7 @@ export async function getFileContent(
 	if (entry?.type !== "blob") {
 		throw new GitPathNotFoundError(`File not found: ${filePath}`);
 	}
-	const { blob } = await wrapMissingObject(
-		git.readBlob({ ...repo, oid: entry.oid }),
-		context,
-	);
-	return blob;
+	return readBlobBytes(repo, entry.oid, context);
 }
 
 /** Read one commit by sha. */

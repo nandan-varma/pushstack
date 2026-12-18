@@ -1,12 +1,13 @@
 /**
  * The git smart-HTTP endpoint (`/{owner}/{repo}[.git]/…`, GitHub's clone URL) over
- * git-fs-s3's `/http` handlers: URL routing, auth, the body cap, the write
- * lock around pushes, and post-push bookkeeping. Every service runs straight
- * against R2 through `gitFs`: upload-pack (clone/fetch) reads lock-free;
- * receive-pack (push) writes the pack and its index, CAS-updates refs and
- * repacks under the repo lock — objects always land before a ref names them,
- * and a repack removes superseded packs only after the consolidated one is
- * indexed.
+ * git-fs-s3's `/http` handlers: URL routing, auth, the push limits, and
+ * post-push bookkeeping. Every service runs straight against R2 through
+ * `gitFs` and never holds a pack in memory: upload-pack (clone/fetch)
+ * streams its pack out; receive-pack (push) streams the pack into storage
+ * while indexing it, publishes refs through the repository's Durable Object
+ * (CAS under its publish fence), then repacks — objects always land before a
+ * ref names them, and a repack removes superseded packs only after the
+ * consolidated one is indexed.
  */
 import {
 	formatErrorResponse,
@@ -19,26 +20,34 @@ import {
 	applyReceivePack,
 	handleInfoRefs,
 	handleUploadPack,
-	parseReceivePackBody,
 	REPACK_PACK_COUNT_THRESHOLD,
+	type RefUpdateCommand,
+	readReceivePackCommands,
 	receivePackResponse,
 } from "git-fs-s3/http";
 import type { Repository } from "#/db/app-schema";
+import {
+	MAX_GIT_OBJECT_BYTES,
+	MAX_PUSH_BYTES,
+	MAX_PUSH_INFLATED_BYTES,
+	MAX_REPO_BYTES,
+	MAX_REPO_OBJECTS,
+	MAX_UPLOAD_PACK_REQUEST_BYTES,
+} from "#/lib/limits";
 import { vetPush } from "./branch-protection";
 import { recordPushReferences } from "./commit-references";
-import { GIT_HTTP_MAX_BODY_BYTES } from "./config";
-import { GIST_BRANCH, gistOpsHooks, gistRepoFor } from "./gist-git";
+import {
+	detectGistLooseObjects,
+	GIST_BRANCH,
+	gistOpsHooks,
+	gistRepoFor,
+} from "./gist-git";
 import {
 	authorizeGitRequest,
 	authorizeWikiGitRequest,
 	type GitAccess,
 } from "./git-auth";
-import {
-	detectLooseObjectsHint,
-	gistStorageExists,
-	prefetchAllPacks,
-	prefetchGistPacks,
-} from "./git-fs";
+import { detectLooseObjectsHint, gistStorageExists } from "./git-fs";
 import { afterRepositoryPush, httpHooks as hooks, repoFor } from "./git-repo";
 import { GIST_ID_RE, ownerKeyOf, type RepoKind } from "./git-storage-naming";
 import { logError, logWarn, perfContext } from "./perf-log";
@@ -109,14 +118,15 @@ export function parseGitUrl(url: string): GitRoute | null {
 }
 
 /**
- * The decoded request body, with encoded and decoded bytes capped while
- * streaming. Native Git gzip-compresses larger upload-pack requests.
- * A chunked request declares no Content-Length, and upload-pack is reachable anonymously on public
- * repositories, so an unbounded read would let anyone exhaust memory.
+ * An upload-pack request's decoded body, with encoded and decoded bytes capped
+ * while streaming. Native Git gzip-compresses larger upload-pack requests.
+ * A chunked request declares no Content-Length, and upload-pack is reachable
+ * anonymously on public repositories, so an unbounded read would let anyone
+ * exhaust memory. (A push body is a stream: see {@link pushBodyStream}.)
  */
 export async function readGitRequestBody(
 	request: Request,
-	maxBytes = GIT_HTTP_MAX_BODY_BYTES,
+	maxBytes = MAX_UPLOAD_PACK_REQUEST_BYTES,
 ): Promise<Uint8Array> {
 	const tooLarge = () =>
 		new GitError(`Git request body exceeds ${maxBytes} bytes`, 413);
@@ -169,18 +179,37 @@ export async function readGitRequestBody(
 	return body;
 }
 
+/**
+ * A push's request body as a stream of decoded bytes. Its size is not capped
+ * here: the pack is cut off at {@link MAX_PUSH_BYTES} as it streams into
+ * storage, and the client gets the reason as a `remote:` message.
+ */
+function pushBodyStream(request: Request): ReadableStream<Uint8Array> {
+	const encoding = request.headers
+		.get("content-encoding")
+		?.trim()
+		.toLowerCase();
+	if (encoding && encoding !== "identity" && encoding !== "gzip") {
+		throw new GitError("Unsupported git request content encoding", 415);
+	}
+	if (!request.body) return new ReadableStream({ start: (c) => c.close() });
+	return encoding === "gzip"
+		? request.body.pipeThrough(new DecompressionStream("gzip"))
+		: request.body;
+}
+
 async function receivePack(
 	ownerKey: string,
 	repository: Repository,
 	auth: GitAccess,
 	defaultBranch: string,
-	body: Uint8Array,
+	request: Request,
 	kind: RepoKind = "repo",
 ) {
 	const repoName = repository.name;
 	const repoId = repository.id;
 	const pusherId = auth.userId;
-	const parsed = parseReceivePackBody(body);
+	const parsed = await readReceivePackCommands(pushBodyStream(request));
 	const outcome = await (async () => {
 		const result = await applyReceivePack(
 			repoFor(ownerKey, repoName, kind),
@@ -188,6 +217,14 @@ async function receivePack(
 			{
 				defaultBranch,
 				repack: { threshold: REPACK_PACK_COUNT_THRESHOLD },
+				limits: {
+					maxPackBytes: MAX_PUSH_BYTES,
+					maxObjects: MAX_REPO_OBJECTS,
+					maxObjectBytes: MAX_GIT_OBJECT_BYTES,
+					maxInflatedBytes: MAX_PUSH_INFLATED_BYTES,
+					maxRepoBytes: MAX_REPO_BYTES,
+					maxRepoObjects: MAX_REPO_OBJECTS,
+				},
 				// A wiki has no branch protection rules, as on GitHub.
 				vetRefUpdates:
 					kind === "repo"
@@ -277,7 +314,7 @@ async function receivePack(
 async function recordDeletedHeads(
 	repoId: number,
 	actorId: string,
-	updates: ReturnType<typeof parseReceivePackBody>["refUpdates"],
+	updates: RefUpdateCommand[],
 	results: Awaited<ReturnType<typeof applyReceivePack>>["results"],
 ): Promise<void> {
 	const accepted = new Set(results.filter((r) => r.ok).map((r) => r.refName));
@@ -299,7 +336,7 @@ async function recordDeletedHeads(
 /** Tags a push deleted: their releases stay, as drafts (GitHub's behavior). */
 async function draftReleasesOfDeletedTags(
 	repoId: number,
-	updates: ReturnType<typeof parseReceivePackBody>["refUpdates"],
+	updates: RefUpdateCommand[],
 	results: Awaited<ReturnType<typeof applyReceivePack>>["results"],
 ): Promise<void> {
 	const accepted = new Set(results.filter((r) => r.ok).map((r) => r.refName));
@@ -385,22 +422,22 @@ async function serve(
 			hooks,
 		);
 	}
-	const body = await readGitRequestBody(request);
 	if (needsWrite) {
-		return receivePack(ownerKey, repository, auth, defaultBranch, body, kind);
+		return receivePack(
+			ownerKey,
+			repository,
+			auth,
+			defaultBranch,
+			request,
+			kind,
+		);
 	}
 	return handleUploadPack(
 		repoFor(ownerKey, repoName, kind),
-		body,
+		await readGitRequestBody(request),
 		{
-			// Skip doomed loose-object probes on packed repos, and warm every
-			// pack in parallel before the (sequential) reachability walk.
-			beforeWalk: async () => {
-				await Promise.all([
-					detectLooseObjectsHint(ownerKey, repoName, kind),
-					prefetchAllPacks(ownerKey, repoName, kind),
-				]);
-			},
+			// Skip doomed loose-object probes on packed repos.
+			beforeWalk: () => detectLooseObjectsHint(ownerKey, repoName, kind),
 		},
 		hooks,
 	);
@@ -444,7 +481,10 @@ export function parseGistGitUrl(url: string): GistGitRoute | null {
 
 interface GitServeResult {
 	status: number;
-	body: string | Uint8Array<ArrayBuffer>;
+	body:
+		| string
+		| Uint8Array<ArrayBuffer>
+		| ReadableStream<Uint8Array<ArrayBuffer>>;
 	headers: Record<string, string>;
 }
 
@@ -511,7 +551,7 @@ async function serveGist(
 	return handleUploadPack(
 		gistRepoFor(route.gistId),
 		await readGitRequestBody(request),
-		{ beforeWalk: () => prefetchGistPacks(route.gistId) },
+		{ beforeWalk: () => detectGistLooseObjects(route.gistId) },
 		gistOpsHooks(route.gistId),
 	);
 }

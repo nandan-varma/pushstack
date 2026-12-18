@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 /**
  * Regression coverage for repackRepository's pack trailer.
  *
@@ -27,6 +29,8 @@ import {
 } from "../../src/ops/index.js";
 import { parsePackFileName } from "../../src/pack-files.js";
 import { readPackIndex } from "../../src/pack-index.js";
+import { storePack } from "../../src/pack-write.js";
+import { gitCommit, scratchGit } from "../support/git-cli.js";
 import { writeDeltaAgainstPrOnlyBlob } from "../support/packs.js";
 
 const author = authorNow("Test", "test@example.com");
@@ -84,6 +88,67 @@ async function deleteLooseObjects(repo: Repo, store: MemoryObjectStore) {
 }
 
 describe("repackRepository", () => {
+	it("streams five packs into one Git can verify, retaining PR heads and dropping unreachable objects", async () => {
+		const { repo, store } = makeRepo();
+		await git.init({
+			...repo,
+			dir: repo.gitdir,
+			bare: true,
+			defaultBranch: "main",
+		});
+		const { git: cli } = scratchGit();
+		const main = gitCommit(cli, Buffer.from("base"));
+		const pr = gitCommit(cli, Buffer.from("pull request"), main.commit);
+		const unreferenced = ["old branch", "old feature", "discarded"].map(
+			(content) => gitCommit(cli, Buffer.from(content), main.commit),
+		);
+		for (const root of [main, pr, ...unreferenced]) {
+			const exclude = root === main ? "" : `^${main.commit}\n`;
+			await storePack(
+				repo,
+				cli(
+					["pack-objects", "--stdout", "--revs"],
+					`${root.commit}\n${exclude}`,
+				),
+			);
+		}
+		await git.writeRef({ ...repo, ref: "refs/heads/main", value: main.commit });
+		await git.writeRef({ ...repo, ref: "refs/pull/7/head", value: pr.commit });
+
+		const get = vi.spyOn(store, "get");
+		const write = vi.spyOn(rawFs(repo), "putStream");
+		const stale = await repackRepository(repo, { threshold: 5 });
+		expect(stale.filter((path) => path.endsWith(".pack"))).toHaveLength(5);
+		expect(write).toHaveBeenCalledTimes(1);
+		expect(get.mock.calls.filter(([key]) => key.endsWith(".pack"))).toEqual([]);
+
+		const after = (await store.list(`${repo.gitdir}/`)).objects;
+		const packs = after.filter(({ key }) => key.endsWith(".pack"));
+		expect(packs).toHaveLength(1);
+		await expect(repackRepository(repo, { threshold: 1 })).resolves.toEqual([]);
+		expect((await store.list(`${repo.gitdir}/`)).objects).toEqual(after);
+
+		const exported = scratchGit();
+		let indexPath = "";
+		for (const { key } of after) {
+			const bytes = await store.get(key);
+			if (!bytes) throw new Error(`Missing stored export object: ${key}`);
+			const path = join(exported.dir, key.slice(repo.gitdir.length + 1));
+			mkdirSync(dirname(path), { recursive: true });
+			writeFileSync(path, bytes);
+			if (key.endsWith(".idx")) indexPath = path;
+		}
+		exported.git(["fsck", "--strict"]);
+		const verified = exported.git(["verify-pack", "-v", indexPath]).toString();
+		for (const oid of [...Object.values(main), ...Object.values(pr)]) {
+			expect(verified).toContain(oid);
+		}
+		for (const root of unreferenced) {
+			for (const oid of Object.values(root))
+				expect(verified).not.toContain(oid);
+		}
+	});
+
 	it("produces a pack whose trailer isomorphic-git accepts on read-back", async () => {
 		const { repo, store } = makeRepo();
 		await seed(repo, 5);
@@ -248,17 +313,10 @@ describe("repackRepository", () => {
 		await seed(repo, 3);
 		await addDummyPackFiles(repo, 4);
 
-		// Storage fails on the new, consolidated pack — after every pack was
-		// read, so the only thing that breaks is the write.
 		const fsp = rawFs(repo);
-		const writeFile = fsp.writeFile.bind(fsp);
 		const spy = vi
-			.spyOn(fsp, "writeFile")
-			.mockImplementation((path, data) =>
-				path.endsWith(".pack")
-					? Promise.reject(new Error("storage write failed"))
-					: writeFile(path, data),
-			);
+			.spyOn(fsp, "putStream")
+			.mockRejectedValue(new Error("storage write failed"));
 		try {
 			// Swallowing this would make callers (a web commit, a push, an explicit
 			// maintenance repack) believe consolidation succeeded.
@@ -463,7 +521,7 @@ describe("consolidateKeptPacks", () => {
 			.map((file) => file.kind);
 
 	it("merges kept packs into one kept pack past the threshold", async () => {
-		const { repo } = makeRepo();
+		const { repo, store } = makeRepo();
 		await seed(repo, 1);
 		const oids = await writeKeptBlobs(repo, 3);
 		expect(
@@ -472,12 +530,16 @@ describe("consolidateKeptPacks", () => {
 		oids.push(
 			...(await writeKeptBlobs(repo, 1, new Date("2026-01-03T00:00:00Z"), 3)),
 		);
+		const get = vi.spyOn(store, "get");
+		const write = vi.spyOn(rawFs(repo), "putStream");
 		const removed = await consolidateKeptPacks(repo, {
 			threshold: 4,
 			keepUntil: until,
 			now,
 		});
 		expect(removed.filter((path) => path.endsWith(".pack"))).toHaveLength(4);
+		expect(write).toHaveBeenCalledTimes(1);
+		expect(get.mock.calls.filter(([key]) => key.endsWith(".pack"))).toEqual([]);
 		// One commit pack, one merged kept pack.
 		expect((await kinds(repo)).filter((kind) => kind === "keep")).toHaveLength(
 			1,

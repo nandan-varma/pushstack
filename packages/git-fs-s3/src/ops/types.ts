@@ -1,4 +1,5 @@
 import type git from "isomorphic-git";
+import type { RawFsPromisesLike } from "../http/types.js";
 import type { RefStore } from "../ref-store.js";
 
 /** The fs shape isomorphic-git accepts, derived from its own signatures. */
@@ -6,11 +7,13 @@ export type IsoGitFs = Parameters<typeof git.readTree>[0]["fs"];
 
 /**
  * A repository handle: everything isomorphic-git needs to address one bare
- * repo. Create it once per request (sharing `cache` across calls is what lets
- * isomorphic-git reuse parsed pack indexes) and pass it to every op.
+ * repo. Create it once per request and pass it to every op.
  */
 export interface Repo {
+	/** The filesystem view isomorphic-git sees. */
 	fs: IsoGitFs;
+	/** Un-adapted filesystem promises for pack management. */
+	raw?: RawFsPromisesLike;
 	gitdir: string;
 	/** isomorphic-git's shared parse cache — strongly recommended per repo. */
 	cache?: object;
@@ -38,8 +41,7 @@ export interface OpsHooks {
 	/** Diagnostic sink for cache hit/miss and walk summaries. */
 	onNote?: (message: string) => void;
 	/**
-	 * Warm every pack (e.g. `GitFs.prefetchPacks`) before a cache-miss read,
-	 * so a sequential walk doesn't discover packs one round trip at a time.
+	 * Warm storage metadata before a cache-miss read.
 	 */
 	prefetch?: () => Promise<void>;
 }

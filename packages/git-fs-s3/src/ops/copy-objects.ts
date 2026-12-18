@@ -11,12 +11,11 @@
  * repository this package writes, since pushes and packed writes never store
  * a partial graph.
  *
- * Everything is bounded before it is read: the object count, and the inflated
- * bytes, checked against the sizes the pack index already knows before the
- * object is inflated, so a huge blob is refused without being loaded. Objects
- * the index can't size (loose ones, or a store without range reads) are read
- * one at a time and checked as soon as they are inflated. Memory therefore
- * stays within `maxBytes` plus one object.
+ * Everything is bounded before anything is copied: the object count, and the
+ * inflated bytes, checked against the sizes the pack index already knows, so a
+ * huge blob is refused without being loaded. Only commits and trees are read
+ * (to find what they name); the copy itself streams the stored pack entries
+ * into one new pack, so memory stays at a few MiB however much is copied.
  *
  * Locking: this function takes no lock. The caller must hold the destination's
  * repository lock across this call AND the ref update that makes `headOid`
@@ -28,11 +27,19 @@
  * when that failure would be unacceptable.
  */
 import git from "isomorphic-git";
-import { decodeAscii, decodeUtf8, toHex } from "../edge-utils.js";
 import { GitError } from "../git-errors.js";
+import { readGraphObjects } from "../http/reachability.js";
+import { rawFs } from "../http/types.js";
+import {
+	parseCommitLinks,
+	parseTagTarget,
+	parseTree,
+} from "../object-parse.js";
 import { getObjectSizes, getObjectTypes } from "../object-size.js";
-import { hashGitObject, type PackObjectType } from "../pack-write.js";
-import { withPackedWrites } from "./packed-writes.js";
+import { keepFileContent, packFileName } from "../pack-files.js";
+import { getPackReader } from "../pack-reader.js";
+import { storeStreamedPack } from "../pack-store.js";
+import { looseReader, streamPack } from "../pack-writer.js";
 import type { Repo } from "./types.js";
 
 export type CopyLimitMetric = "objects" | "bytes";
@@ -80,92 +87,6 @@ export interface CopyMissingResult {
 
 /** Objects per existence/size probe, bounding the probe maps. */
 const PROBE_BATCH = 256;
-/** Objects read from the source in flight at once. */
-const READ_BATCH = 16;
-
-interface CopiedObject {
-	type: PackObjectType;
-	content: Uint8Array<ArrayBuffer>;
-}
-
-const HEX_40 = /^[0-9a-f]{40}$/;
-
-/** A commit's tree and parents, from its header (before the blank line). */
-function commitLinks(content: Uint8Array): string[] {
-	const text = decodeUtf8(content);
-	const end = text.indexOf("\n\n");
-	const header = end === -1 ? text : text.slice(0, end);
-	const links: string[] = [];
-	for (const line of header.split("\n")) {
-		if (line.startsWith("tree ") || line.startsWith("parent ")) {
-			links.push(line.slice(line.indexOf(" ") + 1));
-		}
-	}
-	if (!links.every((oid) => HEX_40.test(oid))) {
-		throw new Error("copyMissingObjects: malformed commit header");
-	}
-	return links;
-}
-
-/** A tree's entry oids. Gitlinks (submodule commits) live in another repository. */
-function treeLinks(content: Uint8Array): string[] {
-	const oids: string[] = [];
-	let pos = 0;
-	while (pos < content.length) {
-		const space = content.indexOf(0x20, pos);
-		const nul = space === -1 ? -1 : content.indexOf(0, space + 1);
-		if (nul === -1 || nul + 21 > content.length) {
-			throw new Error("copyMissingObjects: malformed tree");
-		}
-		const mode = decodeAscii(content.subarray(pos, space));
-		if (mode !== "160000")
-			oids.push(toHex(content.subarray(nul + 1, nul + 21)));
-		pos = nul + 21;
-	}
-	return oids;
-}
-
-/** The oids an object points at (a tag's target, a commit's tree and parents, a tree's entries). */
-function childrenOf(type: PackObjectType, content: Uint8Array): string[] {
-	switch (type) {
-		case "commit":
-			return commitLinks(content);
-		case "tree":
-			return treeLinks(content);
-		case "tag": {
-			const newline = content.indexOf(0x0a);
-			const first = decodeUtf8(
-				newline === -1 ? content : content.subarray(0, newline),
-			);
-			const target = first.startsWith("object ") ? first.slice(7) : "";
-			if (!HEX_40.test(target)) {
-				throw new Error("copyMissingObjects: malformed tag header");
-			}
-			return [target];
-		}
-		case "blob":
-			return [];
-	}
-}
-
-/** Read `oid` from the source, checking its bytes hash to `oid` before trusting them. */
-async function readVerified(src: Repo, oid: string): Promise<CopiedObject> {
-	const { type, object } = await git.readObject({
-		...src,
-		oid,
-		format: "content",
-	});
-	// Own ArrayBuffer-backed copy: the Web APIs used to hash it reject views
-	// that might sit on a SharedArrayBuffer.
-	const content = new Uint8Array(object as Uint8Array);
-	const actual = await hashGitObject(type, content);
-	if (actual !== oid) {
-		throw new Error(
-			`copyMissingObjects: object ${oid} failed SHA-1 verification (recomputed ${actual})`,
-		);
-	}
-	return { type: type as PackObjectType, content };
-}
 
 function chunks<T>(items: readonly T[], size: number): T[][] {
 	const out: T[][] = [];
@@ -174,6 +95,10 @@ function chunks<T>(items: readonly T[], size: number): T[][] {
 	}
 	return out;
 }
+
+type Frontier = Array<
+	[oid: string, type: "commit" | "tree" | "blob" | undefined]
+>;
 
 /**
  * Copy every object reachable from `headOid` in `src` that `dst` lacks, into
@@ -199,85 +124,101 @@ export async function copyMissingObjects(
 			}
 		}
 	}
+	const reader = getPackReader(src);
 	const seen = new Set<string>([headOid]);
-	const copied = new Map<string, CopiedObject>();
+	const wanted: string[] = [];
 	let bytes = 0;
-	let frontier = haves.has(headOid) ? [] : [headOid];
+	let frontier: Frontier = haves.has(headOid) ? [] : [[headOid, "commit"]];
 
 	while (frontier.length > 0) {
 		// Objects the destination already holds are not copied, and neither is
 		// anything below them.
-		const wanted: string[] = [];
+		const missing: Frontier = [];
 		for (const batch of chunks(frontier, PROBE_BATCH)) {
-			const types = await getObjectTypes(dst, batch);
-			for (const oid of batch) {
-				if (types.get(oid) === null) wanted.push(oid);
+			const types = await getObjectTypes(
+				dst,
+				batch.map(([oid]) => oid),
+			);
+			for (const entry of batch) {
+				if (types.get(entry[0]) === null) missing.push(entry);
 			}
 		}
-		if (copied.size + wanted.length > options.maxObjects) {
+		if (wanted.length + missing.length > options.maxObjects) {
 			throw new CopyLimitError("objects", options.maxObjects);
 		}
-
-		const next: string[] = [];
-		const accept = (oid: string, object: CopiedObject) => {
-			bytes += object.content.length;
-			if (bytes > options.maxBytes) {
-				throw new CopyLimitError("bytes", options.maxBytes);
-			}
-			copied.set(oid, object);
-			for (const child of childrenOf(object.type, object.content)) {
-				if (haves.has(child) || seen.has(child)) continue;
-				seen.add(child);
-				next.push(child);
-			}
-		};
-		for (const batch of chunks(wanted, PROBE_BATCH)) {
-			// Known sizes are checked before anything is inflated, and the
-			// sized objects are read in parallel: their total is what remains
-			// of the budget. Unsized ones (loose objects) are read one at a
-			// time, so at most one of them is inflated past the budget.
-			const sizes = await getObjectSizes(src, batch);
-			let known = 0;
-			for (const size of sizes.values()) known += size ?? 0;
-			if (bytes + known > options.maxBytes) {
-				throw new CopyLimitError("bytes", options.maxBytes);
-			}
-			const sized = batch.filter((oid) => sizes.get(oid) != null);
-			for (const readBatch of chunks(sized, READ_BATCH)) {
-				const objects = await Promise.all(
-					readBatch.map((oid) => readVerified(src, oid)),
-				);
-				for (let i = 0; i < readBatch.length; i++) {
-					accept(readBatch[i] as string, objects[i] as CopiedObject);
+		for (const batch of chunks(missing, PROBE_BATCH)) {
+			const sizes = await getObjectSizes(
+				src,
+				batch.map(([oid]) => oid),
+			);
+			for (const [oid] of batch) {
+				const size = sizes.get(oid);
+				if (size === null || size === undefined) {
+					// A loose object: its size is only known once it is read.
+					const { object } = await git.readObject({
+						...src,
+						oid,
+						format: "content",
+					});
+					bytes += (object as Uint8Array).length;
+				} else {
+					bytes += size;
+				}
+				if (bytes > options.maxBytes) {
+					throw new CopyLimitError("bytes", options.maxBytes);
 				}
 			}
-			for (const oid of batch) {
-				if (sizes.get(oid) == null) accept(oid, await readVerified(src, oid));
+		}
+		wanted.push(...missing.map(([oid]) => oid));
+
+		// Only commits and trees name more objects; a blob is copied unread.
+		const readable = missing.filter(([, type]) => type !== "blob");
+		const next: Frontier = [];
+		const follow = (oid: string, type: Frontier[number][1]) => {
+			if (haves.has(oid) || seen.has(oid)) return;
+			seen.add(oid);
+			next.push([oid, type]);
+		};
+		for (const batch of chunks(readable, PROBE_BATCH)) {
+			const objects = await readGraphObjects(
+				src,
+				reader,
+				batch.map(([oid]) => oid),
+			);
+			for (const [oid] of batch) {
+				const object = objects.get(oid);
+				if (!object) {
+					throw new Error(`copyMissingObjects: source is missing ${oid}`);
+				}
+				if (object.type === "commit") {
+					const { tree, parents } = parseCommitLinks(object.content);
+					follow(tree, "tree");
+					for (const parent of parents) follow(parent, "commit");
+				} else if (object.type === "tree") {
+					for (const entry of parseTree(object.content)) {
+						// Gitlinks (submodule commits) live in another repository.
+						if (entry.mode === "160000") continue;
+						follow(entry.oid, entry.mode === "40000" ? "tree" : "blob");
+					}
+				} else if (object.type === "tag") {
+					follow(parseTagTarget(object.content), undefined);
+				}
 			}
 		}
 		frontier = next;
 	}
 
-	if (copied.size === 0) return { objects: 0, bytes: 0 };
+	if (wanted.length === 0) return { objects: 0, bytes: 0 };
 
-	await withPackedWrites(
+	const stored = await storeStreamedPack(
 		dst,
-		async (packed) => {
-			for (const [oid, object] of copied) {
-				const written = await git.writeObject({
-					...packed,
-					type: object.type,
-					object: object.content,
-					format: "content",
-				});
-				if (written !== oid) {
-					throw new Error(
-						`copyMissingObjects: wrote ${written} for ${oid} (object bytes changed)`,
-					);
-				}
-			}
-		},
-		options.keepUntil ? { keepUntil: options.keepUntil } : undefined,
+		await streamPack(reader, wanted, { readLoose: looseReader(src) }),
 	);
-	return { objects: copied.size, bytes };
+	if (options.keepUntil) {
+		await rawFs(dst).writeFile(
+			`${dst.gitdir}/objects/pack/${packFileName(stored.base, "keep")}`,
+			keepFileContent(options.keepUntil),
+		);
+	}
+	return { objects: wanted.length, bytes };
 }

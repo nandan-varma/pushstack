@@ -209,6 +209,7 @@ describe("copyMissingObjects", () => {
 		});
 
 		const readObject = vi.spyOn(git, "readObject");
+		const streamWrite = vi.spyOn(rawFs(fork), "putStream");
 		try {
 			await expect(
 				copyMissingObjects(parent, fork, head, {
@@ -220,8 +221,10 @@ describe("copyMissingObjects", () => {
 				([args]) => (args as { oid: string }).oid,
 			);
 			expect(readOids).not.toContain(bigOid);
+			expect(streamWrite).not.toHaveBeenCalled();
 		} finally {
 			readObject.mockRestore();
+			streamWrite.mockRestore();
 		}
 		expect(await packFiles(fork)).toEqual([]);
 		expect(await looseKeys(store, fork)).toEqual([]);
@@ -380,18 +383,19 @@ describe("copyMissingObjects", () => {
 					{ path: "b.txt", content: "b\n" },
 				],
 			});
-			const { commit } = await git.readCommit({ ...parent, oid: head });
-			const realReadObject = git.readObject;
+			const fs = rawFs(parent);
+			const getRange = fs.getRange?.bind(fs);
+			if (!getRange) throw new Error("expected range support");
 			const spy = vi
-				.spyOn(git, "readObject")
-				.mockImplementation((args) =>
-					args.oid === commit.tree
+				.spyOn(fs, "getRange")
+				.mockImplementation((key, start, end) =>
+					key.startsWith(parent.gitdir) && key.endsWith(".pack")
 						? Promise.reject(new Error("storage read failed"))
-						: realReadObject(args),
+						: getRange(key, start, end),
 				);
 			try {
 				await expect(
-					copyMissingObjects(parent, fork, head, generous),
+					copyMissingObjects({ ...parent, cache: {} }, fork, head, generous),
 				).rejects.toThrow("storage read failed");
 			} finally {
 				spy.mockRestore();
@@ -413,21 +417,23 @@ describe("copyMissingObjects", () => {
 					{ path: "b.txt", content: "b\n" },
 				],
 			});
-			const realWriteObject = git.writeObject;
-			let calls = 0;
-			const spy = vi.spyOn(git, "writeObject").mockImplementation((args) => {
-				calls++;
-				if (calls === 2) return Promise.reject(new Error("disk full"));
-				return realWriteObject(args);
-			});
+			const spy = vi
+				.spyOn(rawFs(fork), "putStream")
+				.mockImplementation(async (_path, stream) => {
+					const reader = stream.getReader();
+					await reader.read();
+					await reader.cancel();
+					throw new Error("disk full");
+				});
 			try {
 				await expect(
 					copyMissingObjects(parent, fork, head, generous),
 				).rejects.toThrow("disk full");
+				expect(spy).toHaveBeenCalledTimes(1);
 			} finally {
 				spy.mockRestore();
 			}
-			expect(calls).toBeGreaterThanOrEqual(2);
+
 			expect(await packFiles(fork)).toEqual([]);
 			await expect(git.readCommit({ ...fork, oid: head })).rejects.toThrow();
 		});
@@ -445,9 +451,15 @@ describe("copyMissingObjects", () => {
 					{ path: "b.txt", content: "b\n" },
 				],
 			});
+			const fs = rawFs(fork);
+			const writeFile = fs.writeFile.bind(fs);
 			const spy = vi
-				.spyOn(git, "indexPack")
-				.mockRejectedValueOnce(new Error("index write failed"));
+				.spyOn(fs, "writeFile")
+				.mockImplementation((path, data) =>
+					path.startsWith(fork.gitdir) && path.endsWith(".idx")
+						? Promise.reject(new Error("index write failed"))
+						: writeFile(path, data),
+				);
 			try {
 				await expect(
 					copyMissingObjects(parent, fork, head, generous),

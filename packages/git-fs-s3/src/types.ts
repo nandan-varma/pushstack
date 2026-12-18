@@ -20,8 +20,20 @@ export interface ObjectStore {
 		start: number,
 		end: number,
 	): Promise<Uint8Array | null>;
+	/** Open an object body or an inclusive byte range; null when absent. */
+	getStream?(
+		key: string,
+		range?: { start: number; end: number },
+	): Promise<ReadableStream<Uint8Array> | null>;
 	/** Create or overwrite the object at `key`. */
 	put(key: string, data: Uint8Array): Promise<void>;
+	/** Store a one-shot body and report the number of bytes written. */
+	putStream?(
+		key: string,
+		body: ReadableStream<Uint8Array>,
+	): Promise<{ size: number }>;
+	/** Copy an existing key without materializing its bytes in the caller. */
+	copy?(from: string, to: string): Promise<void>;
 	/** Delete the object at `key`. Must succeed silently if it does not exist. */
 	delete(key: string): Promise<void>;
 	/** Return object metadata without fetching the body, or `null` if absent. */
@@ -132,6 +144,15 @@ export interface GitFsClient {
 			start: number,
 			end: number,
 		): Promise<Uint8Array | null>;
+		getStream?(
+			filepath: string,
+			range?: { start: number; end: number },
+		): Promise<ReadableStream<Uint8Array> | null>;
+		putStream?(
+			filepath: string,
+			body: ReadableStream<Uint8Array>,
+		): Promise<{ size: number }>;
+		copy?(from: string, to: string): Promise<void>;
 		writeFile(
 			filepath: string,
 			data: Uint8Array | string,

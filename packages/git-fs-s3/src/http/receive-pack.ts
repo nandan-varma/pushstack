@@ -1,6 +1,10 @@
 import git from "isomorphic-git";
 import { concat, decodeAscii, decodeUtf8 } from "../edge-utils.js";
-import { isAbsentError, isNotFoundError } from "../git-errors.js";
+import {
+	GitInvalidRequestError,
+	isAbsentError,
+	isNotFoundError,
+} from "../git-errors.js";
 import {
 	getPromisesFs,
 	hasRecursiveFileLister,
@@ -9,7 +13,14 @@ import {
 	resolveLooseRefFast,
 } from "../ops/branch.js";
 import type { Repo } from "../ops/types.js";
-import { storePack } from "../pack-write.js";
+import {
+	type IngestedPack,
+	IngestFormatError,
+	IngestLimitError,
+	type IngestLimits,
+	ingestPack,
+} from "../pack-ingest.js";
+import { getPackReader } from "../pack-reader.js";
 import type { PublishLease } from "../ref-store.js";
 import { isSafeFullRefName } from "../refs.js";
 import { findInvalidTree } from "./fsck.js";
@@ -54,14 +65,53 @@ export interface ParsedReceivePack {
 	capabilities: string[];
 }
 
+/** A receive-pack request whose pack has not been read: it streams in. */
+export interface StreamedReceivePack {
+	refUpdates: RefUpdateCommand[];
+	/** The raw PACK bytes, or null for a push that sends none (only deletions). */
+	pack: ReadableStream<Uint8Array> | null;
+	capabilities: string[];
+	/**
+	 * Read and discard what is left of the request body, up to `maxBytes`: a
+	 * client still uploading when the server answers sees a broken pipe instead
+	 * of the rejection message.
+	 */
+	drain?: (maxBytes: number) => Promise<void>;
+}
+
+/** One command line: `<old> <new> <ref>` (the first also carries capabilities). */
+function addCommand(
+	line: string,
+	state: { refUpdates: RefUpdateCommand[]; capabilities?: string[] },
+): void {
+	// The first command line carries NUL-separated capabilities.
+	const [command, caps] = line.replace(/\n$/, "").split("\0");
+	if (state.capabilities === undefined) {
+		state.capabilities = (caps ?? "").split(" ").filter(Boolean);
+	}
+	const [oldOid, newOid, refName] = (command ?? "").split(" ");
+	// A command whose oids aren't 40 lowercase hex digits is dropped — it can
+	// never be applied, and its oids would otherwise reach object-path lookups.
+	if (
+		oldOid &&
+		newOid &&
+		refName &&
+		OID_RE.test(oldOid) &&
+		OID_RE.test(newOid)
+	) {
+		state.refUpdates.push({ oldOid, newOid, refName });
+	}
+}
+
 /**
- * Split a receive-pack body: pkt-line ref commands, flush, then raw PACK.
- * A command whose oids aren't 40 lowercase hex digits is dropped — it can
- * never be applied, and its oids would otherwise reach object-path lookups.
+ * Split a buffered receive-pack body: pkt-line ref commands, flush, then raw
+ * PACK. For callers that already hold the whole body; the Worker streams it
+ * through {@link readReceivePackCommands} instead.
  */
 export function parseReceivePackBody(body: Uint8Array): ParsedReceivePack {
-	const refUpdates: RefUpdateCommand[] = [];
-	let capabilities: string[] | undefined;
+	const state: { refUpdates: RefUpdateCommand[]; capabilities?: string[] } = {
+		refUpdates: [],
+	};
 	let pos = 0;
 	while (pos + 4 <= body.length) {
 		const len = Number.parseInt(decodeAscii(body.subarray(pos, pos + 4)), 16);
@@ -70,29 +120,117 @@ export function parseReceivePackBody(body: Uint8Array): ParsedReceivePack {
 			break;
 		}
 		if (len < 4) break;
-		// The first command line carries NUL-separated capabilities.
-		const [line, caps] = decodeUtf8(body.subarray(pos + 4, pos + len))
-			.replace(/\n$/, "")
-			.split("\0");
-		if (capabilities === undefined) {
-			capabilities = (caps ?? "").split(" ").filter(Boolean);
-		}
+		addCommand(decodeUtf8(body.subarray(pos + 4, pos + len)), state);
 		pos += len;
-		const [oldOid, newOid, refName] = (line ?? "").split(" ");
-		if (
-			oldOid &&
-			newOid &&
-			refName &&
-			OID_RE.test(oldOid) &&
-			OID_RE.test(newOid)
-		) {
-			refUpdates.push({ oldOid, newOid, refName });
-		}
 	}
 	return {
-		refUpdates,
+		refUpdates: state.refUpdates,
 		packData: body.subarray(pos),
-		capabilities: capabilities ?? [],
+		capabilities: state.capabilities ?? [],
+	};
+}
+
+/** Commands are a few hundred bytes; a megabyte covers thousands of refs. */
+const MAX_COMMAND_BYTES = 1024 * 1024;
+
+/**
+ * Read the pkt-line ref commands off the front of a receive-pack request and
+ * leave the rest — the pack — as a stream, so nothing but the commands is ever
+ * buffered.
+ */
+export async function readReceivePackCommands(
+	body: ReadableStream<Uint8Array>,
+	options?: { maxCommandBytes?: number },
+): Promise<StreamedReceivePack> {
+	const max = options?.maxCommandBytes ?? MAX_COMMAND_BYTES;
+	const reader = body.getReader();
+	const state: { refUpdates: RefUpdateCommand[]; capabilities?: string[] } = {
+		refUpdates: [],
+	};
+	let buffer: Uint8Array = new Uint8Array(0);
+	let ended = false;
+	const fill = async (needed: number): Promise<boolean> => {
+		while (buffer.length < needed) {
+			if (ended) return false;
+			const { done, value } = await reader.read();
+			if (done) {
+				ended = true;
+				return false;
+			}
+			buffer = buffer.length === 0 ? value : concat(buffer, value);
+			if (buffer.length > max && needed > max) {
+				throw new GitInvalidRequestError("receive-pack commands are too large");
+			}
+		}
+		return true;
+	};
+	let consumed = 0;
+	for (;;) {
+		if (!(await fill(4))) break;
+		const len = Number.parseInt(decodeAscii(buffer.subarray(0, 4)), 16);
+		if (len === 0) {
+			buffer = buffer.subarray(4);
+			break;
+		}
+		if (Number.isNaN(len) || len < 4) {
+			throw new GitInvalidRequestError("malformed receive-pack command");
+		}
+		consumed += len;
+		if (consumed > max) {
+			throw new GitInvalidRequestError("receive-pack commands are too large");
+		}
+		if (!(await fill(len))) {
+			throw new GitInvalidRequestError("truncated receive-pack command");
+		}
+		addCommand(decodeUtf8(buffer.subarray(4, len)), state);
+		buffer = buffer.subarray(len);
+	}
+	// A deletion-only push sends no pack at all.
+	if (buffer.length === 0 && !ended) {
+		const { done, value } = await reader.read();
+		if (done) ended = true;
+		else buffer = value;
+	}
+	if (buffer.length === 0 && ended) {
+		return {
+			refUpdates: state.refUpdates,
+			pack: null,
+			capabilities: state.capabilities ?? [],
+		};
+	}
+	let head: Uint8Array | null = buffer;
+	const pack = new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			if (head) {
+				const first = head;
+				head = null;
+				controller.enqueue(first);
+				return;
+			}
+			const { done, value } = await reader.read();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		// The caller drains what is left (see applyReceivePack), so cancelling
+		// the pack must not cancel the request body underneath it.
+		cancel() {},
+	});
+	return {
+		refUpdates: state.refUpdates,
+		pack,
+		capabilities: state.capabilities ?? [],
+		drain: async (maxBytes) => {
+			let total = 0;
+			try {
+				while (total < maxBytes) {
+					const { done, value } = await reader.read();
+					if (done) return;
+					total += value.byteLength;
+				}
+			} finally {
+				await reader.cancel().catch(() => {});
+			}
+		},
 	};
 }
 
@@ -117,41 +255,37 @@ export async function ensureRepoInitialized(
 	}
 }
 
+/** The bytes of `data` as a single-chunk stream. */
+function streamOf(data: Uint8Array): ReadableStream<Uint8Array> {
+	return new ReadableStream({
+		start(controller) {
+			if (data.byteLength > 0) controller.enqueue(data);
+			controller.close();
+		},
+	});
+}
+
+/**
+ * The limits a push is held to unless the caller sets its own: what a Worker
+ * isolate can index without holding the pack in memory.
+ */
+export const DEFAULT_INGEST_LIMITS: IngestLimits = {
+	maxPackBytes: 32 * 1024 * 1024,
+	maxObjects: 20_000,
+	maxObjectBytes: 32 * 1024 * 1024,
+	maxInflatedBytes: 256 * 1024 * 1024,
+};
+
 export async function indexIncomingPack(
 	repo: Repo,
 	packData: Uint8Array,
 	hooks?: HttpHooks,
 ): Promise<string[]> {
-	return (await storeIncomingPack(repo, packData, hooks)).paths;
-}
-
-/** {@link indexIncomingPack}, also returning the oids the pack's index lists. */
-async function storeIncomingPack(
-	repo: Repo,
-	packData: Uint8Array,
-	hooks?: HttpHooks,
-): Promise<{
-	paths: string[];
-	oids: string[];
-	packed?: { base: string; pack: Uint8Array; index: Uint8Array };
-}> {
-	if (packData.length < 4) return { paths: [], oids: [] };
-	const stored = await runStep(
-		hooks,
-		"write + indexPack incoming pack",
-		async () => {
-			// Named by checksum (`pack-<sha>`), stored pack first, index last.
-			return storePack(repo, packData);
-		},
+	if (packData.length < 4) return [];
+	const stored = await runStep(hooks, "index incoming pack", () =>
+		ingestPack(repo, streamOf(packData), DEFAULT_INGEST_LIMITS, hooks),
 	);
-	return {
-		paths: [
-			`${repo.gitdir}/objects/pack/${stored.base}.pack`,
-			`${repo.gitdir}/objects/pack/${stored.base}.idx`,
-		],
-		oids: stored.oids,
-		packed: { base: stored.base, pack: packData, index: stored.index },
-	};
+	return [stored.packKey, stored.idxKey];
 }
 
 /**
@@ -441,6 +575,13 @@ export function receivePackResponse(
 	};
 }
 
+export interface ReceivePackLimits extends IngestLimits {
+	/** Packed bytes a repository may hold after the push. */
+	maxRepoBytes: number;
+	/** Objects a repository may hold after the push. */
+	maxRepoObjects: number;
+}
+
 export interface ApplyReceivePackOptions {
 	/** HEAD's branch when a push initializes an empty repository. */
 	defaultBranch: string;
@@ -460,6 +601,12 @@ export interface ApplyReceivePackOptions {
 		updates: RefUpdateCommand[],
 		repo: Repo,
 	) => Promise<RefUpdateVeto[]>;
+	/**
+	 * What a push and the repository it lands in may hold. A push over any of
+	 * these is refused whole, with the reason on the sideband. Defaults to
+	 * {@link DEFAULT_INGEST_LIMITS} per push and no repository totals.
+	 */
+	limits?: Partial<ReceivePackLimits>;
 }
 
 /** The outcome of {@link applyReceivePack}. */
@@ -472,29 +619,70 @@ export interface ApplyReceivePackResult {
 	messages?: string[];
 }
 
+/** What a push is given: a buffered pack, or one still streaming in. */
+export interface ReceivePackInput {
+	refUpdates: RefUpdateCommand[];
+	packData?: Uint8Array;
+	pack?: ReadableStream<Uint8Array> | null;
+	drain?: (maxBytes: number) => Promise<void>;
+}
+
+/** Request bytes read and discarded after a refusal, so the client sees the answer. */
+const DRAIN_BYTES = 128 * 1024 * 1024;
+
+const formatMiB = (bytes: number) => `${bytes / (1024 * 1024)} MiB`;
+
+/** Why a push was refused, in words a developer reads after `remote:`. */
+function limitMessage(error: IngestLimitError): string {
+	switch (error.kind) {
+		case "pack-bytes":
+			return `push exceeds the ${formatMiB(error.limit)} limit`;
+		case "objects":
+			return `push has more than ${error.limit.toLocaleString("en-US")} objects`;
+		case "object-bytes":
+			return `push contains an object over the ${formatMiB(error.limit)} limit`;
+		case "inflated-bytes":
+			return `push expands to more than ${formatMiB(error.limit)}`;
+	}
+}
+
+function refused(
+	refUpdates: readonly RefUpdateCommand[],
+	reason: string,
+	unpackError: string,
+): ApplyReceivePackResult {
+	return {
+		results: refUpdates.map(({ refName }) => ({ refName, ok: false, reason })),
+		stalePackPaths: [],
+		unpackError,
+		messages: [`error: ${unpackError}`],
+	};
+}
+
 /**
  * The storage half of a push against `repo`: initialize if needed, index the
  * incoming pack, CAS-apply ref updates, then repack when enough packs have
- * accumulated. Serialize concurrent pushes to the same repo externally (a
- * per-repo lock); build the HTTP response afterwards with
+ * accumulated. Serialize concurrent pushes to the same repo externally (the
+ * ref store's publish fence); build the HTTP response afterwards with
  * {@link receivePackResponse}.
  *
- * A push that changes nothing must not leak its pack: ref updates only ever
- * fail here (a stale compare-and-swap, a branch pointed at a non-commit,
- * HEAD's branch deleted), so when none of them succeeded the incoming pack is
- * unlinked again — no ref names it, and the threshold repack only runs for
- * accepted pushes, so nothing would ever reclaim it.
+ * The pack is streamed into storage and indexed on the way, so a push is never
+ * held in memory whole. A push that changes nothing must not leak its pack:
+ * ref updates only ever fail here (a stale compare-and-swap, a branch pointed
+ * at a non-commit, HEAD's branch deleted), so when none of them succeeded the
+ * incoming pack is unlinked again — no ref names it, and the threshold repack
+ * only runs for accepted pushes, so nothing would ever reclaim it.
  */
 export async function applyReceivePack(
 	repo: Repo,
-	parsed: { refUpdates: RefUpdateCommand[]; packData: Uint8Array },
+	input: ReceivePackInput,
 	options: ApplyReceivePackOptions,
 	hooks?: HttpHooks,
 ): Promise<ApplyReceivePackResult> {
 	await ensureRepoInitialized(repo, options.defaultBranch);
 	const refStore = repo.refStore;
 	if (!refStore) {
-		return applyReceivePackAfterInit(repo, parsed, options, hooks);
+		return applyReceivePackAfterInit(repo, input, options, hooks);
 	}
 	let lease: PublishLease;
 	try {
@@ -502,8 +690,9 @@ export async function applyReceivePack(
 	} catch (error) {
 		const reason =
 			error instanceof Error ? error.message : "repository is busy";
+		await input.drain?.(DRAIN_BYTES);
 		return {
-			results: parsed.refUpdates.map(({ refName }) => ({
+			results: input.refUpdates.map(({ refName }) => ({
 				refName,
 				ok: false,
 				reason,
@@ -512,7 +701,7 @@ export async function applyReceivePack(
 		};
 	}
 	try {
-		return await applyReceivePackAfterInit(repo, parsed, options, hooks, lease);
+		return await applyReceivePackAfterInit(repo, input, options, hooks, lease);
 	} finally {
 		// No-op after a successful commit cleared the holder; releases the fence
 		// on every early rejection or thrown error.
@@ -520,15 +709,29 @@ export async function applyReceivePack(
 	}
 }
 
+/** Packed bytes and objects the repository holds, from its indexes alone. */
+async function repositoryTotals(
+	repo: Repo,
+): Promise<{ bytes: number; objects: number }> {
+	let bytes = 0;
+	let objects = 0;
+	for (const pack of await getPackReader(repo).refresh()) {
+		bytes += pack.size;
+		objects += pack.count;
+	}
+	return { bytes, objects };
+}
+
 async function applyReceivePackAfterInit(
 	repo: Repo,
-	parsed: { refUpdates: RefUpdateCommand[]; packData: Uint8Array },
+	input: ReceivePackInput,
 	options: ApplyReceivePackOptions,
 	hooks?: HttpHooks,
 	lease?: PublishLease,
 ): Promise<ApplyReceivePackResult> {
 	const fsp = rawFs(repo);
 	const packDir = `${repo.gitdir}/objects/pack`;
+	const limits = { ...DEFAULT_INGEST_LIMITS, ...options.limits };
 	// Null when the listing failed for a reason other than the directory being
 	// absent: the post-push repack must then list the directory itself.
 	const listedPacks = await fsp.readdir(packDir).catch((error: unknown) => {
@@ -537,31 +740,69 @@ async function applyReceivePackAfterInit(
 		return null;
 	});
 	const existingPacks = new Set(listedPacks ?? []);
-	let incomingPackPaths: string[];
-	let incomingPacked: Awaited<ReturnType<typeof storeIncomingPack>>["packed"];
-	let incomingOids: ReadonlySet<string> = new Set();
-	try {
-		const stored = await storeIncomingPack(repo, parsed.packData, hooks);
-		incomingPackPaths = stored.paths;
-		incomingPacked = stored.packed;
-		incomingOids = new Set(stored.oids);
-	} catch (err) {
-		hooks?.onWarn?.("receive-pack: incoming pack rejected", err);
-		return {
-			results: parsed.refUpdates.map(({ refName }) => ({
-				refName,
-				ok: false,
-				reason: "unpacker error",
-			})),
-			stalePackPaths: [],
-			unpackError: "index-pack failed",
-		};
+	const packStream =
+		input.pack ??
+		(input.packData && input.packData.length >= 4
+			? streamOf(input.packData)
+			: null);
+	let stored: IngestedPack | undefined;
+	if (packStream) {
+		try {
+			stored = await runStep(hooks, "store + index incoming pack", () =>
+				ingestPack(repo, packStream, limits, hooks),
+			);
+		} catch (err) {
+			await input.drain?.(DRAIN_BYTES);
+			if (err instanceof IngestLimitError) {
+				hooks?.onWarn?.("receive-pack: push over a limit", err);
+				return refused(input.refUpdates, "push too large", limitMessage(err));
+			}
+			hooks?.onWarn?.("receive-pack: incoming pack rejected", err);
+			if (!(err instanceof IngestFormatError)) throw err;
+			return {
+				results: input.refUpdates.map(({ refName }) => ({
+					refName,
+					ok: false,
+					reason: "unpacker error",
+				})),
+				stalePackPaths: [],
+				unpackError: "index-pack failed",
+			};
+		}
 	}
+	const incomingPackPaths = stored ? [stored.packKey, stored.idxKey] : [];
+	const incomingOids: ReadonlySet<string> = new Set(stored?.oids ?? []);
 	// A checksum-named pack identical to one already stored must survive the
 	// cleanup below. Index first, so readers never see a half-removed pack.
 	const removableIncoming = incomingPackPaths
 		.filter((path) => !existingPacks.has(path.slice(packDir.length + 1)))
 		.sort((a, b) => Number(b.endsWith(".idx")) - Number(a.endsWith(".idx")));
+	const discardIncoming = async () => {
+		for (const filepath of removableIncoming) {
+			await fsp.unlink(filepath).catch(() => {});
+		}
+	};
+
+	if (stored && (limits.maxRepoBytes || limits.maxRepoObjects)) {
+		const totals = await repositoryTotals(repo);
+		const overBytes =
+			limits.maxRepoBytes !== undefined && totals.bytes > limits.maxRepoBytes;
+		const overObjects =
+			limits.maxRepoObjects !== undefined &&
+			totals.objects > limits.maxRepoObjects;
+		if (overBytes || overObjects) {
+			await discardIncoming();
+			return refused(
+				input.refUpdates,
+				"repository too large",
+				`repository would exceed the ${
+					overBytes && limits.maxRepoBytes !== undefined
+						? formatMiB(limits.maxRepoBytes)
+						: `${(limits.maxRepoObjects ?? 0).toLocaleString("en-US")} object`
+				} limit`,
+			);
+		}
+	}
 
 	// Runs after the pack is stored so a new tip's ancestry is readable, and
 	// before any ref moves. It judges every command, so a deletion the rule
@@ -569,11 +810,11 @@ async function applyReceivePackAfterInit(
 	// whose every update is vetoed keeps git's all-rejected path below: the
 	// pack is unlinked, no ref moves and nothing repacks.
 	const vetoes = options.vetRefUpdates
-		? await options.vetRefUpdates(parsed.refUpdates, repo)
+		? await options.vetRefUpdates(input.refUpdates, repo)
 		: [];
 	const vetoed = new Map(vetoes.map((veto) => [veto.refName, veto]));
 	const messages = vetoes.flatMap((veto) => veto.messages);
-	const updates = parsed.refUpdates.filter(
+	const updates = input.refUpdates.filter(
 		(update) => !vetoed.has(update.refName),
 	);
 	const preflight = await validateRefUpdates(repo, updates);
@@ -583,7 +824,7 @@ async function applyReceivePackAfterInit(
 	const acceptedUpdates = updates.filter((_, index) => preflight[index]?.ok);
 	/** Every command's failure reason, keeping the vetoes already reported. */
 	const failed = (reason: string): RefUpdateResult[] =>
-		parsed.refUpdates.map(({ refName }) => {
+		input.refUpdates.map(({ refName }) => {
 			const veto = vetoed.get(refName);
 			if (veto) return { refName, ok: false, reason: veto.reason };
 			const pre = preflightByRef.get(refName);
@@ -595,11 +836,9 @@ async function applyReceivePackAfterInit(
 	// Every tree the pack holds is name-checked, reachable or not: otherwise an
 	// unreferenced bad tree could be stored by one push and referenced by the
 	// next, which only checks its own pack.
-	const badTree = await findInvalidTree(repo, incomingOids, incomingPacked);
+	const badTree = await findInvalidTree(repo, incomingOids);
 	if (badTree) {
-		for (const filepath of removableIncoming) {
-			await fsp.unlink(filepath).catch(() => {});
-		}
+		await discardIncoming();
 		return {
 			results: failed(`fsck error in packed object: ${badTree}`),
 			stalePackPaths: [],
@@ -632,9 +871,7 @@ async function applyReceivePackAfterInit(
 		if (invalidTreeEntry) {
 			// What `receive.fsckObjects` refuses: names that become path
 			// traversal or a nested `.git` in an archive or a checkout.
-			for (const filepath of removableIncoming) {
-				await fsp.unlink(filepath).catch(() => {});
-			}
+			await discardIncoming();
 			return {
 				results: failed(
 					`fsck error in packed object: ${invalidTreeEntry.message}`,
@@ -643,9 +880,7 @@ async function applyReceivePackAfterInit(
 			};
 		}
 		if (!complete) {
-			for (const filepath of removableIncoming) {
-				await fsp.unlink(filepath).catch(() => {});
-			}
+			await discardIncoming();
 			return {
 				results: failed("incomplete object graph"),
 				stalePackPaths: [],
@@ -666,13 +901,13 @@ async function applyReceivePackAfterInit(
 					oldOid,
 					newOid,
 				})),
-				...(incomingPacked && incomingPackPaths?.[0]
+				...(stored
 					? {
 							pack: {
-								sha: incomingPacked.base,
-								key: incomingPackPaths[0],
-								size: incomingPacked.pack.byteLength,
-								objectCount: incomingOids.size,
+								sha: stored.base,
+								key: stored.packKey,
+								size: stored.size,
+								objectCount: stored.objectCount,
 							},
 						}
 					: {}),
@@ -683,7 +918,7 @@ async function applyReceivePackAfterInit(
 		applied = await applyRefUpdates(repo, acceptedUpdates, hooks, refNames);
 	}
 	const appliedByRef = new Map(applied.map((entry) => [entry.refName, entry]));
-	const results = parsed.refUpdates.map(({ refName }) => {
+	const results = input.refUpdates.map(({ refName }) => {
 		const veto = vetoed.get(refName);
 		if (veto) return { refName, ok: false, reason: veto.reason };
 		const pre = preflightByRef.get(refName);
@@ -692,9 +927,7 @@ async function applyReceivePackAfterInit(
 		return appliedByRef.get(refName) ?? pre;
 	});
 	if (!results.some((result) => result.ok)) {
-		for (const filepath of removableIncoming) {
-			await fsp.unlink(filepath).catch(() => {});
-		}
+		await discardIncoming();
 		return { results, stalePackPaths: [], messages };
 	}
 	const repackOptions = options.repack;
@@ -704,9 +937,9 @@ async function applyReceivePackAfterInit(
 	// durable, and the next push repacks.
 	let stalePackPaths: string[] = [];
 	if (repackOptions !== false) {
-		// The lock is held, so the pack directory is what was listed before
-		// indexing plus the pack this push stored: no need to list it again
-		// (unless that listing failed, when the repack lists it itself).
+		// The pack directory is what was listed before indexing plus the pack
+		// this push stored: no need to list it again (unless that listing
+		// failed, when the repack lists it itself).
 		const packDirectory =
 			listedPacks === null
 				? undefined
