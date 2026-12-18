@@ -47,13 +47,7 @@ export type Shape<K extends keyof typeof resources> = z.output<
 >;
 
 export type RepoRole =
-	| "owner"
-	| "admin"
-	| "maintain"
-	| "write"
-	| "triage"
-	| "read"
-	| "anonymous";
+	"owner" | "admin" | "maintain" | "write" | "triage" | "read" | "anonymous";
 
 export function simpleUser(user: PublicUser): Shape<"simpleUser"> {
 	return {

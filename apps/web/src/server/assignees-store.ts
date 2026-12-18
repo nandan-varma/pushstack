@@ -38,7 +38,6 @@ export async function listAssignableUsers(
 	const users = await db.query.user.findMany({
 		...publicUserFields,
 		where: {
-			// biome-ignore lint/correctness/noComponentHookFactories: Drizzle relational filter
 			RAW: (table) => inJsonArray(table.id, ids),
 		},
 	});

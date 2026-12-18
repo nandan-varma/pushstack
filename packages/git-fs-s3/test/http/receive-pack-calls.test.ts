@@ -147,9 +147,10 @@ describe("applyReceivePack storage calls", () => {
 		expect(calls.filter((call) => call.startsWith("LIST git/refs"))).toEqual([
 			"LIST git/refs/",
 		]);
-		expect(calls.filter((call) => call.startsWith("HEAD git/refs"))).toEqual(
-			[],
-		);
+		// isomorphic-git lstats a loose ref before writing it; nothing else probes refs.
+		expect(calls.filter((call) => call.startsWith("HEAD git/refs"))).toEqual([
+			"HEAD git/refs/heads/main",
+		]);
 		expect(calls.filter((call) => call.startsWith("PUT git/refs"))).toEqual([
 			"PUT git/refs/heads/main",
 		]);

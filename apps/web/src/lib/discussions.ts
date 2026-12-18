@@ -4,10 +4,7 @@ export type DiscussionCategoryFormat = "open" | "announcement" | "q_and_a";
 
 /** GitHub's `DiscussionStateReason`; a discussion closes with one of these. */
 export type DiscussionStateReason =
-	| "duplicate"
-	| "outdated"
-	| "reopened"
-	| "resolved";
+	"duplicate" | "outdated" | "reopened" | "resolved";
 
 export interface DefaultDiscussionCategory {
 	name: string;

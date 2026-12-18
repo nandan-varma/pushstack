@@ -230,7 +230,7 @@ export async function repackRepository(
 	hooks?: HttpHooks,
 ): Promise<string[]> {
 	const threshold = options?.threshold ?? REPACK_PACK_COUNT_THRESHOLD;
-	const fsp = rawFs(repo);
+	const _fsp = rawFs(repo);
 	const listed = options?.packDirectory
 		? parsePackDirectory([...options.packDirectory])
 		: await readPackDirectory(repo);

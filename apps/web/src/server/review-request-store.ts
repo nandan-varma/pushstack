@@ -39,7 +39,6 @@ export async function requestedReviewersByIssue(
 	const rows = await db.query.pullRequestReviewRequests.findMany({
 		columns: { issueId: true },
 		where: {
-			// biome-ignore lint/correctness/noComponentHookFactories: Drizzle relational filter
 			RAW: (table) => inJsonArray(table.issueId, issueIds),
 		},
 		with: { user: publicUserFields },
@@ -69,7 +68,6 @@ export async function listReviewerCandidates(
 	const users = await db.query.user.findMany({
 		...publicUserFields,
 		where: {
-			// biome-ignore lint/correctness/noComponentHookFactories: Drizzle relational filter
 			RAW: (table) =>
 				inJsonArray(
 					table.id,

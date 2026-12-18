@@ -215,18 +215,10 @@ export async function deleteBlockedReason(
 
 /** GitHub's `MergeStateStatus` for a pull request. */
 export type MergeStateStatus =
-	| "UNKNOWN"
-	| "DRAFT"
-	| "BEHIND"
-	| "BLOCKED"
-	| "UNSTABLE"
-	| "CLEAN";
+	"UNKNOWN" | "DRAFT" | "BEHIND" | "BLOCKED" | "UNSTABLE" | "CLEAN";
 
 export type ReviewDecision =
-	| "APPROVED"
-	| "CHANGES_REQUESTED"
-	| "REVIEW_REQUIRED"
-	| null;
+	"APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
 
 /** A repository as the write paths hold it: its row, its owner's login and name. */
 export type ProtectedRepository = Repository &

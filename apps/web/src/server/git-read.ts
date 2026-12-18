@@ -138,8 +138,7 @@ export async function getFileView(
 }
 
 export type RawFileResult =
-	| { kind: "bytes"; bytes: Uint8Array }
-	| { kind: "too-large"; size: number };
+	{ kind: "bytes"; bytes: Uint8Array } | { kind: "too-large"; size: number };
 
 /**
  * A file's exact bytes at a revision — or the fact that it exceeds

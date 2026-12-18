@@ -216,7 +216,7 @@ function getNodeRepoStore(name: string): NodeRepoStoreStub {
 								string,
 								(...a: unknown[]) => Promise<unknown>
 							>
-						)[property]!(...args),
+						)[property]?.(...args),
 					),
 		},
 	);

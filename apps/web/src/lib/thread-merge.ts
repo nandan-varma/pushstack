@@ -4,8 +4,7 @@
  */
 
 export type ThreadItem<C, E> =
-	| { kind: "comment"; comment: C }
-	| { kind: "event"; event: E };
+	{ kind: "comment"; comment: C } | { kind: "event"; event: E };
 
 interface Source<T> {
 	loaded: T[];

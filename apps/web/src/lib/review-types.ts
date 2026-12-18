@@ -10,10 +10,7 @@
 
 /** A review's state; `pending` is the unsubmitted draft only its author sees. */
 export type ReviewState =
-	| "pending"
-	| "commented"
-	| "approved"
-	| "changes_requested";
+	"pending" | "commented" | "approved" | "changes_requested";
 
 export type ReviewedState = Exclude<ReviewState, "pending">;
 

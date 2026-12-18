@@ -312,14 +312,23 @@ describe("hostile trees and failures", () => {
 				...repo,
 				blob: new TextEncoder().encode("x"),
 			});
-			const tree = await iso.writeTree({
+			// Raw bytes: isomorphic-git refuses to write such names itself, but a
+			// push can carry them.
+			const encoder = new TextEncoder();
+			const oidBytes = Uint8Array.from(blob.match(/../g) ?? [], (byte) =>
+				Number.parseInt(byte, 16),
+			);
+			const entries = [...names]
+				.sort()
+				.flatMap((name) => [
+					...encoder.encode(`100644 ${name}\0`),
+					...oidBytes,
+				]);
+			const tree = await iso.writeObject({
 				...repo,
-				tree: names.map((path) => ({
-					mode: "100644",
-					path,
-					oid: blob,
-					type: "blob" as const,
-				})),
+				type: "tree",
+				object: Uint8Array.from(entries),
+				format: "content",
 			});
 			const identity = {
 				name: "x",

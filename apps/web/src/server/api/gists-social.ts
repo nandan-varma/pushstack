@@ -54,9 +54,7 @@ type GistSocialId =
 	| "gists/create-comment";
 
 type GistCommentId =
-	| "gists/get-comment"
-	| "gists/update-comment"
-	| "gists/delete-comment";
+	"gists/get-comment" | "gists/update-comment" | "gists/delete-comment";
 
 async function gistByPath(
 	ctx: ApiContext,

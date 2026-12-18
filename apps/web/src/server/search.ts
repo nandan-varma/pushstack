@@ -26,7 +26,6 @@ export const searchRepositories = createServerFn({ method: "GET" })
 		return db.query.repositories.findMany({
 			where: {
 				...((text || topics.length > 0) && {
-					// biome-ignore lint/correctness/noComponentHookFactories: RAW is Drizzle's relational-query filter key, not a React component
 					RAW: (table) =>
 						and(
 							text ? likeContains(table.name, text) : undefined,
@@ -51,7 +50,6 @@ export const searchUsers = createServerFn({ method: "GET" })
 		db.query.user.findMany({
 			...publicUserFields,
 			where: {
-				// biome-ignore lint/correctness/noComponentHookFactories: RAW is Drizzle's relational-query filter key, not a React component
 				RAW: (table) =>
 					or(
 						likeContains(table.name, data.query),

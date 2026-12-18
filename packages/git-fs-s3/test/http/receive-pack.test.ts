@@ -444,7 +444,7 @@ describe("applyReceivePack", () => {
 						string,
 						(...a: unknown[]) => Promise<unknown>
 					>
-				)[name]!(...args);
+				)[name]?.(...args);
 			};
 		}
 		const repo: Repo = {

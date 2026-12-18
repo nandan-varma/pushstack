@@ -113,9 +113,7 @@ export async function createLabel(ctx: ApiContext) {
 }
 
 type LabelOperation =
-	| "issues/get-label"
-	| "issues/update-label"
-	| "issues/delete-label";
+	"issues/get-label" | "issues/update-label" | "issues/delete-label";
 
 async function requireLabel(
 	ctx: ApiContext,

@@ -810,8 +810,7 @@ async function replaceOptions(
 }
 
 export type ProjectItemContentInput =
-	| { issueId: number }
-	| { draftTitle: string; draftBody?: string | null };
+	{ issueId: number } | { draftTitle: string; draftBody?: string | null };
 
 export interface ProjectItemsOptions {
 	query?: string | null;

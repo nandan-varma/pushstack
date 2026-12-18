@@ -113,7 +113,7 @@ describe("a new project", () => {
 			name: "Status",
 			dataType: "SINGLE_SELECT",
 		});
-		const options = await listFieldOptions(fields[0]!.id);
+		const options = await listFieldOptions(fields[0]?.id);
 		expect(options.map((option) => option.name)).toEqual([
 			"Todo",
 			"In Progress",
@@ -164,21 +164,21 @@ describe("project items", () => {
 				limit: 1,
 			})
 		).fields;
-		const [done] = (await listFieldOptions(status!.id)).slice(-1);
+		const [done] = (await listFieldOptions(status?.id)).slice(-1);
 		const item = await addProjectItem(project.id, users.alice.id, {
 			draftTitle: "Draft",
 			draftBody: "Body",
 		});
-		await setProjectItemFieldValue(item.id, users.alice.id, status!.id, {
+		await setProjectItemFieldValue(item.id, users.alice.id, status?.id, {
 			type: "SINGLE_SELECT",
-			optionId: String(done!.id),
+			optionId: String(done?.id),
 		});
 		const value = await findProjectItemFieldValueByName(item.id, "status");
-		expect(value?.value.optionId).toBe(done!.id);
+		expect(value?.value.optionId).toBe(done?.id);
 		expect(value?.field.name).toBe("Status");
 		expect(await listProjectItemFieldValues(item.id)).toHaveLength(1);
 		expect(
-			await clearProjectItemFieldValue(item.id, users.alice.id, status!.id),
+			await clearProjectItemFieldValue(item.id, users.alice.id, status?.id),
 		).toBe(true);
 		expect(await findProjectItemFieldValueByName(item.id, "Status")).toBeNull();
 	});
