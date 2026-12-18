@@ -130,6 +130,15 @@ export async function collectReachableOids(
 			types: ReadonlyMap<string, GitObjectType>;
 			links: ReadonlyMap<string, IngestedObjectLinks> | null;
 		};
+		/**
+		 * Objects outside the incoming pack are already stored by an earlier
+		 * accepted push. Verify the first one the walk reaches exists (and, for a
+		 * tree entry, is a blob) but do not descend into its history: re-reading
+		 * a long ancestry on every push is what let a push outlive its publish
+		 * lease. Only receive-pack sets this; repack and direct callers need the
+		 * full reachable set.
+		 */
+		trustStored?: boolean;
 	},
 ): Promise<ReachabilityResult> {
 	const verifyBlobs = options?.verifyBlobs ?? true;
@@ -206,6 +215,7 @@ export async function collectReachableOids(
 			const object = objects.get(oid);
 			if (!object) continue;
 			seen.add(oid);
+			if (options?.trustStored && !incoming?.types.has(oid)) continue;
 			if (object.type === "commit") {
 				const { tree, parents } = parseCommitLinks(object.content);
 				next.push([tree, "tree"]);
