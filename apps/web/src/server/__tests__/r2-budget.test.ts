@@ -15,6 +15,11 @@
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
+// These tests read the perf tree, which tests otherwise keep quiet.
+vi.hoisted(() => {
+	process.env.PUSHSTACK_PERF_LOG = "1";
+});
+
 vi.mock("#/db", async () => ({
 	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
