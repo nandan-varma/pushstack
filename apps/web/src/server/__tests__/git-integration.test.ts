@@ -6,7 +6,6 @@ vi.mock("#/db", async () => ({
 }));
 
 import {
-	analyzeMerge,
 	getBlame,
 	getBranchDiff,
 	getBranches,
@@ -484,24 +483,6 @@ describe("getBranchDiff", () => {
 		const diff = await getBranchDiff(OWNER, REPO, "main", "main");
 		expect(diff.files).toHaveLength(0);
 		expect(diff.totalFiles).toBe(0);
-	});
-});
-
-describe("analyzeMerge", () => {
-	it("can merge feature-branch into main", async () => {
-		const result = await analyzeMerge(OWNER, REPO, "feature-branch", "main");
-		expect(result.canMerge).toBe(true);
-		expect(result.hasConflicts).toBe(false);
-	});
-
-	it("detects fast-forward when source is ahead", async () => {
-		const result = await analyzeMerge(OWNER, REPO, "feature-branch", "main");
-		expect(typeof result.fastForward).toBe("boolean");
-	});
-
-	it("returns canMerge=false for non-existent branch", async () => {
-		const result = await analyzeMerge(OWNER, REPO, "ghost-branch", "main");
-		expect(result.canMerge).toBe(false);
 	});
 });
 

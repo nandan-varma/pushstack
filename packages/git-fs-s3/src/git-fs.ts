@@ -141,7 +141,9 @@ export function createGitFs(
 		return parseLooseObjectPath(path)?.gitdir ?? null;
 	}
 
-	const pendingDetections = new Map<string, Promise<void>>();
+	const processScope = {};
+	const scopeOf = options.coalesceScope ?? (() => processScope);
+	const detectionsByScope = new WeakMap<object, Map<string, Promise<void>>>();
 
 	/**
 	 * Resolve the loose-object hint for `path`'s gitdir before answering, so a
@@ -155,12 +157,18 @@ export function createGitFs(
 		const scope = looseScope(path);
 		if (scope === null) return false;
 		if (!looseHints.has(scope)) {
-			let pending = pendingDetections.get(scope);
+			const coalescing = scopeOf();
+			let detections = coalescing && detectionsByScope.get(coalescing);
+			if (coalescing && !detections) {
+				detections = new Map();
+				detectionsByScope.set(coalescing, detections);
+			}
+			let pending = detections?.get(scope);
 			if (!pending) {
 				pending = detectLooseObjects(scope).finally(() =>
-					pendingDetections.delete(scope),
+					detections?.delete(scope),
 				);
-				pendingDetections.set(scope, pending);
+				detections?.set(scope, pending);
 			}
 			await pending;
 		}

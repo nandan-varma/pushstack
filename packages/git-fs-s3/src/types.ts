@@ -93,6 +93,11 @@ export interface GitFsOptions {
 	hintTtlMs?: number;
 	/** Diagnostic sink for notable fs events (hint detection results). */
 	onNote?: (message: string) => void;
+	/**
+	 * The scope a loose-object detection is shared within; see
+	 * `CacheOptions.coalesceScope`. Default: the whole process.
+	 */
+	coalesceScope?: () => object | undefined;
 }
 
 export type Encoding = "utf8";

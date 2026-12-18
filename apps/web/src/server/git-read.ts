@@ -27,7 +27,6 @@ import {
 	listTags,
 	listTreeEntries,
 	type OpsHooks,
-	analyzeMerge as opsAnalyzeMerge,
 	getBlame as opsGetBlame,
 	getCommit as opsGetCommit,
 	getCommitDiff as opsGetCommitDiff,
@@ -642,19 +641,6 @@ export async function getRebaseable(
 		if (error instanceof GitEdgeError) return null;
 		throw error;
 	}
-}
-
-export function analyzeMerge(
-	ownerKey: string,
-	repoName: string,
-	sourceBranch: string,
-	targetBranch: string,
-) {
-	return opsAnalyzeMerge(
-		repoFor(ownerKey, repoName),
-		sourceBranch,
-		targetBranch,
-	);
 }
 
 /**

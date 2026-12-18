@@ -42,6 +42,7 @@ import {
 	perfR2,
 	recordCacheHit,
 	recordCacheMiss,
+	requestScope,
 } from "./perf-log";
 
 /**
@@ -158,11 +159,13 @@ const cachedStore = createCachedStore(networkStore, {
 	copy: false,
 	onHit: recordCacheHit,
 	onMiss: recordCacheMiss,
+	coalesceScope: requestScope,
 });
 
 export const gitFs = createGitFs(cachedStore, {
 	looseObjectHints: true,
 	onNote: perfNote,
+	coalesceScope: requestScope,
 });
 
 /**

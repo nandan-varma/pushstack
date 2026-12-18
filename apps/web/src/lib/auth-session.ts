@@ -1,29 +1,26 @@
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
+import { getRequest } from "@tanstack/react-start/server";
 import type { auth } from "@/lib/auth";
 
 type Session = Awaited<ReturnType<typeof auth.api.getSession>>;
 
-// A single repo/tree page load fires several server functions in parallel
-// (getBranches/getTreePageData/getLastCommits/getCommits), and each independently calls
-// getCurrentUserOptional -> getSession for the exact same request cookie. Single-flight
-// by cookie value so those concurrent calls share one Better Auth session validation
-// instead of each doing their own — cleared as soon as it resolves, so this never
-// serves a result across separate requests, only coalesces a single request's burst.
-const inFlight = new Map<string, Promise<Session>>();
+// A server-rendered page runs several server functions for one request, each
+// asking for the session; they share one Better Auth lookup. Keyed by the
+// request itself: a Worker request must never await another request's I/O.
+const inFlight = new WeakMap<Request, Promise<Session>>();
 
 export const getSession = createServerFn({ method: "GET" }).handler(
 	async () => {
-		const headers = getRequestHeaders();
+		const request = getRequest();
+		const headers = request.headers;
 		const cookie = headers.get("cookie") ?? "";
 		// Public pages dominate anonymous traffic. With no Cookie header there
 		// cannot be a Better Auth session, so importing and initializing Better
 		// Auth (and letting it inspect the database) is pure critical-path work.
-		// Return before either happens; requests that do carry cookies retain the
-		// existing per-cookie single-flight validation below.
+		// Return before either happens.
 		if (cookie === "") return null;
 
-		const existing = inFlight.get(cookie);
+		const existing = inFlight.get(request);
 		if (existing) return existing;
 
 		// Dynamic import (not a top-level import) so this handler — the only place
@@ -34,11 +31,10 @@ export const getSession = createServerFn({ method: "GET" }).handler(
 		// bundler can't prove `lib/auth.ts`'s module-level side effects are safe to
 		// drop), which would evaluate `lib/auth.ts` in the browser and throw on the
 		// missing server-only BETTER_AUTH_SECRET.
-		const { auth } = await import("@/lib/auth");
-		const promise = auth.api.getSession({ headers }).finally(() => {
-			if (inFlight.get(cookie) === promise) inFlight.delete(cookie);
-		});
-		inFlight.set(cookie, promise);
+		const promise = import("@/lib/auth").then(({ auth }) =>
+			auth.api.getSession({ headers }),
+		);
+		inFlight.set(request, promise);
 		return promise;
 	},
 );

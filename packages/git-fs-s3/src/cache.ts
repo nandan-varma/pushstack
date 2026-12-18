@@ -62,6 +62,14 @@ export interface CacheOptions {
 	 */
 	coalesce?: boolean;
 	/**
+	 * The scope reads are coalesced within: only calls that get the same
+	 * object back share an in-flight read, and `undefined` coalesces nothing.
+	 * Default: one scope for the whole process. On Cloudflare Workers return
+	 * the current request's scope, since a request must never await another
+	 * request's I/O (it fails, or hangs if that request is cancelled).
+	 */
+	coalesceScope?: () => object | undefined;
+	/**
 	 * Return defensive copies from `get` (and copy on admit), so a caller
 	 * mutating returned bytes can't corrupt the cache. Default true. Set
 	 * false when no reader mutates results (isomorphic-git doesn't): every
@@ -83,6 +91,14 @@ export interface CachedObjectStore extends ObjectStore {
 	 * store was modified by something other than this wrapper.
 	 */
 	invalidate(prefix: string): void;
+}
+
+/** In-flight backend reads one coalescing scope may join. */
+interface PendingReads {
+	gets: Map<string, Promise<Uint8Array | null>>;
+	heads: Map<string, Promise<ObjectStat | null>>;
+	lists: Map<string, Promise<ListResult>>;
+	ranges: Map<string, Promise<Uint8Array | null>>;
 }
 
 const MISS = Symbol("miss");
@@ -170,7 +186,6 @@ export function createCachedStore(
 			}
 		},
 	});
-	const pendingRanges = new Map<string, Promise<Uint8Array | null>>();
 	const rangePrefix = (key: string) => `${key}\0`;
 	const admitRange = (key: string, rangeKey: string, data: Uint8Array) => {
 		rangeCache.set(rangeKey, clone(data), { ttl: ttlForKey?.(key) });
@@ -181,21 +196,38 @@ export function createCachedStore(
 		keys.add(rangeKey);
 		rangeKeysByObject.set(key, keys);
 	};
+	const processScope = {};
+	const scopeOf = options.coalesceScope ?? (() => processScope);
+	const pendingByScope = new WeakMap<object, PendingReads>();
+	const pending = (): PendingReads | undefined => {
+		const scope = coalesce ? scopeOf() : undefined;
+		if (scope === undefined) return undefined;
+		let reads = pendingByScope.get(scope);
+		if (!reads) {
+			reads = {
+				gets: new Map(),
+				heads: new Map(),
+				lists: new Map(),
+				ranges: new Map(),
+			};
+			pendingByScope.set(scope, reads);
+		}
+		return reads;
+	};
 	const pendingRangeObjects = () =>
-		[...pendingRanges.keys()].map((k) => k.slice(0, k.indexOf("\0")));
+		[...(pending()?.ranges.keys() ?? [])].map((k) =>
+			k.slice(0, k.indexOf("\0")),
+		);
 	const dropRanges = (key: string) => {
 		for (const rangeKey of [...(rangeKeysByObject.get(key) ?? [])]) {
 			rangeCache.delete(rangeKey);
 		}
 		const prefix = rangePrefix(key);
-		for (const rangeKey of [...pendingRanges.keys()]) {
-			if (rangeKey.startsWith(prefix)) pendingRanges.delete(rangeKey);
+		const ranges = pending()?.ranges;
+		for (const rangeKey of [...(ranges?.keys() ?? [])]) {
+			if (rangeKey.startsWith(prefix)) ranges?.delete(rangeKey);
 		}
 	};
-
-	const pendingGets = new Map<string, Promise<Uint8Array | null>>();
-	const pendingHeads = new Map<string, Promise<ObjectStat | null>>();
-	const pendingLists = new Map<string, Promise<ListResult>>();
 
 	/**
 	 * Bumped by every write, delete and invalidation. A backend read that
@@ -222,17 +254,19 @@ export function createCachedStore(
 		}
 		// Readers arriving after this write must not join a listing that
 		// started before it.
-		for (const listKey of pendingLists.keys()) {
+		const lists = pending()?.lists;
+		for (const listKey of [...(lists?.keys() ?? [])]) {
 			const prefix = listKey.split("|").slice(2).join("|");
-			if (key.startsWith(prefix)) pendingLists.delete(listKey);
+			if (key.startsWith(prefix)) lists?.delete(listKey);
 		}
 	}
 
 	/** A write to `key` happened: no in-flight read of it may be joined or cached. */
 	function noteWrite(key: string): void {
 		generation++;
-		pendingGets.delete(key);
-		pendingHeads.delete(key);
+		const reads = pending();
+		reads?.gets.delete(key);
+		reads?.heads.delete(key);
 		dropRanges(key);
 	}
 
@@ -255,18 +289,19 @@ export function createCachedStore(
 		return result;
 	}
 
-	function coalesced<T>(
-		pending: Map<string, Promise<T>>,
+	function coalesced<K extends keyof PendingReads, T>(
+		kind: K,
 		key: string,
 		fn: () => Promise<T>,
 	): Promise<T> {
-		if (!coalesce) return fn();
-		const inflight = pending.get(key);
+		const reads = pending()?.[kind] as Map<string, Promise<T>> | undefined;
+		if (!reads) return fn();
+		const inflight = reads.get(key);
 		if (inflight !== undefined) return inflight;
 		const p = fn().finally(() => {
-			if (pending.get(key) === p) pending.delete(key);
+			if (reads.get(key) === p) reads.delete(key);
 		});
-		pending.set(key, p);
+		reads.set(key, p);
 		return p;
 	}
 
@@ -277,7 +312,7 @@ export function createCachedStore(
 				onHit?.(key);
 				return cached === MISS ? null : clone(cached);
 			}
-			const data = await coalesced(pendingGets, key, async () => {
+			const data = await coalesced("gets", key, async () => {
 				onMiss?.(key);
 				const start = generation;
 				const fetched = await store.get(key);
@@ -331,7 +366,7 @@ export function createCachedStore(
 				onHit?.(key);
 				return cached === MISS ? null : { size: cached.byteLength };
 			}
-			return coalesced(pendingHeads, key, async () => {
+			return coalesced("heads", key, async () => {
 				onMiss?.(key);
 				const start = generation;
 				const stat = await store.head(key);
@@ -350,7 +385,7 @@ export function createCachedStore(
 				onHit?.(prefix);
 				return copyListResult(cached.result);
 			}
-			const result = await coalesced(pendingLists, listKey, async () => {
+			const result = await coalesced("lists", listKey, async () => {
 				onMiss?.(prefix);
 				const start = generation;
 				const fetched = await store.list(prefix, listOptions);
@@ -395,7 +430,7 @@ export function createCachedStore(
 							onHit?.(key);
 							return clone(cached);
 						}
-						const data = await coalesced(pendingRanges, rangeKey, async () => {
+						const data = await coalesced("ranges", rangeKey, async () => {
 							onMiss?.(key);
 							const gen = generation;
 							const fetched = await range(key, start, end);
@@ -417,13 +452,13 @@ export function createCachedStore(
 			]) {
 				if (key.startsWith(prefix)) dropRanges(key);
 			}
-			for (const key of [...pendingGets.keys()]) {
-				if (key.startsWith(prefix)) pendingGets.delete(key);
+			const reads = pending();
+			for (const map of [reads?.gets, reads?.heads]) {
+				for (const key of [...(map?.keys() ?? [])]) {
+					if (key.startsWith(prefix)) map?.delete(key);
+				}
 			}
-			for (const key of [...pendingHeads.keys()]) {
-				if (key.startsWith(prefix)) pendingHeads.delete(key);
-			}
-			pendingLists.clear();
+			reads?.lists.clear();
 			for (const key of cache.keys()) {
 				if (key.startsWith(prefix)) cache.delete(key);
 			}

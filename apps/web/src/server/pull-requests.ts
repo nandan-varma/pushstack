@@ -17,7 +17,7 @@ import {
 	requestCodeownerReviews,
 	requestCodeownerReviewsFor,
 } from "./codeowners";
-import { analyzeMerge, getCommitsBetween } from "./git-read";
+import { getCommitsBetween } from "./git-read";
 import { safeBranchNameSchema } from "./git-ref-name";
 import { ownerKeyOf } from "./git-storage-naming";
 import {
@@ -29,7 +29,6 @@ import { isCrossRepository } from "./pull-head";
 import {
 	deleteHeadBranch,
 	disallowedMergeMethodMessage,
-	insertPullRequest,
 	mergePullRequestBranches,
 	setPullRequestDraft,
 	updatePullRequestFields,
@@ -44,7 +43,7 @@ import {
 	writeWithAccess,
 } from "./repo-access";
 import { readableUpstream } from "./repository-fork";
-import { readRepoByName } from "./repository-lookup";
+import { findRepositoryById, readRepoByName } from "./repository-lookup";
 import { reviewSummaryFor } from "./review-store";
 import { getCurrentUser, getCurrentUserOptional } from "./session";
 import { searchFilter, searchSort } from "./thread-search";
@@ -68,28 +67,35 @@ export const createPullRequest = createServerFn({ method: "POST" })
 	)
 	.handler(({ data }) =>
 		writeWithAccess(data.repoId, async (repo, currentUser) => {
-			if (data.sourceBranchName === data.targetBranchName) {
-				throw new Error("A pull request needs two different branches");
-			}
-			const { canMerge } = await analyzeMerge(
-				ownerKeyOf(repo),
-				repo.name,
-				data.sourceBranchName,
-				data.targetBranchName,
-			);
-			if (!canMerge) throw new Error("Both branches must exist");
-
-			const created = await insertPullRequest(repo.id, currentUser.id, {
+			const row = await findRepositoryById(repo.id);
+			if (!row) throw new Error("Repository not found");
+			const created = await openPullRequestOrThrow({
+				repo: row,
+				userId: currentUser.id,
+				canWrite: true,
 				title: data.title,
 				body: data.body,
-				sourceBranch: data.sourceBranchName,
-				targetBranch: data.targetBranchName,
 				draft: data.draft ?? false,
+				base: data.targetBranchName,
+				head: { branch: data.sourceBranchName, owner: null },
 			});
 			await requestCodeownerReviews(repo, created);
 			return created;
 		}),
 	);
+
+/** {@link openPullRequest}, with its refusals as plain errors for the web UI. */
+async function openPullRequestOrThrow(
+	input: Parameters<typeof openPullRequest>[0],
+) {
+	try {
+		return await openPullRequest(input);
+	} catch (error) {
+		if (error instanceof PullCreateError) throw new Error(error.message);
+		if (error instanceof PullForbiddenError) throw new Error(error.message);
+		throw error;
+	}
+}
 
 /**
  * "Open PR from fork": a pull request in the fork's readable parent whose
@@ -116,26 +122,19 @@ export const createForkPullRequest = createServerFn({ method: "POST" })
 					"This repository is not a fork of a readable repository",
 				);
 			}
-			let created: Awaited<ReturnType<typeof openPullRequest>>;
-			try {
-				created = await openPullRequest({
-					repo: parent,
-					userId: currentUser.id,
-					canWrite: false,
-					title: data.title,
-					body: data.body,
-					draft: data.draft ?? false,
-					base: data.targetBranchName,
-					head: {
-						branch: data.sourceBranchName,
-						owner: fork.owner.username,
-					},
-				});
-			} catch (error) {
-				if (error instanceof PullCreateError) throw new Error(error.message);
-				if (error instanceof PullForbiddenError) throw new Error(error.message);
-				throw error;
-			}
+			const created = await openPullRequestOrThrow({
+				repo: parent,
+				userId: currentUser.id,
+				canWrite: false,
+				title: data.title,
+				body: data.body,
+				draft: data.draft ?? false,
+				base: data.targetBranchName,
+				head: {
+					branch: data.sourceBranchName,
+					owner: fork.owner.username,
+				},
+			});
 			await requestCodeownerReviews(parent, created);
 			return {
 				number: created.number,
