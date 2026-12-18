@@ -171,6 +171,11 @@ function upperBound(sorted: Float64Array, value: number): number {
 }
 
 /** Where the entry at `offset` ends: the next entry's start, or the trailer. */
+/** One pack entry's identity, for caches and delta-chain bookkeeping. */
+function entryKey(pack: PackInfo, offset: number): string {
+	return `${pack.base}:${offset}`;
+}
+
 export function entryEnd(pack: PackInfo, offset: number): number {
 	const next = upperBound(pack.offsets, offset);
 	return next < pack.offsets.length
@@ -351,11 +356,22 @@ export class PackReader {
 		);
 	}
 
-	/** The pack and offset holding `oid`, or null. */
-	async locate(oid: string): Promise<Located | null> {
+	/**
+	 * The pack and offset holding `oid`, or null. `avoid` skips copies whose
+	 * entry key is listed: the same object can sit in two packs (a thin push
+	 * re-sends an object a killed or deleted push left behind), each a delta of
+	 * the other's neighbour, so a chain must not resolve a base through an
+	 * entry it is already resolving.
+	 */
+	async locate(
+		oid: string,
+		avoid?: ReadonlySet<string>,
+	): Promise<Located | null> {
 		for (const pack of await this.packs()) {
 			const offset = findPackIndexOffset(pack.idx, oid);
-			if (offset !== null) return { pack, offset };
+			if (offset !== null && !avoid?.has(entryKey(pack, offset))) {
+				return { pack, offset };
+			}
 		}
 		return null;
 	}
@@ -391,7 +407,7 @@ export class PackReader {
 	async readObject(oid: string): Promise<PackedObject | null> {
 		const located = await this.locate(oid);
 		if (!located) return null;
-		return this.readAt(located.pack, located.offset, 0, oid);
+		return this.readAt(located.pack, located.offset, 0, oid, new Set());
 	}
 
 	/**
@@ -415,7 +431,13 @@ export class PackReader {
 					targets.slice(i, i + 64).map(async ({ oid, located }) => {
 						found.set(
 							oid,
-							await this.readAt(located.pack, located.offset, 0, oid),
+							await this.readAt(
+								located.pack,
+								located.offset,
+								0,
+								oid,
+								new Set(),
+							),
 						);
 					}),
 				);
@@ -569,13 +591,15 @@ export class PackReader {
 		offset: number,
 		depth: number,
 		oid: string | null,
+		chain: Set<string>,
 	): Promise<PackedObject> {
 		if (depth > MAX_DELTA_DEPTH) {
 			throw new CorruptPackError("delta chain is too deep");
 		}
-		const key = `${pack.base}:${offset}`;
+		const key = entryKey(pack, offset);
 		const hit = this.shared.resolved.get(key);
 		if (hit) return hit;
+		chain.add(key);
 
 		const end = entryEnd(pack, offset);
 		const bytes = await this.entryBytes(pack, offset, end);
@@ -595,11 +619,17 @@ export class PackReader {
 			if (header.type === OBJ_OFS_DELTA) {
 				const ofs = readOfsDeltaOffset(bytes, bodyStart);
 				bodyStart += ofs.length;
-				base = await this.readAt(pack, offset - ofs.distance, depth + 1, null);
+				base = await this.readAt(
+					pack,
+					offset - ofs.distance,
+					depth + 1,
+					null,
+					chain,
+				);
 			} else {
 				const baseOid = toHex(bytes.subarray(bodyStart, bodyStart + OID_BYTES));
 				bodyStart += OID_BYTES;
-				const located = await this.locate(baseOid);
+				const located = await this.locate(baseOid, chain);
 				if (!located) {
 					throw new CorruptPackError(`delta base ${baseOid} is not stored`);
 				}
@@ -608,6 +638,7 @@ export class PackReader {
 					located.offset,
 					depth + 1,
 					baseOid,
+					chain,
 				);
 			}
 			const delta = await inflateExactly(
