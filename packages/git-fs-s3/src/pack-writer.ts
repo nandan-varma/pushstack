@@ -105,6 +105,8 @@ interface Plan {
 	spans: Span[];
 	loose: string[];
 	count: number;
+	/** Pack chosen to supply each packed oid. */
+	chosen: Map<string, PackInfo>;
 }
 
 async function plan(
@@ -114,6 +116,7 @@ async function plan(
 ): Promise<Plan> {
 	const byPack = new Map<PackInfo, Array<{ oid: string; offset: number }>>();
 	const loose: string[] = [];
+	const chosen = new Map<string, PackInfo>();
 	const seen = new Set<string>();
 	for (const oid of oids) {
 		if (seen.has(oid)) continue;
@@ -124,6 +127,7 @@ async function plan(
 			loose.push(oid);
 			continue;
 		}
+		chosen.set(oid, located.pack);
 		const list = byPack.get(located.pack) ?? [];
 		list.push({ oid, offset: located.offset });
 		byPack.set(located.pack, list);
@@ -147,7 +151,7 @@ async function plan(
 			}
 		}
 	}
-	return { spans, loose, count: seen.size };
+	return { spans, loose, count: seen.size, chosen };
 }
 
 /**
@@ -164,8 +168,13 @@ export async function streamPack(
 	stream: ReadableStream<Uint8Array<ArrayBuffer>>;
 	built: Promise<BuiltPack>;
 }> {
-	const { spans, loose, count } = await plan(reader, oids, options);
+	const { spans, loose, count, chosen } = await plan(reader, oids, options);
 	const selected = new Set(oids);
+	// A stored delta is copied only when its base is supplied by the same pack:
+	// the same oid can sit in two packs encoded against each other, and mixing
+	// copies from different packs would turn those valid entries into a cycle.
+	const samePack = (pack: PackInfo, baseOid: string) =>
+		chosen.get(baseOid) === pack;
 	const oidAtOffset = new Map<string, Map<number, string>>();
 	const baseOidAt = (pack: PackInfo, offset: number): string | undefined => {
 		let map = oidAtOffset.get(pack.base);
@@ -248,14 +257,18 @@ export async function streamPack(
 					);
 					record(
 						entry.oid,
-						selected.has(baseOid) ? bytes : await whole(entry.oid),
+						selected.has(baseOid) && samePack(span.pack, baseOid)
+							? bytes
+							: await whole(entry.oid),
 					);
 				} else if (head.type === OBJ_OFS_DELTA) {
 					const ofs = readOfsDeltaOffset(bytes, head.length);
 					const baseOid = baseOidAt(span.pack, entry.offset - ofs.distance);
 					record(
 						entry.oid,
-						baseOid !== undefined && selected.has(baseOid)
+						baseOid !== undefined &&
+							selected.has(baseOid) &&
+							samePack(span.pack, baseOid)
 							? concat(
 									encodeEntryHeader(OBJ_REF_DELTA, head.size),
 									fromHex(baseOid),
