@@ -18,7 +18,6 @@
 		"ops/overview",
 		"ops/branches-and-commits",
 		"ops/trees-history-and-diff",
-		"ops/merge",
 		"---Reference---",
 		"reference/index",
 		"reference/s3",

@@ -11,28 +11,28 @@ description: Install git-fs-s3 and wire up your first R2/S3-backed or in-memory 
 		```sh
 		npm install git-fs-s3 isomorphic-git
 		# for the S3 store (any S3-compatible provider):
-		npm install @aws-sdk/client-s3
+		npm install aws4fetch
 		```
 	</Tab>
 	<Tab value="pnpm">
 		```sh
 		pnpm add git-fs-s3 isomorphic-git
-		pnpm add @aws-sdk/client-s3
+		pnpm add aws4fetch
 		```
 	</Tab>
 	<Tab value="yarn">
 		```sh
 		yarn add git-fs-s3 isomorphic-git
-		yarn add @aws-sdk/client-s3
+		yarn add aws4fetch
 		```
 	</Tab>
 </Tabs>
 
 <Callout type="info">
-	`isomorphic-git` and `@aws-sdk/client-s3` are peer dependencies — install
-	them yourself. `@aws-sdk/client-s3` is only needed if you're using
-	[`S3ObjectStore`](/docs/libraries/git-fs-s3/guides/object-store); the in-memory store
-	needs nothing extra.
+	`isomorphic-git` and `aws4fetch` are peer dependencies — install them
+	yourself. `aws4fetch` is only needed for
+	[`createS3Store`](/docs/libraries/git-fs-s3/reference/s3); the R2 binding
+	and in-memory stores need nothing extra.
 </Callout>
 
 ## Cloudflare Workers
@@ -44,22 +44,16 @@ for indexed, range-backed object reads. See the
 
 ## Quick start: S3-compatible endpoint
 
-1. Create an `S3Client` and wrap it in `S3ObjectStore`.
+1. Create a store for your bucket.
 
    ```typescript
-   import { S3Client } from '@aws-sdk/client-s3';
-   import { S3ObjectStore } from 'git-fs-s3/s3';
+   import { createS3Store } from 'git-fs-s3/s3';
 
-   const store = new S3ObjectStore({
-     client: new S3Client({
-       region: 'auto',
-       endpoint: process.env.S3_ENDPOINT, // omit for AWS S3
-       credentials: {
-         accessKeyId: process.env.S3_ACCESS_KEY_ID!,
-         secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
-       },
-     }),
+   const store = createS3Store({
+     endpoint: process.env.S3_ENDPOINT!, // https://<account>.r2.cloudflarestorage.com, or AWS's regional endpoint
      bucket: 'my-git-repos',
+     accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+     secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
    });
    ```
 

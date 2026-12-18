@@ -8,13 +8,11 @@ import {
 	MemoryObjectStore,
 } from "../src/index.js";
 import {
-	analyzeMerge,
 	authorNow,
 	commitFilesToBare,
 	createBranchFrom,
 	deleteBranchByName,
 	deleteFileFromBare,
-	fastForwardMerge,
 	getBlob,
 	getCommitDiff,
 	getCommitHistory,
@@ -491,41 +489,6 @@ describe("ops end-to-end over MemoryObjectStore", () => {
 			path: "feature.txt",
 			status: "deleted",
 		});
-	});
-
-	it("analyzes and fast-forwards merges", async () => {
-		await createBranchFrom(repo, "feature", "main");
-		await commitFilesToBare(repo, {
-			branch: "feature",
-			message: "ahead\n",
-			author,
-			files: [{ path: "new.txt", content: "x\n" }],
-		});
-
-		const analysis = await analyzeMerge(repo, "feature", "main");
-		expect(analysis).toMatchObject({ canMerge: true, fastForward: true });
-
-		const missing = await analyzeMerge(repo, "ghost", "main");
-		expect(missing.canMerge).toBe(false);
-
-		const ff = await fastForwardMerge(repo, "feature", "main");
-		expect(ff?.success).toBe(true);
-		const mainLog = await getCommitLog(repo, { ref: "main", depth: 1 });
-		expect(mainLog[0]?.commit.message).toBe("ahead\n");
-
-		await commitFilesToBare(repo, {
-			branch: "feature",
-			message: "f2\n",
-			author,
-			files: [{ path: "f2.txt", content: "f\n" }],
-		});
-		await commitFilesToBare(repo, {
-			branch: "main",
-			message: "m2\n",
-			author,
-			files: [{ path: "m2.txt", content: "m\n" }],
-		});
-		expect(await fastForwardMerge(repo, "feature", "main")).toBeNull();
 	});
 
 	it("resultKeyPrefixes covers every cache kind ops write to", async () => {

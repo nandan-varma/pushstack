@@ -149,30 +149,23 @@ const fs = createGitFs(new MemoryObjectStore());
 	inputs before trusting it.
 </Callout>
 
-## `S3ObjectStore`
+## `createS3Store`
 
-The SDK-backed S3 adapter, over `@aws-sdk/client-s3`
-(an optional peer dependency, loaded only via the `/s3` subpath so
-consumers who don't need it don't pay for it).
+The S3-compatible store (AWS S3, Cloudflare R2, MinIO) over plain `fetch`,
+signed with `aws4fetch` (an optional peer dependency, loaded only via the
+`/s3` subpath). See [its reference](/docs/libraries/git-fs-s3/reference/s3).
 
 ```typescript
-import { S3ObjectStore } from 'git-fs-s3/s3';
+import { createS3Store } from 'git-fs-s3/s3';
 
-const store = new S3ObjectStore({
-  client, // reuse one S3Client — see the note below
+const store = createS3Store({
+  endpoint: process.env.S3_ENDPOINT!, // https://<account>.r2.cloudflarestorage.com, or AWS's regional endpoint
   bucket: 'my-git-repos',
-  prefix: 'repos/', // optional: a fixed prefix under every key
-  contentType: (key) =>
-    /\/(HEAD|config)$|\/refs\//.test(key) ? 'text/plain' : undefined,
+  accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
 });
 ```
 
-<Callout type="info">
-	Reuse one `S3Client` across every store you create — a busy repo page can
-	mean hundreds of object reads, and a shared client pools HTTP
-	connections instead of reconnecting per store.
-</Callout>
-
-`S3ObjectStore` implements the optional `getRange` (an S3 `Range` header,
-inclusive at both ends), which `getObjectSize` uses to answer a size without
-fetching the object.
+It implements the optional `getRange` (an S3 `Range` header, inclusive at
+both ends), which `getObjectSize` uses to answer a size without fetching the
+object.

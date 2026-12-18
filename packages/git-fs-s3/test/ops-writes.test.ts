@@ -265,36 +265,6 @@ describe("branch and merge edge cases", () => {
 		);
 		await deleteBranchByName(repo, "feature");
 	});
-
-	it("a fast-forward merge of an already-contained branch writes nothing", async () => {
-		const { createBranchFrom, fastForwardMerge } = await import(
-			"../src/ops/index.js"
-		);
-		const { repo } = await makeRepo();
-		const first = await commitFilesToBare(repo, {
-			branch: "main",
-			message: "m\n",
-			author,
-			files: [{ path: "f", content: "f\n" }],
-		});
-		await createBranchFrom(repo, "old", "main");
-		const tip = await commitFilesToBare(repo, {
-			branch: "main",
-			message: "n\n",
-			author,
-			files: [{ path: "g", content: "g\n" }],
-		});
-		expect(first).not.toBe(tip);
-		await expect(fastForwardMerge(repo, "old", "main")).resolves.toEqual({
-			success: true,
-			commitSha: tip,
-		});
-		await expect(fastForwardMerge(repo, "main", "main")).resolves.toEqual({
-			success: true,
-			commitSha: tip,
-		});
-		expect(await git.resolveRef({ ...repo, ref: "refs/heads/main" })).toBe(tip);
-	});
 });
 
 describe("getDiffBetweenRefs (pull request diff)", () => {

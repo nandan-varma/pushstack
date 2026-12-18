@@ -35,8 +35,6 @@ Use it to build git-backed CMSes, notes apps with real version history, lightwei
 ```bash
 npm install git-fs-s3 isomorphic-git   # ESM only, Node.js 22+
 # for the S3 store (any S3-compatible provider):
-npm install @aws-sdk/client-s3
-# or, for the fetch-based store (no AWS SDK):
 npm install aws4fetch
 ```
 
@@ -51,21 +49,15 @@ Wrap the repo with `createPackedObjectsRepo` for range-backed object reads.
 ### S3-compatible endpoint
 
 ```typescript
-import { S3Client } from "@aws-sdk/client-s3";
 import git from "isomorphic-git";
 import { createCachedStore, createGitFs } from "git-fs-s3";
-import { S3ObjectStore } from "git-fs-s3/s3";
+import { createS3Store } from "git-fs-s3/s3";
 
-const store = new S3ObjectStore({
-  client: new S3Client({
-    region: "auto",
-    endpoint: process.env.S3_ENDPOINT, // omit for AWS S3
-    credentials: {
-      accessKeyId: process.env.S3_ACCESS_KEY_ID!,
-      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
-    },
-  }),
+const store = createS3Store({
+  endpoint: process.env.S3_ENDPOINT!, // R2, MinIO or AWS's regional endpoint
   bucket: "my-git-repos",
+  accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+  secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
 });
 
 const fs = createGitFs(createCachedStore(store), {
@@ -104,13 +96,15 @@ import {
   createRetryStore,
   isMutableGitdirEntry,
 } from "git-fs-s3";
-import { S3ObjectStore } from "git-fs-s3/s3";
+import { createS3Store } from "git-fs-s3/s3";
 
 const store = createCachedStore(
   createRetryStore(
-    new S3ObjectStore({
-      client,
+    createS3Store({
+      endpoint: process.env.S3_ENDPOINT!,
       bucket: "my-git-repos",
+      accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
     }),
   ),
   {
@@ -184,13 +178,9 @@ range reads of the pack.
 
 `classifyGitdirPath(path)` turns a gitdir-relative path into a typed `GitdirEntry` (`head`, `config`, `refs`, `objects-dir`, `pack-dir`, `pack-file`, `loose-object`, `other`); `isMutableGitdirEntry(entry)` is true for the ones that change between pushes. `parsePackFileName`/`parsePackDirectory`/`packFileName` give typed access to `objects/pack` entries.
 
-### `S3ObjectStore({ client, bucket, prefix?, contentType? })`
+### `createS3Store({ endpoint, bucket, accessKeyId, secretAccessKey, region?, contentType?, fetch? })`
 
-`ObjectStore` over `@aws-sdk/client-s3` (optional peer dependency, loaded only via the `/s3` subpath). Implements the optional `getRange(key, start, end)` (S3's `Range` header, inclusive at both ends), which `getObjectSize` uses. Reuse one `S3Client` across stores so HTTP connections are pooled — a busy repo page can mean hundreds of object reads. `contentType(key)` optionally derives a `Content-Type` header for uploads.
-
-### `createFetchS3Store({ endpoint, bucket, accessKeyId, secretAccessKey, region?, contentType?, fetch? })`
-
-From `git-fs-s3/fetch-s3`. An S3/R2/MinIO store over plain `fetch`, signed with [`aws4fetch`](https://github.com/mhart/aws4fetch) (optional peer dependency: `npm install aws4fetch`) — no AWS SDK, so it runs on Node, Vercel Functions and Workers alike. Implements `getRange`, ListObjectsV2 pagination and delimiters, and a server-side `copy(from, to)` (pass it to `movePrefix`). A 404 maps to `null`; any other failure throws `S3HttpError` with `$metadata.httpStatusCode` (429 is named `SlowDown`), which `isRetryableError` classifies. `region` defaults to `"auto"` (R2); timeouts are `bodyTimeoutMs` (30 s) and `metadataTimeoutMs` (10 s) per attempt. Retries are not built in — wrap it in `createRetryStore`.
+From `git-fs-s3/s3`. The S3/R2/MinIO store over plain `fetch`, signed with [`aws4fetch`](https://github.com/mhart/aws4fetch) (optional peer dependency: `npm install aws4fetch`) — no AWS SDK, so it runs on Node, Vercel Functions and Workers alike. Implements `getRange`, ListObjectsV2 pagination and delimiters, and a server-side `copy(from, to)` (pass it to `movePrefix`). A 404 maps to `null`; any other failure throws `S3HttpError` with `$metadata.httpStatusCode` (429 is named `SlowDown`), which `isRetryableError` classifies. `region` defaults to `"auto"` (R2); timeouts are `bodyTimeoutMs` (30 s) and `metadataTimeoutMs` (10 s) per attempt. Retries are not built in — wrap it in `createRetryStore`.
 
 ### `FileObjectStore(root)`
 
@@ -229,7 +219,7 @@ Wraps any store with exponential-backoff retries and a per-instance circuit brea
 
 ### `createFakeS3({ bucket, pageSize? })`
 
-From `git-fs-s3/testing`. **For tests only; unstable, may change in minor releases.** A dependency-free `fetch` speaking path-style GetObject, PutObject, DeleteObject, HeadObject, CopyObject and ListObjectsV2 (prefix, delimiter, pagination of `pageSize`, default 1000) over an in-memory `Map`; `Range` is ignored. Requests without a SigV4 `Authorization` header get a 403. Returns `{ fetch, objects, requests }`: pass `fetch` to `createFetchS3Store`, seed or inspect `objects`, assert on `requests`.
+From `git-fs-s3/testing`. **For tests only; unstable, may change in minor releases.** A dependency-free `fetch` speaking path-style GetObject, PutObject, DeleteObject, HeadObject, CopyObject and ListObjectsV2 (prefix, delimiter, pagination of `pageSize`, default 1000) over an in-memory `Map`; `Range` is ignored. Requests without a SigV4 `Authorization` header get a 403. Returns `{ fetch, objects, requests }`: pass `fetch` to `createS3Store`, seed or inspect `objects`, assert on `requests`.
 
 ## Git smart-HTTP
 
@@ -299,7 +289,7 @@ Every client-supplied ref name in a push is validated with `isSafeFullRefName` (
 - **Trees** — `upsertTree`/`deleteFromTree` (overlay blobs onto a tree, return the new root oid), `listTreeEntries`, `findTreeEntry`.
 - **History** — `getCommitLog`/`getCommitHistory` (memoized commit-chain walks; pages are slices of the deepest walk), `getFileContent`/`getTreeFromRef`, `getFileHistory` (per-file commit history), `getLastCommitsForTree` (the "last commit" column on a directory listing), `summarizeCommit`.
 - **Diff** — `getCommitDiff` (a commit against its first parent) and `getDiffBetweenRefs` (a pull request's three-dot diff, against the merge base); unified patches via the `diff` package (optional peer dependency). A file over `MAX_DIFF_TEXT_BYTES` is reported as `kind: "too-large"` **without being read** — the size comes from its pack entry (see `getObjectSize`) — and a diff's blob reads are bounded (`MAX_CONCURRENT_READS`), so one wide commit can't fan out into a request per entry.
-- **Merge** — `analyzeMerge` (fast-forward/diverged pre-check — not a real content-conflict check, see its doc comment) and `fastForwardMerge`. Neither does a real (non-fast-forward) content merge — for that, see [`git-edge`](https://www.npmjs.com/package/git-edge)'s `threeWayMerge`, an object-level three-way merge with no worktree needed, built on this package (same `{ fs, gitdir, cache? }` shape; it stores merges through `withPackedWrites`).
+- **Merge** — none here: for fast-forward, merge, squash and rebase without a worktree, see [`git-edge`](https://www.npmjs.com/package/git-edge), built on this package.
 
 ```typescript
 import { commitFilesToBare, authorNow, getCommitLog } from "git-fs-s3/ops";

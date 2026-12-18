@@ -3,7 +3,7 @@
  *
  * Implement this interface to back git with any storage system. Two
  * implementations ship with the package: {@link ../stores/memory.MemoryObjectStore}
- * and {@link ../stores/s3.S3ObjectStore}.
+ * and {@link ../stores/s3.createS3Store}.
  */
 export interface ObjectStore {
 	/** Return the object's bytes, or `null` if the key does not exist. */

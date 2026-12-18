@@ -105,9 +105,8 @@ Typed views of gitdir paths, instead of matching path strings.
 	open.
 </ApiSignature>
 
-`S3ObjectStore` lives at the [`/s3` subpath](/docs/libraries/git-fs-s3/reference/s3), not
-the root export — it's only loaded when you actually import it, so
-`@aws-sdk/client-s3` stays an optional dependency.
+`createS3Store` lives at the [`/s3` subpath](/docs/libraries/git-fs-s3/reference/s3), not
+the root export, so `aws4fetch` stays an optional dependency.
 
 ## Ref & path validation
 

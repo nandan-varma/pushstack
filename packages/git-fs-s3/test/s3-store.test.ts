@@ -1,111 +1,191 @@
-import type { S3Client } from "@aws-sdk/client-s3";
-import { describe, expect, it } from "vitest";
-import { S3ObjectStore } from "../src/stores/s3.js";
+import { describe, expect, it, vi } from "vitest";
+import {
+	createS3Store,
+	parseListObjectsV2,
+	S3HttpError,
+} from "../src/stores/s3.js";
+import { createFakeS3 } from "../src/testing/fake-s3.js";
 
-type CommandInput = {
-	constructor: { name: string };
-	input: Record<string, unknown>;
-};
+const bytes = (text: string) => new TextEncoder().encode(text);
 
-function stubClient(
-	handler: (name: string, input: Record<string, unknown>) => unknown,
-): S3Client {
-	return {
-		send: async (command: CommandInput) =>
-			handler(command.constructor.name, command.input),
-	} as unknown as S3Client;
-}
-
-function notFound(name: string): never {
-	const error = new Error(name) as Error & {
-		name: string;
-		$metadata: { httpStatusCode: number };
-	};
-	error.name = name;
-	error.$metadata = { httpStatusCode: 404 };
-	throw error;
-}
-
-describe("S3ObjectStore", () => {
-	it("prefixes keys and strips the prefix from list results", async () => {
-		const seen: Record<string, unknown>[] = [];
-		const store = new S3ObjectStore({
-			client: stubClient((name, input) => {
-				seen.push(input);
-				if (name === "ListObjectsV2Command") {
-					return {
-						Contents: [{ Key: "git/repo/HEAD", Size: 20 }],
-						CommonPrefixes: [{ Prefix: "git/repo/refs/" }],
-					};
-				}
-				return {};
-			}),
-			bucket: "bucket",
-			prefix: "git/",
-		});
-
-		const result = await store.list("repo/", { delimiter: "/" });
-		expect(seen[0]?.Prefix).toBe("git/repo/");
-		expect(result.objects).toEqual([{ key: "repo/HEAD", size: 20 }]);
-		expect(result.prefixes).toEqual(["repo/refs/"]);
+function makeStore(pageSize?: number) {
+	const s3 = createFakeS3({ bucket: "bucket", pageSize });
+	const store = createS3Store({
+		endpoint: "https://account.r2.cloudflarestorage.com",
+		bucket: "bucket",
+		accessKeyId: "key",
+		secretAccessKey: "secret",
+		contentType: (key) => (key.endsWith("HEAD") ? "text/plain" : undefined),
+		fetch: s3.fetch,
 	});
+	return { s3, store };
+}
 
-	it("returns null on 404s from get and head", async () => {
-		const store = new S3ObjectStore({
-			client: stubClient((name) =>
-				name === "GetObjectCommand"
-					? notFound("NoSuchKey")
-					: notFound("NotFound"),
+describe("createS3Store", () => {
+	it("round-trips objects and maps a missing key to null", async () => {
+		const { store } = makeStore();
+		await store.put("repos/a/b/git/HEAD", bytes("ref: refs/heads/main\n"));
+
+		expect(
+			new TextDecoder().decode(
+				(await store.get("repos/a/b/git/HEAD")) ?? new Uint8Array(),
 			),
-			bucket: "bucket",
-		});
-		expect(await store.get("missing")).toBeNull();
-		expect(await store.head("missing")).toBeNull();
+		).toBe("ref: refs/heads/main\n");
+		expect(await store.get("repos/a/b/git/missing")).toBeNull();
+		expect(await store.head("repos/a/b/git/HEAD")).toEqual({ size: 21 });
+		expect(await store.head("repos/a/b/git/missing")).toBeNull();
 	});
 
-	it("rethrows non-404 errors", async () => {
-		const store = new S3ObjectStore({
-			client: stubClient(() => {
-				throw new Error("AccessDenied");
-			}),
-			bucket: "bucket",
-		});
-		await expect(store.get("k")).rejects.toThrow("AccessDenied");
+	it("deletes, tolerating a key that's already gone", async () => {
+		const { store } = makeStore();
+		await store.put("k", bytes("v"));
+		await store.delete("k");
+		await store.delete("k");
+		expect(await store.get("k")).toBeNull();
 	});
 
-	it("paginates list results", async () => {
-		let call = 0;
-		const store = new S3ObjectStore({
-			client: stubClient(() => {
-				call++;
-				return call === 1
-					? {
-							Contents: [{ Key: "a", Size: 1 }],
-							NextContinuationToken: "next",
-						}
-					: { Contents: [{ Key: "b", Size: 2 }] };
-			}),
-			bucket: "bucket",
-		});
-		const result = await store.list("");
-		expect(result.objects.map((o) => o.key)).toEqual(["a", "b"]);
-		expect(call).toBe(2);
+	it("encodes key segments in the URL but keeps the slashes", async () => {
+		const { s3, store } = makeStore();
+		await store.put("repos/o/r/git/refs/heads/a b+c", bytes("x"));
+		expect(s3.objects.has("repos/o/r/git/refs/heads/a b+c")).toBe(true);
 	});
 
-	it("stops early when a limit is given", async () => {
-		let call = 0;
-		const store = new S3ObjectStore({
-			client: stubClient(() => {
-				call++;
-				return {
-					Contents: [{ Key: `k${call}`, Size: 1 }],
-					NextContinuationToken: "more",
-				};
-			}),
+	it("lists direct children and common prefixes with a delimiter", async () => {
+		const { store } = makeStore();
+		for (const key of [
+			"g/objects/pack/a.idx",
+			"g/objects/pack/a.pack",
+			"g/objects/ab/cdef",
+			"g/HEAD",
+		]) {
+			await store.put(key, bytes(key));
+		}
+
+		const result = await store.list("g/objects/", { delimiter: "/" });
+		expect(result.objects).toEqual([]);
+		expect(result.prefixes.sort()).toEqual([
+			"g/objects/ab/",
+			"g/objects/pack/",
+		]);
+
+		const flat = await store.list("g/");
+		expect(flat.objects.map((o) => o.key).sort()).toEqual([
+			"g/HEAD",
+			"g/objects/ab/cdef",
+			"g/objects/pack/a.idx",
+			"g/objects/pack/a.pack",
+		]);
+		expect(flat.objects.find((o) => o.key === "g/HEAD")?.size).toBe(6);
+	});
+
+	it("follows continuation tokens across pages", async () => {
+		const { s3, store } = makeStore(2);
+		for (let i = 0; i < 5; i++) await store.put(`p/${i}`, bytes(String(i)));
+
+		const { objects } = await store.list("p/");
+		expect(objects.map((o) => o.key)).toEqual([
+			"p/0",
+			"p/1",
+			"p/2",
+			"p/3",
+			"p/4",
+		]);
+		expect(
+			s3.requests.filter((r) => r.query.includes("list-type")),
+		).toHaveLength(3);
+	});
+
+	it("stops paging once `limit` entries are found", async () => {
+		const { s3, store } = makeStore(2);
+		for (let i = 0; i < 5; i++) await store.put(`p/${i}`, bytes(String(i)));
+
+		const { objects } = await store.list("p/", { limit: 1 });
+		expect(objects).toHaveLength(1);
+		expect(
+			s3.requests.filter((r) => r.query.includes("list-type")),
+		).toHaveLength(1);
+	});
+
+	it("copies server-side", async () => {
+		const { s3, store } = makeStore();
+		await store.put("old/HEAD", bytes("h"));
+		await store.copy("old/HEAD", "new/HEAD");
+		expect(new TextDecoder().decode(s3.objects.get("new/HEAD"))).toBe("h");
+		expect(s3.objects.has("old/HEAD")).toBe(true);
+	});
+
+	it("throws S3HttpError with the status for failures, in the shape the retry policy reads", async () => {
+		const store = createS3Store({
+			endpoint: "https://account.r2.cloudflarestorage.com",
 			bucket: "bucket",
+			accessKeyId: "key",
+			secretAccessKey: "secret",
+			fetch: vi.fn(async () => new Response("boom", { status: 503 })),
 		});
-		const result = await store.list("", { limit: 1 });
-		expect(result.objects).toHaveLength(1);
-		expect(call).toBe(1);
+		const error = await store.get("k").catch((err: unknown) => err);
+		expect(error).toBeInstanceOf(S3HttpError);
+		expect((error as S3HttpError).$metadata.httpStatusCode).toBe(503);
+
+		const throttled = createS3Store({
+			endpoint: "https://account.r2.cloudflarestorage.com",
+			bucket: "bucket",
+			accessKeyId: "key",
+			secretAccessKey: "secret",
+			fetch: vi.fn(async () => new Response("slow", { status: 429 })),
+		});
+		await expect(throttled.put("k", bytes("v"))).rejects.toMatchObject({
+			name: "SlowDown",
+		});
+	});
+
+	it("rejects a copy that answers 200 with an <Error> body", async () => {
+		const store = createS3Store({
+			endpoint: "https://account.r2.cloudflarestorage.com",
+			bucket: "bucket",
+			accessKeyId: "key",
+			secretAccessKey: "secret",
+			fetch: vi.fn(
+				async () =>
+					new Response("<Error><Code>InternalError</Code></Error>", {
+						status: 200,
+					}),
+			),
+		});
+		await expect(store.copy("a", "b")).rejects.toBeInstanceOf(S3HttpError);
+	});
+});
+
+describe("parseListObjectsV2", () => {
+	it("decodes XML entities in keys and keeps numeric-looking keys as strings", () => {
+		const page = parseListObjectsV2(
+			"<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>a&amp;b&lt;c&gt;d&quot;e&#x1F600;</Key><Size>3</Size></Contents><Contents><Key>123</Key><Size>0</Size></Contents></ListBucketResult>",
+		);
+		expect(page.objects).toEqual([
+			{ key: 'a&b<c>d"e😀', size: 3 },
+			{ key: "123", size: 0 },
+		]);
+		expect(page.nextToken).toBeUndefined();
+	});
+
+	it("returns an empty page for a listing with no contents", () => {
+		const page = parseListObjectsV2(
+			"<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>",
+		);
+		expect(page).toEqual({ objects: [], prefixes: [], nextToken: undefined });
+	});
+
+	it("only returns a token when the listing is truncated", () => {
+		const page = parseListObjectsV2(
+			"<ListBucketResult><Prefix>a/</Prefix><IsTruncated>true</IsTruncated><NextContinuationToken>t1+2/3=</NextContinuationToken></ListBucketResult>",
+		);
+		expect(page.nextToken).toBe("t1+2/3=");
+	});
+
+	it("reads CommonPrefixes beside a top-level Prefix", () => {
+		const page = parseListObjectsV2(
+			"<ListBucketResult><Prefix>g/</Prefix><CommonPrefixes><Prefix>g/a/</Prefix></CommonPrefixes><CommonPrefixes><Prefix>g/b&amp;c/</Prefix></CommonPrefixes><Contents><Key>g/HEAD</Key><Size>21</Size></Contents></ListBucketResult>",
+		);
+		expect(page.prefixes).toEqual(["g/a/", "g/b&c/"]);
+		expect(page.objects).toEqual([{ key: "g/HEAD", size: 21 }]);
 	});
 });
