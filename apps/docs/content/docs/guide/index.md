@@ -287,7 +287,7 @@ Search pull requests with `review-requested:@me` or `reviewed-by:username`.
 gitignore-style rules and the last matching line wins. When a pull request opens,
 the owners of the changed paths who are collaborators are requested
 automatically, and a file's owners show above it in the blob view. Only
-`@username` owners count for now; teams and e-mail owners are ignored.
+Only `@username` owners count; team and e-mail owners are ignored.
 
 ## Discussions, wikis and projects
 

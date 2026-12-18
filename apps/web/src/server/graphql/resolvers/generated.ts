@@ -11,7 +11,7 @@ import type { RateLimitInfo, GraphQLContext } from '../context';
 import type { ProjectNode, ProjectItemNode, ProjectFieldNode, DraftIssueNode, ProjectFieldValueNode } from './projects';
 import type { GistNode, GistFileNode, GistCommentNode, LanguageNode } from './gists';
 import type { DiscussionNode, DiscussionCommentNode, DiscussionCategoryNode } from './discussions';
-import type { OrganizationNode, TeamNode, TeamMemberEdgeNode, TeamRepositoryEdgeNode } from './organizations';
+import type { OrganizationNode } from './organizations';
 export type Maybe<T> = T | null;
 export type InputMaybe<T> = Maybe<T>;
 export type Omit<T, K extends keyof T> = Pick<T, Exclude<keyof T, K>>;
@@ -1771,65 +1771,14 @@ export type OrganizationEdge = {
 /** A team of users in an organization. */
 export type Team = Node & {
   __typename?: 'Team';
-  /** Identifies the date and time when the object was created. */
-  createdAt: Scalars['DateTime']['output'];
-  /** Identifies the primary key from the database. */
-  databaseId?: Maybe<Scalars['Int']['output']>;
-  /** The description of the team. */
-  description?: Maybe<Scalars['String']['output']>;
   /** The Node ID of the Team object */
   id: Scalars['ID']['output'];
   /** The name of the team. */
   name: Scalars['String']['output'];
-  /** A list of users who are members of this team. */
-  members: TeamMemberConnection;
-  /** The notification setting that the team has set. */
-  notificationSetting: TeamNotificationSetting;
   /** The organization that owns this team. */
   organization: Organization;
-  /** The parent team of the team. */
-  parentTeam?: Maybe<Team>;
-  /** The level of privacy the team has. */
-  privacy: TeamPrivacy;
-  /** A list of repositories this team has access to. */
-  repositories: TeamRepositoryConnection;
-  /** List of child teams belonging to this team */
-  childTeams: TeamConnection;
   /** The slug corresponding to the team. */
   slug: Scalars['String']['output'];
-  /** Identifies the date and time when the object was last updated. */
-  updatedAt: Scalars['DateTime']['output'];
-  /** The HTTP URL for this team */
-  url: Scalars['URI']['output'];
-};
-
-
-/** A team of users in an organization. */
-export type TeamMembersArgs = {
-  after?: InputMaybe<Scalars['String']['input']>;
-  before?: InputMaybe<Scalars['String']['input']>;
-  first?: InputMaybe<Scalars['Int']['input']>;
-  last?: InputMaybe<Scalars['Int']['input']>;
-};
-
-
-/** A team of users in an organization. */
-export type TeamRepositoriesArgs = {
-  after?: InputMaybe<Scalars['String']['input']>;
-  before?: InputMaybe<Scalars['String']['input']>;
-  first?: InputMaybe<Scalars['Int']['input']>;
-  last?: InputMaybe<Scalars['Int']['input']>;
-};
-
-
-/** A team of users in an organization. */
-export type TeamChildTeamsArgs = {
-  after?: InputMaybe<Scalars['String']['input']>;
-  before?: InputMaybe<Scalars['String']['input']>;
-  first?: InputMaybe<Scalars['Int']['input']>;
-  last?: InputMaybe<Scalars['Int']['input']>;
-  immediateOnly?: InputMaybe<Scalars['Boolean']['input']>;
-  userLogins?: InputMaybe<Array<Scalars['String']['input']>>;
 };
 
 /** The connection type for Team. */
@@ -1853,77 +1802,6 @@ export type TeamEdge = {
   /** The item at the end of the edge. */
   node?: Maybe<Team>;
 };
-
-/** The connection type for User. */
-export type TeamMemberConnection = {
-  __typename?: 'TeamMemberConnection';
-  /** A list of edges. */
-  edges?: Maybe<Array<Maybe<TeamMemberEdge>>>;
-  /** A list of nodes. */
-  nodes?: Maybe<Array<Maybe<User>>>;
-  /** Information to aid in pagination. */
-  pageInfo: PageInfo;
-  /** Identifies the total count of items in the connection. */
-  totalCount: Scalars['Int']['output'];
-};
-
-/** Represents a user who is a member of a team. */
-export type TeamMemberEdge = {
-  __typename?: 'TeamMemberEdge';
-  /** A cursor for use in pagination. */
-  cursor: Scalars['String']['output'];
-  /** The HTTP path to the organization's member access page. */
-  memberAccessResourcePath: Scalars['URI']['output'];
-  /** The HTTP URL to the organization's member access page. */
-  memberAccessUrl: Scalars['URI']['output'];
-  node: User;
-  /** The role the member has on the team. */
-  role: TeamMemberRole;
-};
-
-/** The possible team member roles; either 'maintainer' or 'member'. */
-export type TeamMemberRole =
-  /** A team maintainer has permission to add and remove team members. */
-  | 'MAINTAINER'
-  /** A team member has no administrative permissions on the team. */
-  | 'MEMBER';
-
-/** The connection type for Repository. */
-export type TeamRepositoryConnection = {
-  __typename?: 'TeamRepositoryConnection';
-  /** A list of edges. */
-  edges?: Maybe<Array<Maybe<TeamRepositoryEdge>>>;
-  /** A list of nodes. */
-  nodes?: Maybe<Array<Maybe<Repository>>>;
-  /** Information to aid in pagination. */
-  pageInfo: PageInfo;
-  /** Identifies the total count of items in the connection. */
-  totalCount: Scalars['Int']['output'];
-};
-
-/** Represents a team repository. */
-export type TeamRepositoryEdge = {
-  __typename?: 'TeamRepositoryEdge';
-  /** A cursor for use in pagination. */
-  cursor: Scalars['String']['output'];
-  node: Repository;
-  /** The permission level the team has on the repository */
-  permission: RepositoryPermission;
-};
-
-/** The possible team privacy values. */
-export type TeamPrivacy =
-  /** A secret team can only be seen by its members. */
-  | 'SECRET'
-  /** A visible team can be seen and @mentioned by every member of the organization. */
-  | 'VISIBLE';
-
-/** The possible team notification values. */
-export type TeamNotificationSetting =
-  /** No one will receive notifications. */
-  | 'NOTIFICATIONS_DISABLED'
-  /** Everyone will receive notifications when the team is @mentioned. */
-  | 'NOTIFICATIONS_ENABLED';
 
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export type Issue = Assignable & Labelable & Node & UniformResourceLocatable & {
@@ -5386,7 +5264,7 @@ export type ResolversUnionTypes<_RefType extends Record<string, unknown>> = {
   ;
   RequestedReviewer:
     | ( Bot )
-    | ( TeamNode )
+    | ( Omit<Team, 'organization'> & { organization: _RefType['Organization'] } )
     | ( UserNode )
   ;
   StatusCheckRollupContext:
@@ -5428,7 +5306,7 @@ export type ResolversInterfaceTypes<_RefType extends Record<string, unknown>> = 
     | ( ReleaseNode )
     | ( ReleaseAssetNode )
     | ( OrganizationNode )
-    | ( TeamNode )
+    | ( Omit<Team, 'organization'> & { organization: _RefType['Organization'] } )
     | ( IssueNode )
     | ( Milestone )
     | ( IssueType )
@@ -5565,16 +5443,9 @@ export type ResolversTypes = {
   Organization: ResolverTypeWrapper<OrganizationNode>;
   OrganizationConnection: ResolverTypeWrapper<Omit<OrganizationConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversTypes['OrganizationEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversTypes['Organization']>>> }>;
   OrganizationEdge: ResolverTypeWrapper<Omit<OrganizationEdge, 'node'> & { node?: Maybe<ResolversTypes['Organization']> }>;
-  Team: ResolverTypeWrapper<TeamNode>;
+  Team: ResolverTypeWrapper<Omit<Team, 'organization'> & { organization: ResolversTypes['Organization'] }>;
   TeamConnection: ResolverTypeWrapper<Omit<TeamConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversTypes['TeamEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversTypes['Team']>>> }>;
   TeamEdge: ResolverTypeWrapper<Omit<TeamEdge, 'node'> & { node?: Maybe<ResolversTypes['Team']> }>;
-  TeamMemberConnection: ResolverTypeWrapper<Omit<TeamMemberConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversTypes['TeamMemberEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversTypes['User']>>> }>;
-  TeamMemberEdge: ResolverTypeWrapper<TeamMemberEdgeNode>;
-  TeamMemberRole: TeamMemberRole;
-  TeamRepositoryConnection: ResolverTypeWrapper<Omit<TeamRepositoryConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversTypes['TeamRepositoryEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversTypes['Repository']>>> }>;
-  TeamRepositoryEdge: ResolverTypeWrapper<TeamRepositoryEdgeNode>;
-  TeamPrivacy: TeamPrivacy;
-  TeamNotificationSetting: TeamNotificationSetting;
   Issue: ResolverTypeWrapper<IssueNode>;
   IssueOrPullRequest: ResolverTypeWrapper<ResolversUnionTypes<ResolversTypes>['IssueOrPullRequest']>;
   Milestone: ResolverTypeWrapper<Milestone>;
@@ -5875,13 +5746,9 @@ export type ResolversParentTypes = {
   Organization: OrganizationNode;
   OrganizationConnection: Omit<OrganizationConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversParentTypes['OrganizationEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversParentTypes['Organization']>>> };
   OrganizationEdge: Omit<OrganizationEdge, 'node'> & { node?: Maybe<ResolversParentTypes['Organization']> };
-  Team: TeamNode;
+  Team: Omit<Team, 'organization'> & { organization: ResolversParentTypes['Organization'] };
   TeamConnection: Omit<TeamConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversParentTypes['TeamEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversParentTypes['Team']>>> };
   TeamEdge: Omit<TeamEdge, 'node'> & { node?: Maybe<ResolversParentTypes['Team']> };
-  TeamMemberConnection: Omit<TeamMemberConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversParentTypes['TeamMemberEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversParentTypes['User']>>> };
-  TeamMemberEdge: TeamMemberEdgeNode;
-  TeamRepositoryConnection: Omit<TeamRepositoryConnection, 'edges' | 'nodes'> & { edges?: Maybe<Array<Maybe<ResolversParentTypes['TeamRepositoryEdge']>>>, nodes?: Maybe<Array<Maybe<ResolversParentTypes['Repository']>>> };
-  TeamRepositoryEdge: TeamRepositoryEdgeNode;
   Issue: IssueNode;
   IssueOrPullRequest: ResolversUnionTypes<ResolversParentTypes>['IssueOrPullRequest'];
   Milestone: Milestone;
@@ -6506,21 +6373,10 @@ export type OrganizationEdgeResolvers<ContextType = GraphQLContext, ParentType e
 };
 
 export type TeamResolvers<ContextType = GraphQLContext, ParentType extends ResolversParentTypes['Team'] = ResolversParentTypes['Team']> = {
-  createdAt?: Resolver<ResolversTypes['DateTime'], ParentType, ContextType>;
-  databaseId?: Resolver<Maybe<ResolversTypes['Int']>, ParentType, ContextType>;
-  description?: Resolver<Maybe<ResolversTypes['String']>, ParentType, ContextType>;
   id?: Resolver<ResolversTypes['ID'], ParentType, ContextType>;
   name?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
-  members?: Resolver<ResolversTypes['TeamMemberConnection'], ParentType, ContextType, Partial<TeamMembersArgs>>;
-  notificationSetting?: Resolver<ResolversTypes['TeamNotificationSetting'], ParentType, ContextType>;
   organization?: Resolver<ResolversTypes['Organization'], ParentType, ContextType>;
-  parentTeam?: Resolver<Maybe<ResolversTypes['Team']>, ParentType, ContextType>;
-  privacy?: Resolver<ResolversTypes['TeamPrivacy'], ParentType, ContextType>;
-  repositories?: Resolver<ResolversTypes['TeamRepositoryConnection'], ParentType, ContextType, Partial<TeamRepositoriesArgs>>;
-  childTeams?: Resolver<ResolversTypes['TeamConnection'], ParentType, ContextType, RequireFields<TeamChildTeamsArgs, 'immediateOnly'>>;
   slug?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
-  updatedAt?: Resolver<ResolversTypes['DateTime'], ParentType, ContextType>;
-  url?: Resolver<ResolversTypes['URI'], ParentType, ContextType>;
   __isTypeOf?: IsTypeOfResolverFn<ParentType, ContextType>;
 };
 
@@ -6534,34 +6390,6 @@ export type TeamConnectionResolvers<ContextType = GraphQLContext, ParentType ext
 export type TeamEdgeResolvers<ContextType = GraphQLContext, ParentType extends ResolversParentTypes['TeamEdge'] = ResolversParentTypes['TeamEdge']> = {
   cursor?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
   node?: Resolver<Maybe<ResolversTypes['Team']>, ParentType, ContextType>;
-};
-
-export type TeamMemberConnectionResolvers<ContextType = GraphQLContext, ParentType extends ResolversParentTypes['TeamMemberConnection'] = ResolversParentTypes['TeamMemberConnection']> = {
-  edges?: Resolver<Maybe<Array<Maybe<ResolversTypes['TeamMemberEdge']>>>, ParentType, ContextType>;
-  nodes?: Resolver<Maybe<Array<Maybe<ResolversTypes['User']>>>, ParentType, ContextType>;
-  pageInfo?: Resolver<ResolversTypes['PageInfo'], ParentType, ContextType>;
-  totalCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
-};
-
-export type TeamMemberEdgeResolvers<ContextType = GraphQLContext, ParentType extends ResolversParentTypes['TeamMemberEdge'] = ResolversParentTypes['TeamMemberEdge']> = {
-  cursor?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
-  memberAccessResourcePath?: Resolver<ResolversTypes['URI'], ParentType, ContextType>;
-  memberAccessUrl?: Resolver<ResolversTypes['URI'], ParentType, ContextType>;
-  node?: Resolver<ResolversTypes['User'], ParentType, ContextType>;
-  role?: Resolver<ResolversTypes['TeamMemberRole'], ParentType, ContextType>;
-};
-
-export type TeamRepositoryConnectionResolvers<ContextType = GraphQLContext, ParentType extends ResolversParentTypes['TeamRepositoryConnection'] = ResolversParentTypes['TeamRepositoryConnection']> = {
-  edges?: Resolver<Maybe<Array<Maybe<ResolversTypes['TeamRepositoryEdge']>>>, ParentType, ContextType>;
-  nodes?: Resolver<Maybe<Array<Maybe<ResolversTypes['Repository']>>>, ParentType, ContextType>;
-  pageInfo?: Resolver<ResolversTypes['PageInfo'], ParentType, ContextType>;
-  totalCount?: Resolver<ResolversTypes['Int'], ParentType, ContextType>;
-};
-
-export type TeamRepositoryEdgeResolvers<ContextType = GraphQLContext, ParentType extends ResolversParentTypes['TeamRepositoryEdge'] = ResolversParentTypes['TeamRepositoryEdge']> = {
-  cursor?: Resolver<ResolversTypes['String'], ParentType, ContextType>;
-  node?: Resolver<ResolversTypes['Repository'], ParentType, ContextType>;
-  permission?: Resolver<ResolversTypes['RepositoryPermission'], ParentType, ContextType>;
 };
 
 export type IssueResolvers<ContextType = GraphQLContext, ParentType extends ResolversParentTypes['Issue'] = ResolversParentTypes['Issue']> = {
@@ -7693,10 +7521,6 @@ export type Resolvers<ContextType = GraphQLContext> = {
   Team?: TeamResolvers<ContextType>;
   TeamConnection?: TeamConnectionResolvers<ContextType>;
   TeamEdge?: TeamEdgeResolvers<ContextType>;
-  TeamMemberConnection?: TeamMemberConnectionResolvers<ContextType>;
-  TeamMemberEdge?: TeamMemberEdgeResolvers<ContextType>;
-  TeamRepositoryConnection?: TeamRepositoryConnectionResolvers<ContextType>;
-  TeamRepositoryEdge?: TeamRepositoryEdgeResolvers<ContextType>;
   Issue?: IssueResolvers<ContextType>;
   IssueOrPullRequest?: IssueOrPullRequestResolvers<ContextType>;
   Milestone?: MilestoneResolvers<ContextType>;

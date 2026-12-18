@@ -155,67 +155,6 @@ export const repository = z.strictObject({
 	source: z.strictObject(repositoryFields).optional(),
 });
 
-/** GitHub's repository permission names, as team grants and memberships use them. */
-export const teamPermission = z.enum([
-	"pull",
-	"triage",
-	"push",
-	"maintain",
-	"admin",
-]);
-
-const teamFields = {
-	id: z.number().int(),
-	node_id: z.string(),
-	url,
-	html_url: url,
-	name: z.string(),
-	slug: z.string(),
-	description: z.string().nullable(),
-	privacy: z.enum(["closed", "secret"]),
-	notification_setting: z.enum([
-		"notifications_enabled",
-		"notifications_disabled",
-	]),
-	permission: teamPermission,
-	members_url: url,
-	repositories_url: url,
-	members_count: count,
-	repos_count: count,
-	created_at: timestamp,
-	updated_at: timestamp,
-	organization: simpleOrganization,
-};
-
-/**
- * A team: GitHub's object with its parent serialized one level (the parent's
- * own `parent` is null, so the shape cannot recurse).
- */
-export const team = z.strictObject({
-	...teamFields,
-	parent: z.strictObject(teamFields).nullable(),
-});
-
-/** One user's membership of a team. */
-export const teamMembership = z.strictObject({
-	url,
-	role: z.enum(["member", "maintainer"]),
-	state: z.literal("active"),
-});
-
-/** A repository as a team's grant names it, with the team's role on it. */
-export const teamRepository = z.strictObject({
-	...repository.shape,
-	role_name: teamPermission,
-	permissions: z.strictObject({
-		admin: z.boolean(),
-		push: z.boolean(),
-		pull: z.boolean(),
-		triage: z.boolean(),
-		maintain: z.boolean(),
-	}),
-});
-
 /**
  * A repository webhook's `config`. A stored secret is never returned: it reads
  * as `********`, and as `""` when there is none.
@@ -600,7 +539,7 @@ export const issueEvent = z.discriminatedUnion("event", [
 
 const href = z.strictObject({ href: url });
 
-/** `GET …/pulls/{n}/requested_reviewers`: users and (not yet supported) teams. */
+/** `GET …/pulls/{n}/requested_reviewers`: users; `teams` is always empty (there are no teams). */
 export const requestedReviewers = z.strictObject({
 	users: z.array(simpleUser),
 	teams: z.array(z.never()),

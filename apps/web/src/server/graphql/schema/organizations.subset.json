@@ -57,47 +57,8 @@
 	"OrganizationEdge": "*",
 	"Team": {
 		"$implements": ["Node"],
-		"fields": [
-			"createdAt",
-			"databaseId",
-			"description",
-			"id",
-			"name",
-			{
-				"name": "members",
-				"args": ["after", "before", "first", "last"]
-			},
-			"notificationSetting",
-			"organization",
-			"parentTeam",
-			"privacy",
-			{
-				"name": "repositories",
-				"args": ["after", "before", "first", "last"]
-			},
-			{
-				"name": "childTeams",
-				"args": [
-					"after",
-					"before",
-					"first",
-					"last",
-					"immediateOnly",
-					"userLogins"
-				]
-			},
-			"slug",
-			"updatedAt",
-			"url"
-		]
+		"fields": ["id", "name", "organization", "slug"]
 	},
 	"TeamConnection": "*",
-	"TeamEdge": "*",
-	"TeamMemberConnection": "*",
-	"TeamMemberEdge": "*",
-	"TeamMemberRole": "*",
-	"TeamRepositoryConnection": "*",
-	"TeamRepositoryEdge": "*",
-	"TeamPrivacy": "*",
-	"TeamNotificationSetting": "*"
+	"TeamEdge": "*"
 }

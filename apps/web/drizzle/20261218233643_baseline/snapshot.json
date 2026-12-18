@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "e8a6abf9-6dac-48c5-b70e-d1983214ae65",
+	"id": "96540bf1-0340-4b6f-ab05-33d67c65310d",
 	"prevIds": ["00000000-0000-0000-0000-000000000000"],
 	"ddl": [
 		{
@@ -194,18 +194,6 @@
 		},
 		{
 			"name": "stars",
-			"entityType": "tables"
-		},
-		{
-			"name": "team_memberships",
-			"entityType": "tables"
-		},
-		{
-			"name": "team_repositories",
-			"entityType": "tables"
-		},
-		{
-			"name": "teams",
 			"entityType": "tables"
 		},
 		{
@@ -4361,176 +4349,6 @@
 			"entityType": "columns"
 		},
 		{
-			"table": "team_memberships",
-			"name": "team_id",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "team_memberships",
-			"name": "user_id",
-			"type": "text",
-			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "team_memberships",
-			"name": "role",
-			"type": "text",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "'member'",
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "team_memberships",
-			"name": "created_at",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "(cast(unixepoch('subsecond') * 1000 as integer))",
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "team_repositories",
-			"name": "team_id",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "team_repositories",
-			"name": "repo_id",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "team_repositories",
-			"name": "permission",
-			"type": "text",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "'read'",
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "team_repositories",
-			"name": "created_at",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "(cast(unixepoch('subsecond') * 1000 as integer))",
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "id",
-			"type": "integer",
-			"notNull": false,
-			"autoincrement": true,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "org_id",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "slug",
-			"type": "text",
-			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "name",
-			"type": "text",
-			"notNull": true,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "description",
-			"type": "text",
-			"notNull": false,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "privacy",
-			"type": "text",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "'closed'",
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "parent_team_id",
-			"type": "integer",
-			"notNull": false,
-			"autoincrement": false,
-			"default": null,
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "created_at",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "(cast(unixepoch('subsecond') * 1000 as integer))",
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
-			"table": "teams",
-			"name": "updated_at",
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "(cast(unixepoch('subsecond') * 1000 as integer))",
-			"generated": null,
-			"entityType": "columns"
-		},
-		{
 			"table": "thread_assignees",
 			"name": "id",
 			"type": "integer",
@@ -6499,80 +6317,6 @@
 			"entityType": "indexes"
 		},
 		{
-			"table": "team_memberships",
-			"name": "team_membership_user_idx",
-			"columns": [
-				{
-					"value": "user_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "team_repositories",
-			"name": "team_repository_repo_idx",
-			"columns": [
-				{
-					"value": "repo_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "teams",
-			"name": "team_org_slug_idx",
-			"columns": [
-				{
-					"value": "org_id",
-					"isExpression": false
-				},
-				{
-					"value": "lower(\"slug\")",
-					"isExpression": true
-				}
-			],
-			"isUnique": true,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "teams",
-			"name": "team_org_idx",
-			"columns": [
-				{
-					"value": "org_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "teams",
-			"name": "team_parent_idx",
-			"columns": [
-				{
-					"value": "parent_team_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
 			"table": "thread_assignees",
 			"name": "thread_assignee_issue_user_idx",
 			"columns": [
@@ -7719,72 +7463,6 @@
 			"entityType": "fks"
 		},
 		{
-			"table": "team_memberships",
-			"name": "fk_team_memberships_team_id_teams_id_fk",
-			"columns": ["team_id"],
-			"tableTo": "teams",
-			"columnsTo": ["id"],
-			"onUpdate": "NO ACTION",
-			"onDelete": "CASCADE",
-			"nameExplicit": false,
-			"entityType": "fks"
-		},
-		{
-			"table": "team_memberships",
-			"name": "fk_team_memberships_user_id_user_id_fk",
-			"columns": ["user_id"],
-			"tableTo": "user",
-			"columnsTo": ["id"],
-			"onUpdate": "NO ACTION",
-			"onDelete": "CASCADE",
-			"nameExplicit": false,
-			"entityType": "fks"
-		},
-		{
-			"table": "team_repositories",
-			"name": "fk_team_repositories_team_id_teams_id_fk",
-			"columns": ["team_id"],
-			"tableTo": "teams",
-			"columnsTo": ["id"],
-			"onUpdate": "NO ACTION",
-			"onDelete": "CASCADE",
-			"nameExplicit": false,
-			"entityType": "fks"
-		},
-		{
-			"table": "team_repositories",
-			"name": "fk_team_repositories_repo_id_repositories_id_fk",
-			"columns": ["repo_id"],
-			"tableTo": "repositories",
-			"columnsTo": ["id"],
-			"onUpdate": "NO ACTION",
-			"onDelete": "CASCADE",
-			"nameExplicit": false,
-			"entityType": "fks"
-		},
-		{
-			"table": "teams",
-			"name": "fk_teams_org_id_organizations_id_fk",
-			"columns": ["org_id"],
-			"tableTo": "organizations",
-			"columnsTo": ["id"],
-			"onUpdate": "NO ACTION",
-			"onDelete": "CASCADE",
-			"nameExplicit": false,
-			"entityType": "fks"
-		},
-		{
-			"table": "teams",
-			"name": "fk_teams_parent_team_id_teams_id_fk",
-			"columns": ["parent_team_id"],
-			"tableTo": "teams",
-			"columnsTo": ["id"],
-			"onUpdate": "NO ACTION",
-			"onDelete": "SET NULL",
-			"nameExplicit": false,
-			"entityType": "fks"
-		},
-		{
 			"table": "thread_assignees",
 			"name": "fk_thread_assignees_issue_id_issues_id_fk",
 			"columns": ["issue_id"],
@@ -7959,20 +7637,6 @@
 			"table": "repository_subscriptions",
 			"name": "repository_subscriptions_pk",
 			"columns": ["repo_id", "user_id"],
-			"nameExplicit": false,
-			"entityType": "pks"
-		},
-		{
-			"table": "team_memberships",
-			"name": "team_memberships_pk",
-			"columns": ["team_id", "user_id"],
-			"nameExplicit": false,
-			"entityType": "pks"
-		},
-		{
-			"table": "team_repositories",
-			"name": "team_repositories_pk",
-			"columns": ["team_id", "repo_id"],
 			"nameExplicit": false,
 			"entityType": "pks"
 		},
@@ -8280,13 +7944,6 @@
 		{
 			"table": "stars",
 			"name": "stars_pk",
-			"columns": ["id"],
-			"nameExplicit": false,
-			"entityType": "pks"
-		},
-		{
-			"table": "teams",
-			"name": "teams_pk",
 			"columns": ["id"],
 			"nameExplicit": false,
 			"entityType": "pks"

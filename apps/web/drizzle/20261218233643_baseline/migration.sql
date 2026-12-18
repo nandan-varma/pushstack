@@ -652,40 +652,6 @@ CREATE TABLE `stars` (
 	CONSTRAINT `fk_stars_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
-CREATE TABLE `team_memberships` (
-	`team_id` integer NOT NULL,
-	`user_id` text NOT NULL,
-	`role` text DEFAULT 'member' NOT NULL,
-	`created_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL,
-	CONSTRAINT `team_memberships_pk` PRIMARY KEY(`team_id`, `user_id`),
-	CONSTRAINT `fk_team_memberships_team_id_teams_id_fk` FOREIGN KEY (`team_id`) REFERENCES `teams`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_team_memberships_user_id_user_id_fk` FOREIGN KEY (`user_id`) REFERENCES `user`(`id`) ON DELETE CASCADE
-);
---> statement-breakpoint
-CREATE TABLE `team_repositories` (
-	`team_id` integer NOT NULL,
-	`repo_id` integer NOT NULL,
-	`permission` text DEFAULT 'read' NOT NULL,
-	`created_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL,
-	CONSTRAINT `team_repositories_pk` PRIMARY KEY(`team_id`, `repo_id`),
-	CONSTRAINT `fk_team_repositories_team_id_teams_id_fk` FOREIGN KEY (`team_id`) REFERENCES `teams`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_team_repositories_repo_id_repositories_id_fk` FOREIGN KEY (`repo_id`) REFERENCES `repositories`(`id`) ON DELETE CASCADE
-);
---> statement-breakpoint
-CREATE TABLE `teams` (
-	`id` integer PRIMARY KEY AUTOINCREMENT,
-	`org_id` integer NOT NULL,
-	`slug` text NOT NULL,
-	`name` text NOT NULL,
-	`description` text,
-	`privacy` text DEFAULT 'closed' NOT NULL,
-	`parent_team_id` integer,
-	`created_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL,
-	`updated_at` integer DEFAULT (cast(unixepoch('subsecond') * 1000 as integer)) NOT NULL,
-	CONSTRAINT `fk_teams_org_id_organizations_id_fk` FOREIGN KEY (`org_id`) REFERENCES `organizations`(`id`) ON DELETE CASCADE,
-	CONSTRAINT `fk_teams_parent_team_id_teams_id_fk` FOREIGN KEY (`parent_team_id`) REFERENCES `teams`(`id`) ON DELETE SET NULL
-);
---> statement-breakpoint
 CREATE TABLE `thread_assignees` (
 	`id` integer PRIMARY KEY AUTOINCREMENT,
 	`issue_id` integer NOT NULL,
@@ -863,11 +829,6 @@ CREATE INDEX `repository_subscription_user_idx` ON `repository_subscriptions` (`
 CREATE INDEX `ssh_signing_key_user_idx` ON `ssh_signing_keys` (`user_id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `star_repo_user_idx` ON `stars` (`repo_id`,`user_id`);--> statement-breakpoint
 CREATE INDEX `star_user_idx` ON `stars` (`user_id`);--> statement-breakpoint
-CREATE INDEX `team_membership_user_idx` ON `team_memberships` (`user_id`);--> statement-breakpoint
-CREATE INDEX `team_repository_repo_idx` ON `team_repositories` (`repo_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `team_org_slug_idx` ON `teams` (`org_id`,lower("slug"));--> statement-breakpoint
-CREATE INDEX `team_org_idx` ON `teams` (`org_id`);--> statement-breakpoint
-CREATE INDEX `team_parent_idx` ON `teams` (`parent_team_id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `thread_assignee_issue_user_idx` ON `thread_assignees` (`issue_id`,`user_id`);--> statement-breakpoint
 CREATE INDEX `thread_assignee_user_idx` ON `thread_assignees` (`user_id`);--> statement-breakpoint
 CREATE INDEX `thread_label_label_idx` ON `thread_labels` (`label_id`);--> statement-breakpoint
