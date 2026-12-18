@@ -28,7 +28,7 @@
 		"db:migrate": "cf d1 migrations apply --dir ./drizzle --pattern \"drizzle/*/migration.sql\"",
 		"clean": "rm -rf .output .cloudflare/output .vinxi dist node_modules/.cache",
 		"lint": "biome check .",
-		"db:migrate:local": "cf d1 migrations apply --dir ./drizzle --pattern \"drizzle/*/migration.sql\" --local 515f5e1c-3e67-4cc6-86cb-5cfdc75a3a64"
+		"db:migrate:local": "cf d1 migrations apply --dir ./drizzle --pattern \"drizzle/*/migration.sql\" --local 4962a073-74f5-43b8-a5dd-f90dfbaf9995"
 	},
 	"dependencies": {
 		"@animateicons/react": "^0.13.0",

@@ -51,7 +51,7 @@ export default defineConfig(({ mode }) => {
 					name: production ? "pushstack" : "pushstack-staging",
 					id: production
 						? "42df7822-931d-4144-a968-5884e0144967"
-						: "515f5e1c-3e67-4cc6-86cb-5cfdc75a3a64",
+						: "4962a073-74f5-43b8-a5dd-f90dfbaf9995",
 				}),
 				STORAGE: bindings.r2({
 					name: production ? "pushstack" : "pushstack-staging",
