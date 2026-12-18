@@ -130,9 +130,23 @@ interface NodeRepoStoreStub {
 
 const nodeRepoStores = new Map<string, NodeRepoStoreStub>();
 
-async function createNodeSqlStorage() {
+/**
+ * A Durable Object's SQLite storage: a file per object under
+ * PUSHSTACK_LOCAL_DIR (`pnpm dev:local`, so refs survive a restart like the
+ * git objects beside them), otherwise in memory.
+ */
+async function createNodeSqlStorage(name: string) {
 	const { DatabaseSync } = await import("node:sqlite");
-	const db = new DatabaseSync(":memory:");
+	const localDir = process.env.PUSHSTACK_LOCAL_DIR;
+	let location = ":memory:";
+	if (localDir) {
+		const { mkdirSync } = await import("node:fs");
+		const path = await import("node:path");
+		const dir = path.join(localDir, "durable-objects");
+		mkdirSync(dir, { recursive: true });
+		location = path.join(dir, `${encodeURIComponent(name)}.sqlite`);
+	}
+	const db = new DatabaseSync(location);
 	let alarmAt: number | null = null;
 	return {
 		sql: {
@@ -181,7 +195,7 @@ function getNodeRepoStore(name: string): NodeRepoStoreStub {
 	const existing = nodeRepoStores.get(name);
 	if (existing) return existing;
 	const corePromise = (async () => {
-		const storage = await createNodeSqlStorage();
+		const storage = await createNodeSqlStorage(name);
 		const { RepoStoreCore } = await import("../server/repo-store-core");
 		// The real Durable Object deletes reaped pack objects from the same
 		// bucket the Worker writes; keep that coupling visible to tests.
