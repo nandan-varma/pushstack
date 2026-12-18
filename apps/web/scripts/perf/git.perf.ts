@@ -3,7 +3,7 @@
  * does before React renders. Cold is the first call in a fresh process (empty
  * caches); warm is the p50 of the following calls.
  *
- * Needs a local data dir with repositories in it (`pnpm dev:local` creates
+ * Needs a local data dir with repositories in it (`pnpm dev` creates
  * one; push a repository first):
  *
  *   PUSHSTACK_LOCAL_DIR=.pushstack-local pnpm perf:git

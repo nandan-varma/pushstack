@@ -8,10 +8,8 @@
 		"#/*": "./src/*"
 	},
 	"scripts": {
-		"dev": "vite dev --port 3000",
-		"dev:local": "tsx scripts/dev-local.ts",
+		"dev": "tsx scripts/dev-local.ts",
 		"build": "vite build",
-		"preview": "vite preview",
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"test:ui": "vitest --ui",
@@ -27,8 +25,7 @@
 		"db:generate": "drizzle-kit generate",
 		"db:migrate": "cf d1 migrations apply --dir ./drizzle --pattern \"drizzle/*/migration.sql\"",
 		"clean": "rm -rf .output .cloudflare/output .vinxi dist node_modules/.cache",
-		"lint": "biome check .",
-		"db:migrate:local": "cf d1 migrations apply --dir ./drizzle --pattern \"drizzle/*/migration.sql\" --local 42df7822-931d-4144-a968-5884e0144967"
+		"lint": "biome check ."
 	},
 	"dependencies": {
 		"@animateicons/react": "^0.13.1",

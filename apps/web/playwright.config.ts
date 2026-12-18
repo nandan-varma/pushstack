@@ -40,7 +40,7 @@ export default defineConfig({
 	webServer: remoteBaseURL
 		? undefined
 		: {
-				command: "pnpm dev:local",
+				command: "pnpm dev",
 				url: baseURL,
 				reuseExistingServer: false,
 				timeout: 120 * 1000,

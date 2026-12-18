@@ -57,7 +57,7 @@ type RangeCapableStore = ObjectStore & {
 	copy: NonNullable<ObjectStore["copy"]>;
 };
 
-// `pnpm dev:local` stores bytes on disk under PUSHSTACK_LOCAL_DIR; tests can
+// `pnpm dev` stores bytes on disk under PUSHSTACK_LOCAL_DIR; tests can
 // use process memory. Production uses the STORAGE binding. The backend is
 // initialized on first use.
 let backend: { store: RangeCapableStore } | null = null;

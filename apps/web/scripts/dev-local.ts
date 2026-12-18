@@ -25,7 +25,7 @@ const env: NodeJS.ProcessEnv = {
 
 await migrateLocalD1(localDir);
 
-console.info(`[dev:local] data in ${localDir}`);
+console.info(`[dev] data in ${localDir}`);
 const vite = spawn(
 	"pnpm",
 	["exec", "vite", "dev", "--port", port, "--strictPort"],

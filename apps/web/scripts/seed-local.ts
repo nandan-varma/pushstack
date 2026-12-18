@@ -327,7 +327,5 @@ async function seedDemo() {
 			DEMO_REPO.name,
 		);
 	}
-	console.info(
-		`[dev:local] demo ready at /${DEMO_REPO.owner}/${DEMO_REPO.name}`,
-	);
+	console.info(`[dev] demo ready at /${DEMO_REPO.owner}/${DEMO_REPO.name}`);
 }

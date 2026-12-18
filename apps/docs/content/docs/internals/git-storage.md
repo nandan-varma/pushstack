@@ -9,7 +9,7 @@ backed by the `env.STORAGE` R2 binding (`git-fs-s3`). There is no `/tmp` working
 copy and no hydrate step: immutable objects and packs hit R2 through the binding.
 Each repository shares one SQLite Durable Object, `RepoStore` (`repo-store.ts`),
 with its wiki. Gists have separate instances. All ref and HEAD reads and writes
-use RepoStore RPC. `pnpm dev:local` uses on-disk object storage; tests can use
+use RepoStore RPC. `pnpm dev` uses on-disk object storage; tests can use
 an in-memory store. The production Worker uses `env.STORAGE`.
 
 ## Keys and names

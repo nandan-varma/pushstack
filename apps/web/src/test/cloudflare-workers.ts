@@ -132,7 +132,7 @@ const nodeRepoStores = new Map<string, NodeRepoStoreStub>();
 
 /**
  * A Durable Object's SQLite storage: a file per object under
- * PUSHSTACK_LOCAL_DIR (`pnpm dev:local`, so refs survive a restart like the
+ * PUSHSTACK_LOCAL_DIR (`pnpm dev`, so refs survive a restart like the
  * git objects beside them), otherwise in memory.
  */
 async function createNodeSqlStorage(name: string) {
