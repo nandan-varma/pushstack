@@ -327,7 +327,7 @@ export interface ReleaseAssetShapeInput {
 	id: number;
 	name: string;
 	label: string | null;
-	state: "open" | "uploaded";
+	state: "open" | "finishing" | "uploaded";
 	contentType: string;
 	size: number;
 	downloadCount: number;
@@ -350,7 +350,7 @@ export function releaseAsset(
 		node_id: encodeGlobalNodeId("ReleaseAsset", repo.id, asset.id),
 		name: asset.name,
 		label: asset.label,
-		state: asset.state,
+		state: asset.state === "uploaded" ? "uploaded" : "open",
 		content_type: asset.contentType,
 		size: asset.size,
 		download_count: asset.downloadCount,

@@ -1,9 +1,11 @@
 import { type OperationId, routes } from "@pushstack/api-contract/client";
 import { isNotFoundError } from "git-fs-s3";
 import { DiffLimitError } from "git-fs-s3/ops";
+import { isSameOriginRequest } from "#/lib/oauth-apps";
 import { currentRequestId, logError, perfContext } from "../perf-log";
 import type { RateStatus } from "../rate-limit";
 import { RepositoryCapacityError } from "../repository-capacity";
+import { getCurrentUserOptional } from "../session";
 import { downloadTarball, downloadZipball } from "./archive";
 import { type ApiContext, oauthScopesHeader } from "./auth";
 import {
@@ -207,6 +209,7 @@ import {
 	updateReleaseAssetHandler,
 	updateReleaseHandler,
 	uploadReleaseAssetHandler,
+	uploadReleaseAssetPartHandler,
 } from "./releases";
 import {
 	createAuthenticatedUserRepository,
@@ -434,6 +437,7 @@ const HANDLERS = {
 	"repos/get-release-asset": getReleaseAssetHandler,
 	"repos/update-release-asset": updateReleaseAssetHandler,
 	"repos/delete-release-asset": deleteReleaseAssetHandler,
+	"repos/upload-release-asset-part": uploadReleaseAssetPartHandler,
 	"repos/finish-release-asset-upload": finishReleaseAssetUploadHandler,
 	"repos/get-release": getRelease,
 	"repos/update-release": updateReleaseHandler,
@@ -561,7 +565,17 @@ async function dispatch(
 	try {
 		// Credentials are checked even on unknown routes: a bad token is a 401
 		// everywhere, as on GitHub.
-		const caller = await authenticateMetered(request);
+		let caller = await authenticateMetered(request);
+		// Browser multipart PUTs may use the session; all other REST operations
+		// still require a PAT. Reject cross-origin requests before reading cookies.
+		if (
+			!caller &&
+			matched?.id === "repos/upload-release-asset-part" &&
+			isSameOriginRequest(request)
+		) {
+			const user = await getCurrentUserOptional();
+			if (user) caller = { userId: user.id, scopes: ["repo:write"] };
+		}
 		// /rate_limit reports the buckets and is never counted, as on GitHub.
 		const metered = matched?.id !== "rate-limit/get";
 		if (metered) denyIfKnownExhausted(request, caller);

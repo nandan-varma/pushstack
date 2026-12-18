@@ -14,10 +14,6 @@ if (
 	!localDir ||
 	process.env.NODE_ENV === "production" ||
 	process.env.DATABASE_URL ||
-	process.env.R2_ENDPOINT ||
-	process.env.R2_BUCKET_NAME ||
-	process.env.R2_ACCESS_KEY_ID ||
-	process.env.R2_SECRET_ACCESS_KEY ||
 	authUrl.protocol !== "http:" ||
 	!["localhost", "127.0.0.1", "[::1]"].includes(authUrl.hostname)
 ) {

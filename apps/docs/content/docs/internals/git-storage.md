@@ -27,13 +27,12 @@ carry the whole `wiki/` directory with the repository; a **fork does not** copy
 it (GitHub's rule), so a fork starts with no wiki bytes at all. A repository
 name may not end in `.wiki`, so `/{repo}.wiki.git` can never be ambiguous.
 
-Release assets sit beside the git data, keyed by the immutable asset id only,
-so renaming a repository moves them with it. Uploads above 4 MB go straight to
-R2 on a presigned `PUT` (a function body is capped at 4.5 MB) under an
-`uploads/` key; finishing it `HEAD`s that object, discards it unless its size
-matches the declaration, then copies server-side, so a replayed `PUT` changes
-nothing. There is no background sweeper yet, so never-finished uploads are
-swept opportunistically when a release's assets are listed or added.
+Release assets sit beside the git data, keyed by immutable asset ID. The Worker
+writes multipart uploads through the R2 binding and exposes an asset only after
+the completed object's size matches the declared size. Listing or starting
+uploads for a release aborts its unfinished uploads after one hour and removes
+their pending rows. R2's incomplete-upload lifecycle covers uploads whose rows
+are no longer reachable.
 
 A fork's git prefix is a streamed copy of its parent's objects through the R2
 binding (capped by `MAX_FORK_COPY_BYTES`; a larger parent is refused with `422`),
@@ -45,7 +44,7 @@ under that name clears.
 
 ## The storage stack
 
-Network-outward to gitdir-facing: R2 store (`fetch-s3`) → `createRetryStore` →
+Network-outward to gitdir-facing: R2 binding store → `createRetryStore` →
 `perfR2` → `createCachedStore` → `createGitFs`. Every operation — clone, push,
 web commit, merge — goes through it; callers take `repoFor(ownerKey, repoName)`.
 

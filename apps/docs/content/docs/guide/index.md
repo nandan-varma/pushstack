@@ -185,9 +185,8 @@ The web UI covers most workflows without a clone:
   a draft is visible to writers only, and deleting a tag leaves its release behind as a draft. Publishing a
   release for a tag that does not exist creates a lightweight tag at the target branch or commit. Files
   stream from `/{owner}/{repo}/releases/download/{tag}/{asset}` (with `Range` support and a download count; a
-  private repository's accepts a personal access token). Files up to 3 MB are uploaded through the app; larger
-  ones (up to 2 GiB) go straight to R2 on a presigned URL, which needs R2 configured with a CORS rule allowing
-  `PUT` from the site's origin.
+  private repository's accepts a personal access token). The browser uploads files
+  in same-origin parts through the Worker.
 
 Markdown is rendered for READMEs, issue and pull request bodies, and comments.
 Relative links and images resolve against the file that contains them, so
@@ -365,7 +364,7 @@ HTTPS addresses.
 | Web file upload | 25 MB per file |
 | Raw file download (`/{owner}/{repo}/raw/…`) | 50 MB — above that, `git clone` |
 | Source archive (`/{owner}/{repo}/archive/…`) | 50,000 entries and 256 MiB of files — above that, `413` and `git clone` |
-| Release asset | 2 GiB per file, 1,000 files per release; 4,000,000 bytes through `POST …/assets` (larger: presigned upload) |
+| Release asset | 2 GiB per file, 1,000 files per release; a single REST request is also subject to Cloudflare’s request-size limit |
 | Git push request body | 50 MB |
 | Labels, milestones and releases per repository | 1,000 each — creating past it is `422` (REST) |
 | Collaborators per repository | 1,000 — adding a new one past it is `422` (REST) |

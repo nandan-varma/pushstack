@@ -27,8 +27,9 @@ function declared(schema: z.ZodType | undefined): string[] {
  */
 const NOT_ON_GITHUB: Record<string, string> = {
 	"repos/create-release-asset-upload":
-		"PushStack's two-step asset upload (create, then finish); GitHub takes asset bytes on uploads.github.com",
-	"repos/finish-release-asset-upload": "the second step of the upload above",
+		"PushStack multipart start; GitHub takes asset bytes on uploads.github.com",
+	"repos/upload-release-asset-part": "uploads a part of the multipart asset",
+	"repos/finish-release-asset-upload": "completes the multipart asset",
 	"git/list-refs":
 		"GET /git/refs/{ref} is a PushStack extension; GitHub reads one ref at /git/ref/{ref} (git/get-ref) and lists by prefix at /git/matching-refs/{ref} (git/list-matching-refs)",
 	"repos/get-force-push-protection":

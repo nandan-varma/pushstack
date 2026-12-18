@@ -1,3 +1,4 @@
+import { Blob as NodeBlob } from "node:buffer";
 /**
  * Node/Vitest stand-in for the Workers `cloudflare:workers` module (aliased in
  * vitest.config.ts). Each rate-limit policy gets a real fixed-window fake
@@ -7,6 +8,8 @@ import {
 	RATE_LIMIT_POLICIES,
 	type RateLimitPolicy,
 } from "#/server/rate-limit-config";
+
+import type { ReleaseMultipartUpload } from "#/server/release-multipart";
 
 export interface TestRateLimitBinding {
 	type: "rate-limit";
@@ -202,3 +205,118 @@ export const exports = {
 		},
 	},
 };
+
+interface LocalMultipartPart {
+	etag: string;
+	bytes: Uint8Array;
+}
+
+const multipartUploads = new Map<
+	string,
+	{ key: string; parts: Map<number, LocalMultipartPart> }
+>();
+
+function resumeMultipartUpload(
+	key: string,
+	uploadId: string,
+): ReleaseMultipartUpload {
+	function pending() {
+		const upload = multipartUploads.get(uploadId);
+		if (!upload || upload.key !== key)
+			throw new Error("No such multipart upload");
+		return upload;
+	}
+
+	return {
+		uploadId,
+		async uploadPart(partNumber, bytes) {
+			const etag = crypto.randomUUID();
+			pending().parts.set(partNumber, { etag, bytes: bytes.slice() });
+			return { partNumber, etag };
+		},
+		async complete(parts) {
+			const upload = pending();
+			const chunks = parts.map(({ partNumber, etag }) => {
+				const part = upload.parts.get(partNumber);
+				if (!part || part.etag !== etag)
+					throw new Error("Invalid multipart ETag");
+				return part.bytes;
+			});
+			multipartUploads.delete(uploadId);
+			const bytes = Buffer.concat(chunks);
+			const { releaseAssetStorage } = await import("../server/git-fs");
+			await releaseAssetStorage.put(key, bytes);
+			return { size: bytes.byteLength };
+		},
+		async abort() {
+			if (multipartUploads.get(uploadId)?.key === key)
+				multipartUploads.delete(uploadId);
+		},
+	};
+}
+
+const localMultipartBucket = {
+	async createMultipartUpload(key: string) {
+		const id = crypto.randomUUID();
+		multipartUploads.set(id, { key, parts: new Map() });
+		return resumeMultipartUpload(key, id);
+	},
+	resumeMultipartUpload,
+};
+
+env.LOCAL_RELEASE_MULTIPART = localMultipartBucket;
+
+/** Opt-in binding for tests that inspect the repository's R2 objects. */
+export async function installTestR2(): Promise<Set<string>> {
+	const { MemoryObjectStore } = await import("git-fs-s3");
+	const store = new MemoryObjectStore();
+	const keys = new Set<string>();
+	env.STORAGE = {
+		...localMultipartBucket,
+		async get(
+			key: string,
+			options?: { range: { offset: number; length: number } },
+		) {
+			const range = options?.range;
+			const bytes = range
+				? await store.getRange(
+						key,
+						range.offset,
+						range.offset + range.length - 1,
+					)
+				: await store.get(key);
+			if (!bytes) return null;
+			const blob = new NodeBlob([bytes as Uint8Array<ArrayBuffer>]);
+			return {
+				size: bytes.byteLength,
+				body: blob.stream(),
+				arrayBuffer: () => blob.arrayBuffer(),
+			};
+		},
+		async put(key: string, value: Uint8Array | ReadableStream<Uint8Array>) {
+			const bytes =
+				value instanceof ReadableStream
+					? new Uint8Array(await new Response(value).arrayBuffer())
+					: value;
+			await store.put(key, bytes);
+			keys.add(key);
+		},
+		async delete(target: string | string[]) {
+			for (const key of [target].flat()) {
+				await store.delete(key);
+				keys.delete(key);
+			}
+		},
+		head: (key: string) => store.head(key),
+		async list(
+			options: { prefix?: string; delimiter?: string; limit?: number } = {},
+		) {
+			const { objects, prefixes } = await store.list(
+				options.prefix ?? "",
+				options,
+			);
+			return { objects, delimitedPrefixes: prefixes, truncated: false };
+		},
+	};
+	return keys;
+}

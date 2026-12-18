@@ -29,8 +29,7 @@ vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock("#/server/session", async () => (await import("../../test/app-harness")).sessionModule);
 ```
 
-`git-user-lifecycle.test.ts` adds git-fs-s3's real fetch store against a fake
-S3 endpoint, so signing, listing and server-side copy run too, and clones and
+`git-user-lifecycle.test.ts` uses the R2 binding shim to exercise listing and streamed copies, and clones and
 pushes with isomorphic-git over a loopback `serveGitRequest`. `pnpm smoke:git`
 drives the real `git` CLI against the real smart-HTTP routes; it is kept out of
 `pnpm test` and always runs with a scratch `HOME`/`GIT_CONFIG_GLOBAL` and
@@ -55,7 +54,7 @@ viewers, upload, comment forms) are covered only by e2e.
 
 ## Playwright
 
-`apps/web/e2e/` covers auth, navigation, repositories and the git CLI path.
+`apps/web/e2e/` covers auth, navigation, repositories, multipart release uploads and the git CLI path.
 Config is `apps/web/playwright.config.ts`; `pnpm test:e2e` (`:ui`, `:headed`)
 runs it. Two rules before touching it:
 
@@ -63,6 +62,8 @@ runs it. Two rules before touching it:
   and creates and deletes users — point it at a dev database, never production.
   The helpers refuse a non-local `DATABASE_URL` unless `E2E_ALLOW_REMOTE_DB=1`
   because `.env.local` is the file most likely to point at a real one.
+  Set `E2E_BASE_URL` to run against a deployed staging Worker instead of starting
+  the dev server. The test runner still needs the corresponding `DATABASE_URL`.
 - It runs with one worker on purpose: all specs share one dev server, one
   database and one auth rate limiter, and parallel workers produced contention
   that looked like flaky rate-limit failures and let hydration lag behind input.

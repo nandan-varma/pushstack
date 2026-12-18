@@ -592,26 +592,21 @@ beforeAll(async () => {
 		`/repos/alice/proj/releases/assets/${asset.id}`,
 		patch(alice, { label: "A" }),
 	);
-	const { releaseAssetStorage } = await import("../git-fs");
-	const presign = vi
-		.spyOn(releaseAssetStorage, "presignPut")
-		.mockResolvedValue("https://r2.example/put");
 	const pending = await check(
 		`/repos/alice/proj/releases/${rel.id}/assets/uploads`,
 		post(alice, { name: "b.bin", size: 3 }),
 	);
-	presign.mockRestore();
-	await releaseAssetStorage.put(
-		(await import("../git-storage-naming")).getReleaseAssetUploadKey(
-			"alice",
-			"proj",
-			pending.id,
-		),
-		new Uint8Array(3),
+	const part = await check(
+		`/repos/alice/proj/releases/assets/${pending.id}/parts/1`,
+		{
+			...asToken(alice),
+			method: "PUT",
+			body: new Uint8Array(3),
+		},
 	);
 	await check(
 		`/repos/alice/proj/releases/assets/${pending.id}/finish`,
-		post(alice, {}),
+		post(alice, { parts: [part] }),
 	);
 	await check(`/repos/alice/proj/releases/assets/${asset.id}`, del(alice));
 	await check(`/repos/alice/proj/releases/${rel.id}`, del(alice));

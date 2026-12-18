@@ -5,7 +5,7 @@
  * `release-assets.ts`); deleting rows returns what the caller must delete
  * from storage.
  */
-import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, count, eq, gte, inArray, lt, ne, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { releaseAssets, releases } from "#/db/app-schema";
 import { isUniqueViolation } from "./db-errors";
@@ -242,9 +242,9 @@ export async function updateReleaseRow(
 export async function deleteReleaseRow(
 	repoId: number,
 	releaseId: number,
-): Promise<number[] | null> {
+): Promise<AssetStorageRow[] | null> {
 	const assets = await db
-		.select({ id: releaseAssets.id })
+		.select({ id: releaseAssets.id, multipart: releaseAssets.multipart })
 		.from(releaseAssets)
 		.innerJoin(releases, eq(releases.id, releaseAssets.releaseId))
 		.where(and(eq(releases.repoId, repoId), eq(releases.id, releaseId)));
@@ -252,7 +252,7 @@ export async function deleteReleaseRow(
 		.delete(releases)
 		.where(and(eq(releases.repoId, repoId), eq(releases.id, releaseId)))
 		.returning({ id: releases.id });
-	return deleted.length > 0 ? assets.map((asset) => asset.id) : null;
+	return deleted.length > 0 ? assets : null;
 }
 
 /** A deleted tag leaves its releases behind as drafts, as on GitHub. */
@@ -294,23 +294,24 @@ export function listAssets(
 	});
 }
 
-export async function countAssets(releaseId: number): Promise<number> {
+export async function countAssets(
+	releaseId: number,
+	includePending = false,
+): Promise<number> {
 	const [row] = await db
 		.select({ total: count() })
 		.from(releaseAssets)
 		.where(
 			and(
 				eq(releaseAssets.releaseId, releaseId),
-				eq(releaseAssets.state, "uploaded"),
+				includePending ? undefined : eq(releaseAssets.state, "uploaded"),
 			),
 		);
 	return row?.total ?? 0;
 }
 
-/**
- * Insert an asset row. A same-named asset that never finished uploading
- * (`open`) is replaced; an uploaded one is a `DuplicateAssetError`.
- */
+export type AssetStorageRow = Pick<ReleaseAssetRow, "id" | "multipart">;
+
 export async function createAssetRow(input: {
 	releaseId: number;
 	uploaderId: string;
@@ -318,17 +319,8 @@ export async function createAssetRow(input: {
 	label: string | null;
 	contentType: string;
 	size: number;
-	state: "open" | "uploaded";
-}): Promise<{ id: number; replacedPending: number | null }> {
-	const existing = await db.query.releaseAssets.findFirst({
-		where: { releaseId: input.releaseId, name: input.name },
-	});
-	let replacedPending: number | null = null;
-	if (existing) {
-		if (existing.state === "uploaded") throw new DuplicateAssetError();
-		replacedPending = existing.id;
-		await db.delete(releaseAssets).where(eq(releaseAssets.id, existing.id));
-	}
+	state: "open" | "finishing";
+}): Promise<number> {
 	const [row] = await db
 		.insert(releaseAssets)
 		.values(input)
@@ -337,25 +329,64 @@ export async function createAssetRow(input: {
 			throw isUniqueViolation(error) ? new DuplicateAssetError() : error;
 		});
 	if (!row) throw new Error("Asset insert returned no row");
-	return { id: row.id, replacedPending };
+	return row.id;
 }
 
-/** Assets whose presigned upload was started before `before` and never finished. */
-export function staleOpenAssets(releaseId: number, before: Date) {
-	return db.query.releaseAssets.findMany({
-		where: { releaseId, state: "open", createdAt: { lt: before } },
-		columns: { id: true },
-	});
+export async function setAssetMultipart(
+	assetId: number,
+	multipart: NonNullable<ReleaseAssetRow["multipart"]>,
+): Promise<boolean> {
+	const [row] = await db
+		.update(releaseAssets)
+		.set({ multipart })
+		.where(eq(releaseAssets.id, assetId))
+		.returning({ id: releaseAssets.id });
+	return Boolean(row);
+}
+
+export async function claimAssetFinish(
+	assetId: number,
+	after: Date,
+): Promise<boolean> {
+	const [row] = await db
+		.update(releaseAssets)
+		.set({ state: "finishing", updatedAt: new Date() })
+		.where(
+			and(
+				eq(releaseAssets.id, assetId),
+				eq(releaseAssets.state, "open"),
+				gte(releaseAssets.updatedAt, after),
+			),
+		)
+		.returning({ id: releaseAssets.id });
+	return Boolean(row);
 }
 
 export async function markAssetUploaded(
 	assetId: number,
 	size: number,
-): Promise<void> {
-	await db
+): Promise<boolean> {
+	const [row] = await db
 		.update(releaseAssets)
-		.set({ state: "uploaded", size, updatedAt: new Date() })
-		.where(eq(releaseAssets.id, assetId));
+		.set({ state: "uploaded", size, multipart: null, updatedAt: new Date() })
+		.where(
+			and(eq(releaseAssets.id, assetId), eq(releaseAssets.state, "finishing")),
+		)
+		.returning({ id: releaseAssets.id });
+	return Boolean(row);
+}
+
+export function deleteStaleAssets(releaseId: number, before: Date) {
+	return db
+		.delete(releaseAssets)
+		.where(
+			and(
+				eq(releaseAssets.releaseId, releaseId),
+				ne(releaseAssets.state, "uploaded"),
+				lt(releaseAssets.updatedAt, before),
+			),
+		)
+		.returning({ id: releaseAssets.id, multipart: releaseAssets.multipart });
 }
 
 export async function updateAssetRow(
@@ -371,17 +402,14 @@ export async function updateAssetRow(
 		});
 }
 
-/** Delete the row only while it is still `open`; false when it finished meanwhile. */
-export async function deleteOpenAssetRow(assetId: number): Promise<boolean> {
-	const deleted = await db
+export async function deleteAssetRow(
+	assetId: number,
+): Promise<AssetStorageRow | undefined> {
+	const [row] = await db
 		.delete(releaseAssets)
-		.where(and(eq(releaseAssets.id, assetId), eq(releaseAssets.state, "open")))
-		.returning({ id: releaseAssets.id });
-	return deleted.length > 0;
-}
-
-export async function deleteAssetRow(assetId: number): Promise<void> {
-	await db.delete(releaseAssets).where(eq(releaseAssets.id, assetId));
+		.where(eq(releaseAssets.id, assetId))
+		.returning({ id: releaseAssets.id, multipart: releaseAssets.multipart });
+	return row;
 }
 
 export async function incrementDownloadCount(assetId: number): Promise<void> {

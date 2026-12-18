@@ -271,8 +271,10 @@ export const compatibilityNotes: Record<OperationId, string> = {
 		"`Accept: application/octet-stream` streams the file with `200` (GitHub redirects with `302`) and counts a download",
 	"repos/update-release-asset": "write access; `name`, `label`",
 	"repos/delete-release-asset": "write access; removes the stored file",
+	"repos/upload-release-asset-part":
+		"PushStack extension: PUT each raw part to the same-origin upload URL, substituting its 1-based part number; returns `partNumber` and `etag`. Requires repo write access",
 	"repos/finish-release-asset-upload":
-		"PushStack extension: completes a presigned upload started with `POST …/assets/uploads` after the bytes were PUT to R2; the stored size must equal the declared one, else the asset is discarded and the answer is `422`; the verified object is copied to its final key, so later `PUT`s to the URL have no effect; unfinished uploads are removed after the URL's 15 minutes",
+		"PushStack extension: accepts the `parts` returned by the part PUTs; completes the upload and checks the stored size against the declaration before publishing it",
 	"repos/get-release": "drafts for write access only (`404` otherwise)",
 	"repos/update-release":
 		"write access; as create (`discussion_category_name` is `422`); publishing a draft sets `published_at` and creates a missing tag; `make_latest: true` moves the badge",
@@ -280,9 +282,9 @@ export const compatibilityNotes: Record<OperationId, string> = {
 		"write access; the tag stays, the assets are removed from storage; `204`",
 	"repos/list-release-assets": "uploaded assets only; pagination",
 	"repos/upload-release-asset":
-		"write access; `?name=` (required) and `?label=`; the raw bytes as the body with their `Content-Type`; up to 4,000,000 bytes (a function request body is capped at 4.5 MB): larger files use the presigned flow; `upload_url` on a release points here; a name already on the release is `422 already_exists`",
+		"write access; `?name=` (required) and `?label=`; the raw bytes as the body with their `Content-Type`; streams to R2 up to the 2 GiB asset limit, subject to Cloudflare's per-request limit. The release's `upload_url` points here. A duplicate name is `422 already_exists`",
 	"repos/create-release-asset-upload":
-		"PushStack extension for files over 4,000,000 bytes (up to 2 GiB): declares `name`, `label`, `content_type` and `size`, answers `201` with an `open` asset and a presigned R2 `upload_url` (valid 15 minutes) to `PUT` the bytes to, then `POST …/releases/assets/{asset_id}/finish`; `501` where the deployment has no R2",
+		"PushStack extension: declares `name`, `label`, `content_type` and `size` (up to 2 GiB); returns an open asset, `part_size` and a same-origin `upload_url` template with `{part_number}`. PUT slices, then POST the part list to the finish endpoint",
 	"repos/get-content":
 		"`ref` (branch, tag or sha; default branch); a file is base64 `content`, a directory an array, `{path}` empty for the root. Media types: `raw` (a file's bytes, up to 50 MB, `application/octet-stream`), `object` (a directory as one object with `entries`); `html` is served as JSON",
 	"repos/download-tarball-archive":
