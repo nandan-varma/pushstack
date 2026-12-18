@@ -143,13 +143,32 @@ export const MAX_WEB_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const UPLOAD_WARNING_BYTES = 10 * 1024 * 1024;
 
 /**
- * Largest object the raw file route will serve. That endpoint streams from memory, so a
- * file reaching it is a file held in the function's heap; this is the git push
- * body cap, and an object larger than it can only exist by growing through
- * successive deltas. Above it the honest answer is `git clone` (see
- * `apps/docs/content/docs/internals/security.md`).
+ * What git storage accepts, sized so a Worker isolate (128 MiB) can serve it:
+ * packs are streamed and read by range, never held whole, so only one object
+ * and one upload part are in memory at a time. Each is enforced where the
+ * bytes arrive — a push is cut off at `MAX_PUSH_BYTES` as it streams in — and
+ * the client sees the reason as `remote: error: …`.
  */
-export const MAX_RAW_BYTES = 50 * 1024 * 1024;
+/** One push (the pack, as sent). */
+export const MAX_PUSH_BYTES = 32 * 1024 * 1024;
+/** Everything one push may inflate to: bounds CPU against a zip bomb. */
+export const MAX_PUSH_INFLATED_BYTES = 256 * 1024 * 1024;
+/** Packed bytes one repository (and, separately, its wiki) may hold. */
+export const MAX_REPO_BYTES = 100 * 1024 * 1024;
+/** Objects one repository (and, separately, its wiki) may hold. */
+export const MAX_REPO_OBJECTS = 20_000;
+/** One git object, after delta resolution. */
+export const MAX_GIT_OBJECT_BYTES = 32 * 1024 * 1024;
+/** A clone or fetch request is a list of wants and haves, never a pack. */
+export const MAX_UPLOAD_PACK_REQUEST_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Largest object the raw file route will serve. That endpoint answers from
+ * memory, so a file reaching it is a file held in the Worker's heap: the cap is
+ * the largest git object storage accepts. Above it the honest answer is
+ * `git clone` (see `apps/docs/content/docs/internals/security.md`).
+ */
+export const MAX_RAW_BYTES = MAX_GIT_OBJECT_BYTES;
 
 /**
  * Bounds of one source archive (zipball/tarball). The archive streams, so
@@ -198,10 +217,9 @@ export const MAX_API_BODY_BYTES = 1024 * 1024;
 
 /**
  * A diff or patch the REST API renders (commit, compare and pull request media
- * types). Below Vercel's 4.5 MB buffered-response cap with room for the framing,
- * so an oversized diff is a 406 and never a response the platform cuts off.
- * git-fs-s3's own budget (10 MiB of blob input) is larger on purpose: it bounds
- * the work, this bounds the bytes sent.
+ * types). The app returns 406 above this cap to bound the body held in the
+ * Worker before streaming. The larger git-fs-s3 budget (10 MiB of blob input)
+ * bounds the diff computation.
  */
 export const MAX_API_DIFF_BYTES = 4_000_000;
 
@@ -274,21 +292,19 @@ export const MAX_WEBHOOK_PR_SYNCHRONIZATIONS = 100;
 export const MAX_WEBHOOK_COMMIT_FILES = 300;
 
 /**
- * Bytes a fork may copy. A fork copies its parent's git prefix server-side in
- * one synchronous request (no background workers), so the copy's time and R2
- * cost grow with the source. Larger sources are refused with 422 until a
- * multipart copy exists; R2's single `CopyObject` tops out at 5 GiB.
+ * Bytes a fork may copy: its parent's whole git prefix, which a repository
+ * cannot grow past {@link MAX_REPO_BYTES}. The copy streams object by object
+ * inside one request (no background workers), so its time grows with the source.
  */
-export const MAX_FORK_COPY_BYTES = 1024 ** 3;
+export const MAX_FORK_COPY_BYTES = MAX_REPO_BYTES;
 
 /**
  * What one request may copy between repositories of a fork network (sync a
- * fork, a pull request from a fork). The copy holds the missing objects in
- * memory before writing one pack, so the caps are sized for a serverless
- * function, not for the 1 GiB a whole-repository fork may move.
+ * fork, a pull request from a fork): the missing objects are streamed into one
+ * pack, bounded by what a repository may hold.
  */
-export const MAX_IMPORT_OBJECTS = 100_000;
-export const MAX_IMPORT_BYTES = 128 * 1024 ** 2;
+export const MAX_IMPORT_OBJECTS = MAX_REPO_OBJECTS;
+export const MAX_IMPORT_BYTES = MAX_REPO_BYTES;
 
 export const MAX_TOKEN_NAME_CHARS = 100;
 
@@ -319,15 +335,12 @@ export const MAX_GISTS_PER_USER = 1000;
 /** GitHub's per-file API truncation threshold: a larger blob is sent partially. */
 export const MAX_GIST_INLINE_CONTENT_BYTES = 1024 * 1024;
 /**
- * Inline content one gist response may carry, below Vercel's 4.5 MB buffered
- * cap with room for the framing: the files past it are marked `truncated` and
- * remain downloadable from their raw URLs.
+ * Aggregate inline content budget for one gist response, leaving room for
+ * metadata and JSON encoding. Content past the budget is marked `truncated`
+ * and remains downloadable from its raw URL.
  */
 export const MAX_GIST_INLINE_RESPONSE_BYTES = 4_000_000;
-/**
- * What one function response may carry: Vercel's buffered-response cap is
- * 4.5 MB; this leaves headroom for the rest of the payload and the framing.
- */
+/** Target serialized size for a page of thread comments. */
 const RESPONSE_BUDGET_BYTES = 4_000_000;
 
 /**
@@ -342,8 +355,7 @@ const MAX_COMMENT_RESPONSE_BYTES = MAX_BODY_CHARS * 6 + 1_000;
 /**
  * The most items a thread read (comments or timeline events) may ask for:
  * `floor(4,000,000 / (65,536 * 6 + 1,000))` = 10 comments of 394,216 bytes
- * each, so a page of worst-case comments stays under the 4.5 MB cap that an
- * unbounded read of such a thread broke. `limits.test.ts` serializes one.
+ * each, bounding the page's serialized size in the Worker.
  */
 export const MAX_THREAD_PAGE_SIZE = Math.floor(
 	RESPONSE_BUDGET_BYTES / MAX_COMMENT_RESPONSE_BYTES,

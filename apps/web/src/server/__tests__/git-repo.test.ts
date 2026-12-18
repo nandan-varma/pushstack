@@ -8,7 +8,9 @@ const mockGit = vi.hoisted(() => ({
 }));
 vi.mock("isomorphic-git", () => mockGit);
 
-const mockGitFs = vi.hoisted(() => ({ promises: {} }));
+const mockGitFs = vi.hoisted(() => ({
+	promises: { getRange: vi.fn() },
+}));
 const mockRegisterRepoGitdir = vi.hoisted(() =>
 	vi.fn((owner: string, repo: string) => `repos/${owner}/${repo}/git`),
 );
@@ -22,7 +24,6 @@ vi.mock("../git-fs", () => ({
 	registerRepoGitdir: mockRegisterRepoGitdir,
 	deleteRepoStorage: vi.fn(),
 	moveRepoStorage: vi.fn(),
-	prefetchAllPacks: vi.fn(),
 	forkRepoGitStorage: vi.fn(),
 	transferRepoStorage: vi.fn(),
 }));
@@ -49,7 +50,8 @@ describe("git-repo", () => {
 	describe("repoFor", () => {
 		it("returns gitFs wrapped with the repo RefStore, the registered gitdir, and a shared per-repo cache", () => {
 			const options = GitManager.repoFor("alice", "blog");
-			expect(options.fs).toBe(mockGitFs);
+			// The packed-objects adapter wraps the filesystem; the raw one is gitFs's.
+			expect(options.raw).toBe(mockGitFs.promises);
 			expect(options.refStore).toBe(mockRepoRefStore);
 			expect(options.gitdir).toBe("repos/alice/blog/git");
 			expect(mockRegisterRepoGitdir).toHaveBeenCalledWith(

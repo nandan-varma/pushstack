@@ -16,14 +16,11 @@ description: "Caching tiers, parallelism and the perf-log convention."
    in-flight coalescing: one page load fans out to several server functions
    each asking the same question. The short TTL is deliberate — a perf cache,
    not a correctness one, so a revoked collaborator takes seconds to apply.
-3. **Parsed git results** (`git-cache.ts`) — ops results keyed by head sha, plus
-   a separate LRU of small pack slices, so a repeated file view costs no R2
-   call. Raw object bytes cache one layer down, in `git-fs.ts`.
-4. **Mutable gitdir paths** — `refAwareTtl` gives `HEAD`, `refs/*` and the
-   `objects/` listings 5s instead of the 1h default. Refs move on every push
-   while their keys stay the same, and the cache is per instance with no
-   cross-instance invalidation, so a warm instance would otherwise serve a
-   pre-push ref or deny that a freshly pushed pack exists.
+3. **Git caches** — `git-cache.ts` gives parsed results a 4 MiB default budget;
+   `git-fs.ts` gives object bytes a separate 16 MiB budget. Pack range reads
+   bypass the object byte cache.
+4. **Mutable gitdir paths** — reads of refs and HEAD go to RepoStore. The R2
+   store cache does not retain object listings.
 5. **Negative answers and loose objects** — absent files, cached misses and one
    bounded LIST telling whether the repo has any loose objects at all; see
    [git-storage.md](/docs/internals/git-storage).
@@ -36,8 +33,8 @@ description: "Caching tiers, parallelism and the perf-log convention."
    compare page re-opened on the same pair costs microseconds.
 8. **Repo rows** (`findRepositoryByName`) — short TTL and coalescing; every git
    operation makes two HTTP requests, so the second one hits it.
-9. **Writes go straight to R2** — a push costs the pack upload and a few ref
-   writes, independent of repository size apart from the repack threshold.
+9. **Pushes** — receive-pack streams the pack into R2 while indexing it,
+   checks repository totals from pack metadata, and publishes refs through RepoStore.
 
 ## Unblock the route, then parallelise
 
@@ -48,9 +45,8 @@ the page then hydrates against data the server never rendered. The two helpers
 split "the server waits" from "the browser only".
 
 Where calls have no data dependency, use `Promise.all` or prefetching: resolve
-a git request's refs together, prefetch a walk's packs in parallel before the
-sequential walk, apply a multi-ref push's updates concurrently (one ref file
-each), and walk tree history in batches whose reads are prefetched together.
+a git request's refs together and walk tree history in batches whose reads
+are prefetched together.
 
 Some things are inherently sequential — a commit walk only reveals the next oid
 after reading the current commit, and an access decision must exist before a
@@ -94,11 +90,10 @@ stalled connection fails into the retry loop, plus a breaker (5 consecutive
 non-404 failures in 30s) that fails fast during an outage. A 404 is never a
 failure. `git-fs.ts` owns the app's single store instance.
 
-isomorphic-git SHA-1s a whole pack the first time it reads from it in a
-process, so a cold instance reading one object from a large pack pays the full
-hash first. That is upstream and it is what makes a corrupt pack fail loudly.
-The pack checksum does not cover its `.idx`, which is why the repack re-derives
-every object's oid from its bytes before consolidating.
+The packed-object adapter locates objects in `.idx` files and reads their
+entries by range. Push ingest hashes and validates incoming data as it streams;
+clones, fetches and repacks can copy existing compressed entries without
+loading the whole pack. PushStack does not call `GitFs.prefetchPacks`.
 
 ## Bounded fan-out
 

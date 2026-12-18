@@ -518,6 +518,9 @@ importers:
       p-limit:
         specifier: ^7.3.3
         version: 7.3.3
+      pako:
+        specifier: ^1.0.11
+        version: 1.0.11
     devDependencies:
       '@aws-sdk/client-s3':
         specifier: ^3.1161.0

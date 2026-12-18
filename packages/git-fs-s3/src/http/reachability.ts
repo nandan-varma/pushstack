@@ -1,7 +1,16 @@
 import git from "isomorphic-git";
-import pLimit from "p-limit";
+import {
+	parseCommitLinks,
+	parseTagTarget,
+	parseTree,
+} from "../object-parse.js";
 import { getObjectTypes } from "../object-size.js";
 import type { Repo } from "../ops/types.js";
+import {
+	getPackReader,
+	type PackedObject,
+	type PackReader,
+} from "../pack-reader.js";
 import { treeEntryNameProblem } from "./fsck.js";
 import type { HttpHooks } from "./types.js";
 
@@ -23,12 +32,6 @@ export interface ReachabilityResult {
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The entry name isomorphic-git refused to parse, or null for any other error. */
-function unsafeTreeEntry(error: unknown): string | null {
-	const e = error as { code?: string; data?: { filepath?: string } } | null;
-	return e?.code === "UnsafeFilepathError" ? (e.data?.filepath ?? "") : null;
-}
-
 /**
  * A read landing in the gap between a repack's new consolidated pack being
  * uploaded and the stale-pack cleanup finishing can transiently miss an
@@ -38,19 +41,51 @@ function unsafeTreeEntry(error: unknown): string | null {
  */
 const MISSING_OBJECT_RETRY_DELAY_MS = 200;
 
-/**
- * In-flight object reads admitted by one {@link collectReachableOids} walk.
- * High enough that a normal tree's reads stay pipelined (the walk is
- * latency-bound, not bandwidth-bound), low enough that a tree with tens of
- * thousands of entries can't fan out into that many simultaneous reads from
- * one request and exhaust sockets, memory, or the store's rate limit.
- */
-export const MAX_CONCURRENT_READS = 16;
+/** Objects fetched per round: one batch shares range reads where entries sit close. */
+const READ_BATCH = 256;
 
 /**
- * Walk the object graph from `startOids`, returning every reachable oid.
- * Concurrent traversal paths are deduplicated promise-per-oid; a missing
- * object is retried once, then reported through `hooks.onWarn` and
+ * Read `oids` (commits, trees, tags: never blobs) in batches. Packed objects
+ * come through the range reader, so entries near each other share one read;
+ * anything else (a loose object) goes through isomorphic-git. Absent oids are
+ * missing from the result.
+ */
+export async function readGraphObjects(
+	repo: Repo,
+	reader: PackReader,
+	oids: readonly string[],
+): Promise<Map<string, PackedObject>> {
+	const found = new Map<string, PackedObject>();
+	for (let i = 0; i < oids.length; i += READ_BATCH) {
+		const batch = oids.slice(i, i + READ_BATCH);
+		for (const [oid, object] of await reader.readObjects(batch)) {
+			found.set(oid, object);
+		}
+		for (const oid of batch) {
+			if (found.has(oid)) continue;
+			try {
+				const { type, object } = await git.readObject({
+					...repo,
+					oid,
+					format: "content",
+				});
+				found.set(oid, {
+					type: type as PackedObject["type"],
+					content: new Uint8Array(object as Uint8Array),
+				});
+			} catch (error) {
+				if ((error as { code?: string } | null)?.code !== "NotFoundError") {
+					throw error;
+				}
+			}
+		}
+	}
+	return found;
+}
+
+/**
+ * Walk the object graph from `startOids`, returning every reachable oid. A
+ * missing object is retried once, then reported through `hooks.onWarn` and
  * reflected in `complete: false`.
  *
  * `haveOids` bounds the walk: any oid in this set is assumed already
@@ -62,19 +97,13 @@ export const MAX_CONCURRENT_READS = 16;
  * and one transient read failure anywhere in that whole history rejects an
  * otherwise-valid push.
  *
- * Commits, trees and tags are read once each (parsed). Blobs have no
- * children and are never inflated: with `verifyBlobs` (the default) their
- * presence and type are checked in one batch from object headers
- * (`getObjectTypes`); `verifyBlobs: false` skips even that — for callers that
- * read every blob themselves afterwards anyway, like upload-pack's
- * `packObjects`. Leave it true wherever the walk *is* the existence check
+ * Commits, trees and tags are read once each, a level of the graph at a time
+ * and in batches. Blobs have no children and are never read: with
+ * `verifyBlobs` (the default) their presence and type are checked in one
+ * batch from object headers (`getObjectTypes`); `verifyBlobs: false` skips
+ * even that — for callers that copy every blob themselves afterwards anyway,
+ * like upload-pack. Leave it true wherever the walk *is* the existence check
  * (receive-pack, repack).
- *
- * Object reads are bounded by one shared {@link MAX_CONCURRENT_READS}
- * `p-limit` pool for the whole walk, held only for the read itself — not per
- * level, since the walk recurses and a per-level limit would still multiply
- * with depth, and not across the child recursion, which would deadlock a wide
- * tree once every permit belonged to a parent awaiting its children.
  */
 export async function collectReachableOids(
 	repo: Repo,
@@ -95,99 +124,76 @@ export async function collectReachableOids(
 	const verifyBlobs = options?.verifyBlobs ?? true;
 	const have = haveOids instanceof Set ? haveOids : new Set(haveOids ?? []);
 	const seen = new Set<string>();
-	let complete = true;
-	const promises = new Map<string, Promise<void>>();
-	const reads = pLimit(MAX_CONCURRENT_READS);
+	const scheduled = new Set<string>();
 	const blobs: string[] = [];
+	let complete = true;
 	let invalidTreeEntry: ReachabilityResult["invalidTreeEntry"];
+	const reader = getPackReader(repo);
 
-	async function readAndVisitChildren(oid: string): Promise<void> {
-		const obj = await reads(() => git.readObject({ ...repo, oid }));
-		seen.add(oid);
-		const children: [string, string | undefined][] = [];
-		if (obj.type === "commit") {
-			const commit = obj.object as { tree: string; parent: string[] };
-			children.push([commit.tree, "tree"]);
-			for (const parent of commit.parent) children.push([parent, "commit"]);
-		} else if (obj.type === "tree") {
-			const tree = obj.object as { oid: string; type: string; path: string }[];
-			for (const entry of tree) {
-				const problem = options?.checkTreeNames?.has(oid)
-					? treeEntryNameProblem(entry.path)
-					: null;
-				if (problem && !invalidTreeEntry) {
-					invalidTreeEntry = {
-						tree: oid,
-						message: `object ${oid}: ${problem.id}: ${problem.message}`,
-					};
-				}
-				// Gitlinks (submodules, mode 160000) point at commits in another
-				// repository; git never stores them here, so following one would
-				// report a "missing" object and fail every walk over that history.
-				if (entry.type === "commit") continue;
-				children.push([entry.oid, entry.type]);
+	let frontier: Array<[string, string | undefined]> = startOids.map((oid) => [
+		oid,
+		undefined,
+	]);
+	while (frontier.length > 0) {
+		const toRead: string[] = [];
+		for (const [oid, type] of frontier) {
+			if (scheduled.has(oid)) continue;
+			scheduled.add(oid);
+			if (have.has(oid) || type === "blob") {
+				// Recorded once verified: a missing blob must never count as reachable.
+				if (type === "blob" && !have.has(oid) && verifyBlobs) blobs.push(oid);
+				else seen.add(oid);
+				continue;
 			}
-		} else if (obj.type === "tag") {
-			children.push([(obj.object as { object: string }).object, undefined]);
+			toRead.push(oid);
 		}
-		await Promise.all(children.map(([child, type]) => visit(child, type)));
-	}
-
-	function visit(oid: string, type?: string): Promise<void> {
-		const existing = promises.get(oid);
-		if (existing) return existing;
-
-		if (have.has(oid) || type === "blob") {
-			// A blob has no children: its existence is checked below, from pack
-			// entry headers, without inflating it.
-			// Recorded once verified: a missing blob must never count as reachable.
-			if (type === "blob" && !have.has(oid) && verifyBlobs) blobs.push(oid);
-			else seen.add(oid);
-			const p = Promise.resolve();
-			promises.set(oid, p);
-			return p;
+		let objects = await readGraphObjects(repo, reader, toRead);
+		let missing = toRead.filter((oid) => !objects.has(oid));
+		if (missing.length > 0) {
+			await delay(MISSING_OBJECT_RETRY_DELAY_MS);
+			await reader.refresh();
+			const retried = await readGraphObjects(repo, reader, missing);
+			objects = new Map([...objects, ...retried]);
+			missing = toRead.filter((oid) => !objects.has(oid));
+		}
+		for (const oid of missing) {
+			complete = false;
+			hooks?.onWarn?.(`missing object ${oid}`, new Error("not stored"));
 		}
 
-		const p = (async () => {
-			try {
-				await readAndVisitChildren(oid);
-			} catch (first) {
-				// isomorphic-git refuses to parse a tree with an unsafe entry name
-				// (`..`, `.git`, a backslash, …): not a missing object, so no retry.
-				const unsafe = unsafeTreeEntry(first);
-				if (unsafe !== null && options?.checkTreeNames) {
-					if (options.checkTreeNames.has(oid)) {
-						const problem = treeEntryNameProblem(unsafe);
-						invalidTreeEntry ??= {
-							tree: oid,
-							message: `object ${oid}: ${problem?.id ?? "hasUnsafeName"}: ${problem?.message ?? `contains unsafe name '${unsafe}'`}`,
-						};
-					} else {
-						// An older tree this parser cannot read: it exists, and
-						// an earlier push accepted it.
-						hooks?.onWarn?.(
-							`skipping pre-existing tree ${oid} with an unsafe entry name '${unsafe}'`,
-							first,
-						);
-						seen.add(oid);
+		const next: Array<[string, string | undefined]> = [];
+		for (const oid of toRead) {
+			const object = objects.get(oid);
+			if (!object) continue;
+			seen.add(oid);
+			if (object.type === "commit") {
+				const { tree, parents } = parseCommitLinks(object.content);
+				next.push([tree, "tree"]);
+				for (const parent of parents) next.push([parent, "commit"]);
+			} else if (object.type === "tree") {
+				for (const entry of parseTree(object.content)) {
+					if (options?.checkTreeNames?.has(oid) && !invalidTreeEntry) {
+						const problem = treeEntryNameProblem(entry.path);
+						if (problem) {
+							invalidTreeEntry = {
+								tree: oid,
+								message: `object ${oid}: ${problem.id}: ${problem.message}`,
+							};
+						}
 					}
-					return;
+					// Gitlinks (submodules, mode 160000) point at commits in another
+					// repository; git never stores them here, so following one would
+					// report a "missing" object and fail every walk over that history.
+					if (entry.mode === "160000") continue;
+					next.push([entry.oid, entry.mode === "40000" ? "tree" : "blob"]);
 				}
-				try {
-					await delay(MISSING_OBJECT_RETRY_DELAY_MS);
-					await readAndVisitChildren(oid);
-				} catch (err) {
-					complete = false;
-					hooks?.onWarn?.(`missing object ${oid}`, err);
-				}
+			} else if (object.type === "tag") {
+				next.push([parseTagTarget(object.content), undefined]);
 			}
-		})();
-
-		promises.set(oid, p);
-		return p;
+		}
+		frontier = next;
 	}
 
-	await Promise.all(startOids.map((oid) => visit(oid)));
 	const missingBlobs = await missingStoredBlobs(repo, blobs, hooks);
 	for (const oid of blobs) if (!missingBlobs.has(oid)) seen.add(oid);
 	if (missingBlobs.size > 0) complete = false;
@@ -231,39 +237,33 @@ export async function collectCommitAncestry(
 ): Promise<{ commits: Set<string>; boundary: Set<string> }> {
 	const commits = new Set<string>();
 	const boundary = new Set<string>();
-	const queued = new Set<string>();
+	const queued = new Set<string>(startOids);
+	const reader = getPackReader(repo);
 	let frontier = [...new Set(startOids)];
-	const BATCH = 50;
 	while (frontier.length > 0) {
+		const toRead: string[] = [];
+		for (const oid of frontier) {
+			if (stopAt?.has(oid)) boundary.add(oid);
+			else toRead.push(oid);
+		}
+		const objects = await readGraphObjects(repo, reader, toRead);
 		const next: string[] = [];
-		for (let i = 0; i < frontier.length; i += BATCH) {
-			await Promise.all(
-				frontier.slice(i, i + BATCH).map(async (oid) => {
-					if (stopAt?.has(oid)) {
-						boundary.add(oid);
-						return;
-					}
-					const object = await git
-						.readObject({ ...repo, oid })
-						.catch(() => null);
-					if (object?.type === "tag") {
-						const target = (object.object as { object: string }).object;
-						if (!queued.has(target)) {
-							queued.add(target);
-							next.push(target);
-						}
-						return;
-					}
-					if (object?.type !== "commit") return;
-					commits.add(oid);
-					for (const parent of (object.object as { parent: string[] }).parent) {
-						if (!queued.has(parent)) {
-							queued.add(parent);
-							next.push(parent);
-						}
-					}
-				}),
-			);
+		const enqueue = (oid: string) => {
+			if (!queued.has(oid)) {
+				queued.add(oid);
+				next.push(oid);
+			}
+		};
+		for (const oid of toRead) {
+			const object = objects.get(oid);
+			if (object?.type === "tag") {
+				enqueue(parseTagTarget(object.content));
+			} else if (object?.type === "commit") {
+				commits.add(oid);
+				for (const parent of parseCommitLinks(object.content).parents) {
+					enqueue(parent);
+				}
+			}
 		}
 		frontier = next;
 	}

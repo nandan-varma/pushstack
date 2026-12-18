@@ -31,9 +31,18 @@ import { /* ... */ } from 'git-fs-s3';
 | --- | --- | --- |
 | `registerGitdir` | `(gitdir: string, facts?: GitdirFacts) => void` | Declares an existing gitdir: `stat` answers "directory" and `facts.absentFiles` (e.g. `packed-refs`, `shallow`) answer ENOENT, all with zero store calls. |
 | `detectLooseObjects` | `(gitdir: string) => Promise<void>` | One bounded LIST that registers the loose-object hint for a gitdir (otherwise done on the first loose-object read). |
-| `prefetchPacks` | `(gitdir: string, opts?: { maxPacks? }) => Promise<void>` | Warms every `.pack`/`.idx` in parallel before a sequential walk. |
+| `prefetchPacks` | `(gitdir: string, opts?: { maxPacks? }) => Promise<void>` | Optional whole-pack warm-up for consumers that budget for it. PushStack uses range reads instead. |
 | `invalidate` | `(pathPrefix: string) => void` | Drops hints and registered gitdirs under the prefix and forwards to the store's own `invalidate` if it has one. |
-| `getRange` | `(filepath: string, start: number, end: number) => Promise<Uint8Array \| null>` | Present only when the backing store implements `ObjectStore.getRange`; `getObjectSize` is its only caller. |
+| `getRange` | `(filepath: string, start: number, end: number) => Promise<Uint8Array \| null>` | Present when the backing store implements `ObjectStore.getRange`; used for pack entry reads and size probes. |
+
+## Packed-object filesystem
+
+`createPackedObjectsRepo(repo, options?: { maxObjectBytes?: number }): Repo`
+adapts the filesystem isomorphic-git sees. Pack indexes locate entries for
+range reads, and `repo.fs` presents them as loose objects while hiding `.pack`
+and `.idx` files. `repo.raw` (or `rawFs(repo)` from `git-fs-s3/http`) exposes
+the underlying filesystem promises for pack maintenance. Packed reads
+default to `MAX_OBJECT_BYTES` (32 MiB per object).
 
 ## Object size
 

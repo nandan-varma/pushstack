@@ -3,8 +3,11 @@ import {
 	pktLine,
 	pktLineBuffer,
 	sideBandPackfile,
+	sideBandStream,
 } from "../../src/http/pkt-line.js";
-import { decodeAscii } from "../../src/index.js";
+import { concat, decodeAscii } from "../../src/index.js";
+
+import { bytesOf } from "../support/body.js";
 
 /** Largest body a four-hex-digit length prefix can describe: 0xffff - 4. */
 const MAX_BODY = 0xffff - 4;
@@ -32,4 +35,25 @@ describe("pktLine / pktLineBuffer", () => {
 		expect(decodeAscii(framed.subarray(0, 4))).toBe("fff0");
 		expect(framed[4]).toBe(1);
 	});
+});
+
+it("re-frames chunks that cross side-band boundaries at odd offsets", async () => {
+	const pack = new Uint8Array(2 * 65515 + 71).map((_, i) => i % 251);
+	const input = new ReadableStream<Uint8Array<ArrayBuffer>>({
+		start(controller) {
+			for (const [from, to] of [
+				[0, 5],
+				[5, 65519],
+				[65519, 87071],
+				[87071, pack.length],
+			] as const) {
+				controller.enqueue(pack.subarray(from, to));
+			}
+			controller.close();
+		},
+	});
+	const prefix = pktLine("NAK\n");
+	expect(await bytesOf(sideBandStream(input, prefix))).toEqual(
+		concat(prefix, sideBandPackfile(pack)),
+	);
 });

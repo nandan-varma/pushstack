@@ -68,9 +68,8 @@ description: Tree primitives, the result-cache-keyed-by-head-sha commit log patt
 	`hooks.prefetch` if provided — unlike `getCommitLog`'s depth-gated
 	prefetch (below), a tree read has no shallow case to skip it for: it
 	always needs at least the head commit's tree object, and one more per
-	path segment on top of that. Wire pack prefetching (`GitFs.prefetchPacks`)
-	through `hooks.prefetch` so a cache-miss tree read doesn't fall through to
-	isomorphic-git probing indexed packs one at a time.
+	path segment on top of that. The hook is optional; the range-backed
+	repository adapter reads only the needed pack entries.
 </Callout>
 
 ## History: `getCommitLog`

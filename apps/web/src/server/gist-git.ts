@@ -6,6 +6,7 @@
  */
 import { getRepoCache, invalidateRepoCache } from "git-edge";
 import {
+	createPackedObjectsRepo,
 	createRefGitFs,
 	GitInvalidRequestError,
 	getObjectSizes,
@@ -35,7 +36,7 @@ import {
 	MAX_HISTORY_WALK,
 } from "#/lib/limits";
 import { invalidateResultCache, opsHooksWith } from "./git-cache";
-import { gitFs, prefetchGistPacks, registerGistGitdir } from "./git-fs";
+import { detectGistLooseObjects, gitFs, registerGistGitdir } from "./git-fs";
 import { gistRefStore, initGistRefState } from "./git-ref-store";
 import { withGistLock } from "./git-repo-lock";
 import { getGistGitStorageRoot } from "./git-storage-naming";
@@ -54,17 +55,19 @@ const GIST_COMMIT_MESSAGE = "";
 export function gistRepoFor(id: string): Repo {
 	const gitdir = registerGistGitdir(id);
 	const refStore = gistRefStore(id);
-	return {
+	return createPackedObjectsRepo({
 		fs: createRefGitFs(gitFs, gitdir, refStore),
 		gitdir,
 		cache: getRepoCache("gists", id),
 		refStore,
-	};
+	});
 }
 
 export function gistOpsHooks(id: string): OpsHooks {
-	return opsHooksWith(() => prefetchGistPacks(id));
+	return opsHooksWith(() => detectGistLooseObjects(id));
 }
+
+export { detectGistLooseObjects };
 
 export function initGistRepo(id: string): Promise<void> {
 	return initGistRefState(id, GIST_BRANCH);

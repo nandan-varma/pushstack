@@ -102,3 +102,67 @@ export function sideBandPackfile(
 export function sideBandProgress(text: string): Uint8Array<ArrayBuffer> {
 	return concat(...sideBand(2, new TextEncoder().encode(text)));
 }
+
+/**
+ * {@link sideBandPackfile} for a stream: `prefix` (the NAK/ACK line) first,
+ * then the pack re-cut into band-1 pkt-lines of at most 65515 bytes each, then
+ * a flush-pkt. Nothing is held beyond one output frame, so a pack of any size
+ * passes through in constant memory.
+ */
+export function sideBandStream(
+	pack: ReadableStream<Uint8Array<ArrayBuffer>>,
+	prefix: Uint8Array<ArrayBuffer>,
+): ReadableStream<Uint8Array<ArrayBuffer>> {
+	const reader = pack.getReader();
+	let sentPrefix = false;
+	let finished = false;
+	// Bytes carried over so every frame but the last is full.
+	let carry: Uint8Array = new Uint8Array(0);
+	return new ReadableStream<Uint8Array<ArrayBuffer>>({
+		async pull(controller) {
+			if (!sentPrefix) {
+				sentPrefix = true;
+				controller.enqueue(prefix);
+				return;
+			}
+			if (finished) return;
+			try {
+				for (;;) {
+					const { done, value } = await reader.read();
+					if (done) {
+						finished = true;
+						if (carry.length > 0) {
+							controller.enqueue(
+								pktLineBuffer(concat(new Uint8Array([1]), carry)),
+							);
+							carry = new Uint8Array(0);
+						}
+						controller.enqueue(FLUSH);
+						controller.close();
+						return;
+					}
+					const data = carry.length > 0 ? concat(carry, value) : value;
+					let offset = 0;
+					let emitted = false;
+					while (data.length - offset >= SIDE_BAND_MAX_CHUNK) {
+						controller.enqueue(
+							pktLineBuffer(
+								concat(
+									new Uint8Array([1]),
+									data.subarray(offset, offset + SIDE_BAND_MAX_CHUNK),
+								),
+							),
+						);
+						offset += SIDE_BAND_MAX_CHUNK;
+						emitted = true;
+					}
+					carry = data.slice(offset);
+					if (emitted) return;
+				}
+			} catch (error) {
+				controller.error(error);
+			}
+		},
+		cancel: (reason) => reader.cancel(reason),
+	});
+}

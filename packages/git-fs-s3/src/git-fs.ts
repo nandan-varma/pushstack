@@ -193,6 +193,19 @@ export function createGitFs(
 	}
 
 	const range = store.getRange?.bind(store);
+	const getStream = store.getStream?.bind(store);
+	const putStream = store.putStream?.bind(store);
+	const copy = store.copy?.bind(store);
+
+	function writeKey(filepath: string): string {
+		const path = normalizePath(filepath);
+		if (useLooseHints) {
+			const scope = looseScope(path);
+			// A racing read must not skip an object in the middle of arriving.
+			if (scope !== null) looseHints.set(scope, "present");
+		}
+		return toKey(path);
+	}
 
 	const promises: GitFsClient["promises"] = {
 		// Only defined when the backing store supports ranges, so a caller can
@@ -201,6 +214,27 @@ export function createGitFs(
 			? {
 					getRange: (filepath: string, start: number, end: number) =>
 						range(toKey(normalizePath(filepath)), start, end),
+				}
+			: {}),
+
+		...(getStream
+			? {
+					getStream: (
+						filepath: string,
+						range?: { start: number; end: number },
+					) => getStream(toKey(normalizePath(filepath)), range),
+				}
+			: {}),
+		...(putStream
+			? {
+					putStream: (filepath: string, body: ReadableStream<Uint8Array>) =>
+						putStream(writeKey(filepath), body),
+				}
+			: {}),
+		...(copy
+			? {
+					copy: (from: string, to: string) =>
+						copy(toKey(normalizePath(from)), writeKey(to)),
 				}
 			: {}),
 
@@ -213,15 +247,8 @@ export function createGitFs(
 		},
 
 		async writeFile(filepath, data, _opts) {
-			const path = normalizePath(filepath);
-			if (useLooseHints) {
-				const scope = looseScope(path);
-				// Flip before the write lands so a racing read can never
-				// short-circuit an object that is in the middle of arriving.
-				if (scope !== null) looseHints.set(scope, "present");
-			}
 			const bytes = typeof data === "string" ? textEncoder.encode(data) : data;
-			await store.put(toKey(path), bytes);
+			await store.put(writeKey(filepath), bytes);
 		},
 
 		async unlink(filepath) {

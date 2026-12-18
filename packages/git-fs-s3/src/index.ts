@@ -57,6 +57,23 @@ export {
 	READABLE_PACK_FILE_KINDS,
 } from "./pack-files.js";
 export {
+	IngestFormatError,
+	IngestLimitError,
+	type IngestLimits,
+} from "./pack-ingest.js";
+export {
+	CorruptPackError,
+	getPackReader,
+	MAX_OBJECT_BYTES,
+	ObjectTooLargeError,
+	type PackedObject,
+	type PackInfo,
+	PackReader,
+	type PackReaderOptions,
+	PackVanishedError,
+} from "./pack-reader.js";
+export { createPackedObjectsRepo } from "./packed-objects-fs.js";
+export {
 	copyPrefix,
 	deletePrefix,
 	movePrefix,

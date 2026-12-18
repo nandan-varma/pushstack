@@ -334,9 +334,11 @@ describe("storePack path normalization", () => {
 			]);
 			const stored = await storePack(repo, pack);
 			expect(stored.oids).toHaveLength(1);
-			expect(stored.index).toEqual(
-				await rawFs(repo).readFile(`${gitdir}/objects/pack/${stored.base}.idx`),
+			const index = await rawFs(repo).readFile(
+				`${gitdir}/objects/pack/${stored.base}.idx`,
 			);
+			expect(index).toBeInstanceOf(Uint8Array);
+			expect([...stored.index]).toEqual([...index]);
 		},
 	);
 });

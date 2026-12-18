@@ -35,7 +35,14 @@ description: Install git-fs-s3 and wire up your first R2/S3-backed or in-memory 
 	needs nothing extra.
 </Callout>
 
-## Quick start: Cloudflare R2 / AWS S3 / MinIO
+## Cloudflare Workers
+
+Use `createR2BindingStore(bucket)` from `git-fs-s3/r2` with your Worker’s R2
+binding. Pass that store to `createGitFs`, and use `createPackedObjectsRepo`
+for indexed, range-backed object reads. See the
+[production stack guide](/docs/libraries/git-fs-s3/guides/production-stack#range-backed-pack-reads).
+
+## Quick start: S3-compatible endpoint
 
 1. Create an `S3Client` and wrap it in `S3ObjectStore`.
 

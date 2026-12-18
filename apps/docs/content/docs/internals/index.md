@@ -29,28 +29,24 @@ Three kinds of request reach the app:
 
 ## Why isomorphic-git
 
-The target is one Cloudflare Worker: no bundled native binary, limited isolate
-memory and an ephemeral filesystem, so shelling out to `git` is not an option.
-isomorphic-git's `fs` plugin is what lets git objects be read *and written*
-straight in R2 without a working directory or local scratch copy. Server code
-uses Web APIs and `node:async_hooks`; until the staged storage migration
-lands it still talks to the R2 S3 API, and Postgres goes through `pg` over
-Hyperdrive.
+PushStack runs on one Cloudflare Worker with limited isolate memory and no
+persistent filesystem. isomorphic-git's `fs` plugin reads and writes Git
+objects through the R2 binding without a working directory or local scratch copy.
 
-## Two storage systems
+## Storage
 
-- **Postgres** — structured metadata (users, repositories, issues, pull
-  requests, comments, and the rest). Never git object data. See
+- **Neon Postgres** — application metadata (users, repositories, issues, pull
+  requests and comments), accessed via `pg` over Hyperdrive. See
   [database.md](/docs/internals/database).
-- **Cloudflare R2** — git objects and refs, addressed by the canonical key
-  scheme in `git-storage-naming.ts`. Nothing lives on one machine's disk, which
-  is what makes serverless deployment possible; writes happen under a per-repo
-  Postgres lease lock. Without R2 configured the same stack runs over an
-  in-memory store. See [git-storage.md](/docs/internals/git-storage).
+- **Cloudflare R2** — Git objects, packs and release assets, accessed through
+  `env.STORAGE` using the keys defined in `git-storage-naming.ts`.
+- **RepoStore** — a SQLite Durable Object per repository (shared with its wiki)
+  and per gist. It owns refs, HEAD, pack metadata and publish leases. See
+  [git-storage.md](/docs/internals/git-storage).
 
 ## Boundaries
 
-- `apps/web/src/server/` is server-only (R2 credentials, DB connection,
+- `apps/web/src/server/` is server-only (R2 binding, DB connection,
   `node:async_hooks`). Nothing outside it may import it; reach it through
   server functions or the git HTTP route.
 - Access decisions come only from `repo-access.ts`. Server functions and the

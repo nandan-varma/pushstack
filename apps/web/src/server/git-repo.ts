@@ -4,7 +4,7 @@
  * object storage behind `gitFs`; nothing touches local disk.
  */
 import { getRepoCache, invalidateRepoCache } from "git-edge";
-import { createRefGitFs } from "git-fs-s3";
+import { createPackedObjectsRepo, createRefGitFs } from "git-fs-s3";
 import {
 	type HttpHooks,
 	REPACK_PACK_COUNT_THRESHOLD,
@@ -50,9 +50,9 @@ function invalidateRepoCaches(ownerKey: string, repoName: string): void {
 
 /**
  * The `Repo` every git call for a repository uses: `gitFs`, the registered
- * gitdir, and the per-repo isomorphic-git cache (its parsed pack indexes —
- * without it every object read re-parses every `.idx`). Only call once the
- * repository's row is known to exist.
+ * gitdir, and the per-repo cache (parsed pack indexes: without it every object
+ * read re-parses every `.idx`). Packed objects are read by range, never by
+ * loading a pack. Only call once the repository's row is known to exist.
  */
 export function repoFor(
 	ownerKey: string,
@@ -61,12 +61,12 @@ export function repoFor(
 ): Repo {
 	const gitdir = registerRepoGitdir(ownerKey, repoName, kind);
 	const refStore = repoRefStore(ownerKey, repoName, kind);
-	return {
+	return createPackedObjectsRepo({
 		fs: createRefGitFs(gitFs, gitdir, refStore),
 		gitdir,
 		cache: getRepoCache(ownerKey, repoCacheKey(repoName, kind)),
 		refStore,
-	};
+	});
 }
 
 export async function initBareRepo(

@@ -104,14 +104,33 @@ describe("a failed post-write repack", () => {
 	} {
 		const fsp = gitFs.promises;
 		const writeFile = fsp.writeFile.bind(fsp);
+		const copy = fsp.copy?.bind(fsp);
+		if (!copy) throw new Error("the git store has no copy");
 		let count = 0;
-		const spy = vi.spyOn(fsp, "writeFile").mockImplementation((path, data) => {
-			if (path.endsWith(".pack") && ++count > after) {
-				return Promise.reject(new Error("storage write failed"));
-			}
-			return writeFile(path, data);
-		});
-		return { restore: () => spy.mockRestore(), packWrites: () => count };
+		const failing = () => ++count > after;
+		// A pack lands by writeFile (a small commit's) or by copy from the
+		// streamed temporary object (a repack's consolidated pack).
+		const writes = vi
+			.spyOn(fsp, "writeFile")
+			.mockImplementation((path, data) =>
+				path.endsWith(".pack") && failing()
+					? Promise.reject(new Error("storage write failed"))
+					: writeFile(path, data),
+			);
+		const copies = vi
+			.spyOn(fsp, "copy")
+			.mockImplementation((from, to) =>
+				to.endsWith(".pack") && failing()
+					? Promise.reject(new Error("storage write failed"))
+					: copy(from, to),
+			);
+		return {
+			restore: () => {
+				writes.mockRestore();
+				copies.mockRestore();
+			},
+			packWrites: () => count,
+		};
 	}
 
 	it("returns the commit that already landed and warns", async () => {

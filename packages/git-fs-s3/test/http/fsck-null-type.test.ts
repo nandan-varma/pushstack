@@ -32,18 +32,11 @@ const hex = (oid: string) =>
 	Uint8Array.from(oid.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
 
 describe("findInvalidTree with objects of unknown type", () => {
-	it.each([
-		{ inMemory: false, unknownTypes: true },
-		{ inMemory: false, unknownTypes: false },
-		{ inMemory: true, unknownTypes: false },
-	])(
-		"still checks trees (in-memory pack: $inMemory, unknown types: $unknownTypes)",
-		async ({ inMemory, unknownTypes }) => {
+	it.each([{ unknownTypes: true }, { unknownTypes: false }])(
+		"still checks stored pack trees (unknown types: $unknownTypes)",
+		async ({ unknownTypes }) => {
 			mode.unknownTypes = unknownTypes;
 			try {
-				// The objects are written to `source` and packed; `target` only has the
-				// pack when the test stores it there, so the in-memory variant can be
-				// answered solely from the incoming bytes.
 				const source = makeRepo();
 				const blob = await git.writeBlob({
 					...source,
@@ -73,17 +66,11 @@ describe("findInvalidTree with objects of unknown type", () => {
 				if (!packfile) throw new Error("missing test pack");
 
 				const target = makeRepo();
-				const stored = await storePack(
-					inMemory ? makeRepo() : target,
-					packfile,
+				await storePack(target, packfile);
+				expect(await findInvalidTree(target, [blob, good])).toBeNull();
+				expect(await findInvalidTree(target, [blob, good, bad])).toContain(
+					`object ${bad}: emptyName`,
 				);
-				const view = inMemory
-					? { base: stored.base, pack: packfile, index: stored.index }
-					: undefined;
-				expect(await findInvalidTree(target, [blob, good], view)).toBeNull();
-				expect(
-					await findInvalidTree(target, [blob, good, bad], view),
-				).toContain(`object ${bad}: emptyName`);
 			} finally {
 				mode.unknownTypes = false;
 			}
@@ -91,20 +78,25 @@ describe("findInvalidTree with objects of unknown type", () => {
 	);
 
 	it("stops scheduling reads once the first bad tree is found", async () => {
+		mode.unknownTypes = true;
 		const read = vi.spyOn(git, "readObject").mockResolvedValue({
 			type: "tree",
-			object: [{ path: "" }],
+			object: Uint8Array.from([
+				...new TextEncoder().encode("100644 \0"),
+				...hex("ab".repeat(20)),
+			]),
 			oid: "ab".repeat(20),
-			format: "parsed",
-		} as Awaited<ReturnType<typeof git.readObject>>);
+			format: "content",
+		});
 		try {
-			const oids = Array.from({ length: 40 }, (_, i) =>
+			const oids = Array.from({ length: 257 }, (_, i) =>
 				i.toString(16).padStart(40, "0"),
 			);
 			expect(await findInvalidTree(makeRepo(), oids)).toContain("emptyName");
-			expect(read.mock.calls.length).toBeLessThanOrEqual(16);
+			expect(read).toHaveBeenCalledTimes(256);
 		} finally {
 			read.mockRestore();
+			mode.unknownTypes = false;
 		}
 	});
 

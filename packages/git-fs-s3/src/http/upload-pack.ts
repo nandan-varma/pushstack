@@ -1,14 +1,23 @@
-import git from "isomorphic-git";
 import { concat } from "../edge-utils.js";
+import { parseCommitLinks } from "../object-parse.js";
 import { listPullHeadRefNames } from "../ops/branch.js";
 import type { Repo } from "../ops/types.js";
-import { packFileName, parsePackDirectory } from "../pack-files.js";
-import { readPackIndex } from "../pack-index.js";
+import { parsePackDirectory } from "../pack-files.js";
+import { getPackReader } from "../pack-reader.js";
+import { looseReader, MissingObjectError, streamPack } from "../pack-writer.js";
 import { listAllRefs } from "./info-refs.js";
-import { buildPackFromExistingPacks } from "./pack-reuse.js";
-import { parsePktLines, pktLine, sideBandPackfile } from "./pkt-line.js";
-import { collectCommitAncestry, collectReachableOids } from "./reachability.js";
-import { type GitHttpResult, type HttpHooks, rawFs, runStep } from "./types.js";
+import { parsePktLines, pktLine, sideBandStream } from "./pkt-line.js";
+import {
+	collectCommitAncestry,
+	collectReachableOids,
+	readGraphObjects,
+} from "./reachability.js";
+import {
+	type HttpHooks,
+	rawFs,
+	runStep,
+	type StreamedGitHttpResult,
+} from "./types.js";
 
 const ZERO_OID = "0".repeat(40);
 
@@ -21,20 +30,10 @@ export interface UploadPackOptions {
 	beforeWalk?: () => Promise<void>;
 }
 
-/**
- * `POST …/git-upload-pack` — serve a clone/fetch. Authorization is the
- * caller's job. Negotiation is client-driven (no multi_ack advertised):
- * "have" batches without "done" get a bare NAK; the final batch gets the
- * packfile, side-band-64k framed.
- *
- * Fast path: a fresh clone (no haves) of a repo consolidated down to a
- * single pack serves that pack's bytes directly — skipping the O(objects)
- * traversal + repack entirely.
- */
 const OID_RE = /^[0-9a-f]{40}$/;
 const LOOSE_FANOUT_RE = /^[0-9a-f]{2}$/;
 
-function result(body: Uint8Array<ArrayBuffer>): GitHttpResult {
+function result(body: StreamedGitHttpResult["body"]): StreamedGitHttpResult {
 	return {
 		status: 200,
 		headers: {
@@ -46,7 +45,7 @@ function result(body: Uint8Array<ArrayBuffer>): GitHttpResult {
 }
 
 /** A protocol-level error the client prints ("ERR …"), not an HTTP failure. */
-function errorResult(message: string): GitHttpResult {
+function errorResult(message: string): StreamedGitHttpResult {
 	return result(pktLine(`ERR ${message}\n`));
 }
 
@@ -92,10 +91,10 @@ export function parseUploadPackRequest(body: Uint8Array): {
 }
 
 /**
- * The single pack a fresh clone can be served verbatim, or null. Only safe
- * when nothing lives outside it (no loose objects, exactly one pack) and it
- * holds every wanted object — a repo with commits written as loose objects
- * after its last repack would otherwise clone incomplete.
+ * The pack a fresh clone can be served verbatim, or null. Only safe when
+ * nothing lives outside it (no loose objects, exactly one pack) and it holds
+ * every wanted object — a repo with commits written as loose objects after
+ * its last repack would otherwise clone incomplete.
  *
  * It must also hold nothing a clone may not have. A pack's contents are not
  * limited to what the refs reach: a repack keeps every pull request head, and
@@ -106,7 +105,7 @@ async function servableSinglePack(
 	repo: Repo,
 	wants: readonly string[],
 	hooks?: HttpHooks,
-): Promise<Uint8Array | null> {
+): Promise<string | null> {
 	const fsp = rawFs(repo);
 	const objectsDir = `${repo.gitdir}/objects`;
 	const [objectEntries, packEntries] = await runStep(
@@ -121,26 +120,69 @@ async function servableSinglePack(
 	if (objectEntries.some((name) => LOOSE_FANOUT_RE.test(name))) return null;
 	const listed = parsePackDirectory(packEntries);
 	if (listed.some((file) => file.kind === "keep")) return null;
-	const packs = listed.filter((file) => file.kind === "pack");
-	const pack = packs[0];
-	if (packs.length !== 1 || pack === undefined) return null;
+	if (listed.filter((file) => file.kind === "pack").length !== 1) return null;
 	if ((await listPullHeadRefNames(repo)).length > 0) return null;
-	const [packData, idxData] = await runStep(
-		hooks,
-		"read consolidated pack (fast path)",
-		() =>
-			Promise.all([
-				fsp.readFile(`${objectsDir}/pack/${pack.name}`),
-				fsp.readFile(`${objectsDir}/pack/${packFileName(pack.base, "idx")}`),
-			]).catch(() => [null, null] as const),
+	const [pack] = await getPackReader(repo).packs();
+	if (!pack) return null;
+	const complete = (
+		await Promise.all(
+			wants.map(
+				async (oid) => (await getPackReader(repo).locate(oid)) !== null,
+			),
+		)
+	).every(Boolean);
+	return complete ? pack.key : null;
+}
+
+/** The pack body: a stored pack streamed as it is, side-band framed when asked for. */
+async function streamStoredPack(
+	repo: Repo,
+	packKey: string,
+	framed: boolean,
+	acknowledgement: Uint8Array<ArrayBuffer>,
+): Promise<StreamedGitHttpResult | null> {
+	const { getStream } = rawFs(repo);
+	if (!getStream) return null;
+	const body = await getStream.call(rawFs(repo), packKey);
+	if (!body) return null;
+	return result(
+		sideBandOrRaw(
+			acknowledgement,
+			body as ReadableStream<Uint8Array<ArrayBuffer>>,
+			framed,
+		),
 	);
-	if (!(packData instanceof Uint8Array) || !(idxData instanceof Uint8Array)) {
-		return null;
-	}
-	const indexed = readPackIndex(idxData);
-	if (!indexed) return null;
-	const oids = new Set(indexed.map((entry) => entry.oid));
-	return wants.every((oid) => oids.has(oid)) ? packData : null;
+}
+
+function sideBandOrRaw(
+	acknowledgement: Uint8Array<ArrayBuffer>,
+	pack: ReadableStream<Uint8Array<ArrayBuffer>>,
+	framed: boolean,
+): ReadableStream<Uint8Array<ArrayBuffer>> {
+	return framed
+		? sideBandStream(pack, acknowledgement)
+		: prefixed(acknowledgement, pack);
+}
+
+function prefixed(
+	prefix: Uint8Array<ArrayBuffer>,
+	rest: ReadableStream<Uint8Array<ArrayBuffer>>,
+): ReadableStream<Uint8Array<ArrayBuffer>> {
+	const reader = rest.getReader();
+	let sent = false;
+	return new ReadableStream({
+		async pull(controller) {
+			if (!sent) {
+				sent = true;
+				controller.enqueue(prefix);
+				return;
+			}
+			const { done, value } = await reader.read();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		cancel: (reason) => reader.cancel(reason),
+	});
 }
 
 /**
@@ -157,25 +199,26 @@ async function servableSinglePack(
  * of the boundary commits (the haves the new history builds on) — not every
  * tree the client already has.
  *
- * Fast path: a fresh clone (no haves) of a repo consolidated down to a
- * single pack, with no loose objects, serves that pack's bytes directly —
- * skipping the O(objects) traversal + repack entirely.
+ * The pack is a stream, never held whole. Fast path: a fresh clone (no
+ * haves) of a repo consolidated down to a single pack, with no loose
+ * objects, streams that pack's bytes from storage — skipping the O(objects)
+ * traversal entirely. Otherwise the wanted objects' stored entries are
+ * copied, in order, into a new pack as it is read.
  */
 export async function handleUploadPack(
 	repo: Repo,
 	body: Uint8Array,
 	options?: UploadPackOptions,
 	hooks?: HttpHooks,
-): Promise<GitHttpResult> {
+): Promise<StreamedGitHttpResult> {
 	const request = parseUploadPackRequest(body);
 	if (request.invalid) {
 		return errorResult("upload-pack: protocol error, malformed object id");
 	}
 	const { wants, haves, done, capabilities } = request;
-	const frame = (pack: Uint8Array) =>
-		capabilities.includes("side-band-64k") || capabilities.includes("side-band")
-			? sideBandPackfile(pack)
-			: concat(pack);
+	const framed =
+		capabilities.includes("side-band-64k") ||
+		capabilities.includes("side-band");
 
 	if (wants.length === 0 || (haves.length > 0 && !done)) {
 		return result(concat(pktLine("NAK\n")));
@@ -197,14 +240,23 @@ export async function handleUploadPack(
 	}
 
 	if (haves.length === 0) {
-		const pack = await servableSinglePack(repo, wants, hooks);
-		if (pack) return result(concat(pktLine("NAK\n"), frame(pack)));
+		const packKey = await servableSinglePack(repo, wants, hooks);
+		if (packKey) {
+			const streamed = await streamStoredPack(
+				repo,
+				packKey,
+				framed,
+				pktLine("NAK\n"),
+			);
+			if (streamed) return streamed;
+		}
 	}
 
 	if (options?.beforeWalk) {
 		await runStep(hooks, "beforeWalk", options.beforeWalk);
 	}
 
+	const reader = getPackReader(repo);
 	let haveSet: Set<string> | undefined;
 	// Without multi_ack, the reply to the final batch is "ACK <oid>" for a
 	// common commit, or "NAK" when there is none — a NAK makes git print
@@ -226,11 +278,11 @@ export async function handleUploadPack(
 				wants,
 				clientCommits,
 			);
-			const boundaryTrees = await Promise.all(
-				[...boundary].map(async (oid) => {
-					const { commit } = await git.readCommit({ ...repo, oid });
-					return commit.tree;
-				}),
+			const boundaryCommits = await readGraphObjects(repo, reader, [
+				...boundary,
+			]);
+			const boundaryTrees = [...boundaryCommits.values()].map(
+				(commit) => parseCommitLinks(commit.content).tree,
 			);
 			const { oids: boundaryObjects } = await collectReachableOids(
 				repo,
@@ -257,23 +309,19 @@ export async function handleUploadPack(
 	// Boundary oids are recorded as seen by the walk; drop them from the pack.
 	const oids = haveSet ? wantOids.filter((oid) => !haveSet.has(oid)) : wantOids;
 
-	// Copy stored (already compressed, possibly deltified) entries when every
-	// object is packed; build from scratch only when some aren't.
-	// Delta bases must be ones the request is entitled to (see the function).
-	const reused = await runStep(
-		hooks,
-		`reuse pack entries (${oids.length} oids)`,
-		() => buildPackFromExistingPacks(repo, oids, undefined, new Set(wantOids)),
-	);
-	const packBytes =
-		reused ??
-		(await runStep(hooks, `packObjects (${oids.length} oids)`, async () => {
-			const { packfile } = await git.packObjects({ ...repo, oids });
-			return packfile instanceof Uint8Array
-				? packfile
-				: new Uint8Array(packfile ?? []);
-		}));
-
-	const ack = commonHave ? `ACK ${commonHave}\n` : "NAK\n";
-	return result(concat(pktLine(ack), frame(packBytes)));
+	let packStream: ReadableStream<Uint8Array<ArrayBuffer>>;
+	try {
+		({ stream: packStream } = await runStep(
+			hooks,
+			`stream pack (${oids.length} oids)`,
+			() => streamPack(reader, oids, { readLoose: looseReader(repo) }),
+		));
+	} catch (error) {
+		if (error instanceof MissingObjectError) {
+			return errorResult("upload-pack: repository is missing objects");
+		}
+		throw error;
+	}
+	const ack = pktLine(commonHave ? `ACK ${commonHave}\n` : "NAK\n");
+	return result(sideBandOrRaw(ack, packStream, framed));
 }

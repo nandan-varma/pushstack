@@ -5,9 +5,8 @@ description: How to compose caching, retry, and the git-aware fs layer for a rea
 
 
 A single R2/S3 read is cheap. A repo page that renders a file tree, a commit
-log, and a diff is not — it can mean hundreds of object reads. This guide is
-the stack a production git-hosting service actually runs, in the order it
-actually runs in, with the reasoning for each layer.
+log, and a diff is not — it can mean hundreds of object reads. This guide shows how to compose the storage layers. The S3 example is for
+basic filesystem access; use a streaming-capable store for smart HTTP.
 
 ## The full stack
 
@@ -106,16 +105,13 @@ fs.registerGitdir(gitdir, { absentFiles: ['packed-refs', 'shallow'] });
 `refs/heads/packed-refs` is unaffected. `invalidate(prefix)` forgets
 registrations under the prefix (e.g. when a repository is deleted).
 
-## Pack prefetching
+## Range-backed pack reads
 
-Before a full-history walk (a commit log, a reachability traversal), warm
-every `.pack`/`.idx` file in parallel (`.bitmap`/`.rev` are skipped —
-isomorphic-git never reads them) instead of paying one round trip per pack as the
-walk discovers each one sequentially:
-
-```typescript
-await fs.prefetchPacks(gitdir);
-```
+Wrap the repo with `createPackedObjectsRepo` and use a store with range
+support. PushStack uses `createR2BindingStore` from `git-fs-s3/r2` for
+range reads and streaming writes against its Worker binding. It does not
+call `GitFs.prefetchPacks`; that optional method reads whole packs and
+indexes to warm a cache.
 
 ## Invalidation
 

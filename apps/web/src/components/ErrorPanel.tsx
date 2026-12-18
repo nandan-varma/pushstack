@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 /**
  * The shared failure surface for route error components. Raw driver/storage
- * errors (an S3 XML body, a database message) are useful for a developer but
+ * errors (an R2 binding error, a database message) are useful for a developer but
  * noise for everyone else, so the page leads with a plain-language title and
  * folds the original message into a disclosure.
  */

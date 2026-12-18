@@ -24,8 +24,8 @@
 		"types": "cf workers types",
 		"typecheck": "cf workers types && tsc --noEmit",
 		"graphql:codegen": "tsx scripts/graphql-codegen.ts",
-		"db:push": "tsx scripts/db-push.ts",
-		"db:pull": "drizzle-kit pull",
+		"db:generate": "drizzle-kit generate",
+		"db:migrate": "drizzle-kit migrate",
 		"db:studio": "drizzle-kit studio",
 		"clean": "rm -rf .output .cloudflare/output .vinxi dist node_modules/.cache",
 		"lint": "biome check ."

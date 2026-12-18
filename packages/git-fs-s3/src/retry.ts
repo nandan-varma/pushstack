@@ -180,6 +180,9 @@ export function createRetryStore(
 	// invisible, because callers that want it report "unknown" rather than
 	// failing. `object-size.test.ts` asserts it survives the whole stack.
 	const range = store.getRange?.bind(store);
+	const getStream = store.getStream?.bind(store);
+	const putStream = store.putStream?.bind(store);
+	const copy = store.copy?.bind(store);
 
 	return {
 		get: (key) => run("get", key, () => store.get(key)),
@@ -188,6 +191,24 @@ export function createRetryStore(
 		head: (key) => run("head", key, () => store.head(key)),
 		list: (prefix, listOptions) =>
 			run("list", prefix, () => store.list(prefix, listOptions)),
+		...(getStream
+			? {
+					getStream: (key: string, range?: { start: number; end: number }) =>
+						run("getStream", key, () => getStream(key, range)),
+				}
+			: {}),
+		...(putStream
+			? {
+					putStream: (key: string, body: ReadableStream<Uint8Array>) =>
+						guarded(() => putStream(key, body)),
+				}
+			: {}),
+		...(copy
+			? {
+					copy: (from: string, to: string) =>
+						run("copy", to, () => copy(from, to)),
+				}
+			: {}),
 		...(range
 			? {
 					getRange: (key: string, start: number, end: number) =>

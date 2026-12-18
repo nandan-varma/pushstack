@@ -1,7 +1,7 @@
 /**
  * The isomorphic-git filesystem every repository and gist lives behind,
- * composed from git-fs-s3, network-outward: R2 store (src/lib/r2.ts;
- * in-memory without R2 env) → retry + circuit breaker → perf instrumentation
+ * composed from git-fs-s3, network-outward: R2 binding store → retry + circuit
+ * breaker → perf instrumentation
  * → LRU cache (coalescing, miss/list caching) → git-aware fs (loose-object
  * hints, registered gitdirs). Gitdirs are full storage roots
  * (`repos/{ownerKey}/{repoName}/git`, `gists/{id}/git`), so fs paths map 1:1
@@ -45,38 +45,31 @@ import {
 } from "./perf-log";
 
 /**
- * A store that can serve byte ranges. Both backends this app builds implement
- * `getRange` — the R2 store with S3's `Range` header, `MemoryObjectStore`
- * directly — and requiring it here is deliberate: the alternative is a wrapper
- * that silently drops the method, which does not fail loudly, it makes
- * `getObjectSize` answer "unknown" so every size gate quietly reads the whole
- * object instead of refusing it. A future backend without ranges should be a
- * type error, not a silent regression.
+ * Require range reads on every backend and wrapper: without them,
+ * `getObjectSize` would return "unknown" and size gates could read whole
+ * objects. The R2 store reads ranges through the bucket binding.
  */
 type RangeCapableStore = ObjectStore & {
 	getRange: NonNullable<ObjectStore["getRange"]>;
+	getStream: NonNullable<ObjectStore["getStream"]>;
+	putStream: NonNullable<ObjectStore["putStream"]>;
+	copy: NonNullable<ObjectStore["copy"]>;
 };
 
-// Without R2 env, repositories live on disk under PUSHSTACK_LOCAL_DIR
-// (`pnpm dev:local`) or, failing that (tests), in memory for the life of the
-// process; production refuses instead of silently losing pushes. Built on first use, never at import time.
-let backend: {
-	store: RangeCapableStore;
-	copy: ((from: string, to: string) => Promise<void>) | null;
-} | null = null;
+// `pnpm dev:local` stores bytes on disk under PUSHSTACK_LOCAL_DIR; tests can
+// use process memory. Production uses the STORAGE binding. The backend is
+// initialized on first use.
+let backend: { store: RangeCapableStore } | null = null;
 
-function getBackend(): {
-	store: RangeCapableStore;
-	copy: ((from: string, to: string) => Promise<void>) | null;
-} {
+function getBackend(): { store: RangeCapableStore } {
 	if (backend) return backend;
 	const storage = (env as { STORAGE?: R2BucketBinding }).STORAGE;
 	if (storage) {
 		const r2: R2BindingObjectStore = createR2BindingStore(storage);
-		backend = { store: r2, copy: (from, to) => r2.copy(from, to) };
+		backend = { store: r2 };
 	} else if (process.env.PUSHSTACK_LOCAL_DIR) {
 		const root = path.join(process.env.PUSHSTACK_LOCAL_DIR, "git");
-		backend = { store: new FileObjectStore(root), copy: null };
+		backend = { store: new FileObjectStore(root) };
 	} else if (process.env.NODE_ENV === "production") {
 		throw new Error(
 			"STORAGE R2 binding is not configured — refusing to serve repositories from memory in production",
@@ -86,7 +79,7 @@ function getBackend(): {
 			"git-fs",
 			"STORAGE R2 binding is not configured: repositories are kept in memory and vanish when this process exits",
 		);
-		backend = { store: new MemoryObjectStore(), copy: null };
+		backend = { store: new MemoryObjectStore() };
 	}
 	return backend;
 }
@@ -98,6 +91,9 @@ const lazyStore: RangeCapableStore = {
 	head: (key) => getBackend().store.head(key),
 	list: (prefix, options) => getBackend().store.list(prefix, options),
 	getRange: (key, start, end) => getBackend().store.getRange(key, start, end),
+	getStream: (key, range) => getBackend().store.getStream(key, range),
+	putStream: (key, body) => getBackend().store.putStream(key, body),
+	copy: (from, to) => getBackend().store.copy(from, to),
 };
 
 function withPerfLogging(store: ObjectStore): ObjectStore {
@@ -105,7 +101,31 @@ function withPerfLogging(store: ObjectStore): ObjectStore {
 	// would not fail — `getObjectSize` reports "unknown size" instead, so every
 	// size gate would quietly fall back to reading the whole object.
 	const range = store.getRange?.bind(store);
+	const getStream = store.getStream?.bind(store);
+	const putStream = store.putStream?.bind(store);
+	const copy = store.copy?.bind(store);
 	return {
+		...(getStream
+			? {
+					getStream: (
+						key: string,
+						streamRange?: { start: number; end: number },
+					) =>
+						perfR2(`R2 GET ${key} (stream)`, () => getStream(key, streamRange)),
+				}
+			: {}),
+		...(putStream
+			? {
+					putStream: (key: string, body: ReadableStream<Uint8Array>) =>
+						perfR2(`R2 PUT ${key} (stream)`, () => putStream(key, body)),
+				}
+			: {}),
+		...(copy
+			? {
+					copy: (from: string, to: string) =>
+						perfR2(`R2 COPY ${from}`, () => copy(from, to)),
+				}
+			: {}),
 		...(range
 			? {
 					getRange: (key: string, start: number, end: number) =>
@@ -172,14 +192,6 @@ export function detectLooseObjectsHint(
 	);
 }
 
-export function prefetchAllPacks(
-	ownerKey: string,
-	repoName: string,
-	kind: RepoKind = "repo",
-): Promise<void> {
-	return gitFs.prefetchPacks(getRepoGitStorageRoot(ownerKey, repoName, kind));
-}
-
 /** A gist's gitdir; see {@link registerRepoGitdir} for why it is registered. */
 export function registerGistGitdir(id: string): string {
 	const gitdir = getGistGitStorageRoot(id);
@@ -196,8 +208,8 @@ export async function gistStorageExists(id: string): Promise<boolean> {
 	return (await gistRefStore(id).snapshot()).initialized;
 }
 
-export function prefetchGistPacks(id: string): Promise<void> {
-	return gitFs.prefetchPacks(getGistGitStorageRoot(id));
+export function detectGistLooseObjects(id: string): Promise<void> {
+	return gitFs.detectLooseObjects(getGistGitStorageRoot(id));
 }
 
 /**
@@ -245,18 +257,14 @@ export async function deleteRepoStorage(
 	invalidateRepoGitStorage(ownerKey, repoName);
 }
 
-/**
- * Server-side copy (R2 `CopyObject`) for storage that moves between keys, or
- * undefined where there is no R2 and the library's read-and-write copy applies.
- */
-function serverSideCopy():
-	| ((from: string, to: string) => Promise<void>)
-	| undefined {
-	const { copy } = getBackend();
-	return copy
-		? (from: string, to: string) =>
-				perfR2(`R2 COPY ${from}`, () => copy(from, to))
-		: undefined;
+/** The Worker streams object copies through the R2 binding. */
+function serverSideCopy(): (from: string, to: string) => Promise<void> {
+	return (from, to) => storeCopy(from, to);
+}
+
+function storeCopy(from: string, to: string): Promise<void> {
+	if (!networkStore.copy) throw new Error("The git store cannot copy");
+	return networkStore.copy(from, to);
 }
 
 /**
@@ -309,9 +317,8 @@ export async function forkGistGitStorage(
 }
 
 /**
- * Move a repo's storage to a new name: copy everything (server-side on R2),
- * then delete the old keys only once every copy succeeded — a failed copy
- * leaves the old storage untouched. Callers hold the repo lock.
+ * Move a repo's storage to a new name: finish all copies for a prefix before
+ * deleting its source keys. Callers hold the repo lock.
  */
 export async function moveRepoStorage(
 	ownerKey: string,
@@ -382,14 +389,7 @@ export const releaseAssetStorage = {
 	put: (key: string, data: Uint8Array) => networkStore.put(key, data),
 	delete: (key: string) => networkStore.delete(key),
 	head: (key: string) => networkStore.head(key),
-	/** Server-side on R2; read-and-write elsewhere (dev and tests only). */
-	copy: async (from: string, to: string) => {
-		const { copy } = getBackend();
-		if (copy) return perfR2(`R2 COPY ${from}`, () => copy(from, to));
-		const data = await networkStore.get(from);
-		if (!data) throw new Error(`Cannot copy missing object ${from}`);
-		await networkStore.put(to, data);
-	},
+	copy: storeCopy,
 	getRange: (key: string, start: number, end: number) =>
 		networkStore.getRange?.(key, start, end) ?? Promise.resolve(null),
 };

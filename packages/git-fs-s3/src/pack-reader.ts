@@ -1,0 +1,612 @@
+/**
+ * Reading objects out of packs by range, so a repository is never loaded into
+ * memory whole.
+ *
+ * A pack is addressed through its `.idx` (a few hundred KiB even at the object
+ * cap): the index gives an object's offset, the next offset in the pack gives
+ * the end of its entry, and one range read returns exactly that entry. Deltas
+ * are resolved by following their bases the same way. Only the objects asked
+ * for, and the bases they need, ever leave the store.
+ *
+ * Edge-compatible: Web Streams, `DecompressionStream` and `Uint8Array` only.
+ */
+import { concat, inflatePrefix, toHex } from "./edge-utils.js";
+import { rawFs } from "./http/types.js";
+import type { Repo } from "./ops/types.js";
+import {
+	OBJ_BLOB,
+	OBJ_COMMIT,
+	OBJ_OFS_DELTA,
+	OBJ_REF_DELTA,
+	OBJ_TAG,
+	OBJ_TREE,
+	OID_BYTES,
+	readEntryHeader,
+	readOfsDeltaOffset,
+} from "./pack-entry.js";
+import { packFileName, parsePackDirectory } from "./pack-files.js";
+import { findPackIndexOffset } from "./pack-index.js";
+
+export type GitObjectType = "commit" | "tree" | "blob" | "tag";
+
+export interface PackedObject {
+	type: GitObjectType;
+	content: Uint8Array<ArrayBuffer>;
+}
+
+/** A single object, or the objects it was stored against, exceeds the size cap. */
+export class ObjectTooLargeError extends Error {
+	constructor(
+		readonly oid: string | null,
+		readonly size: number,
+		readonly limit: number,
+	) {
+		super(
+			`object${oid ? ` ${oid}` : ""} is ${size} bytes, over the ${limit} byte limit`,
+		);
+		this.name = "ObjectTooLargeError";
+	}
+}
+
+/** The pack bytes were not what the index promised. */
+export class CorruptPackError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "CorruptPackError";
+	}
+}
+
+/** A pack named by the listing is gone: a repack removed it mid-read. */
+export class PackVanishedError extends Error {
+	constructor(readonly packKey: string) {
+		super(`pack ${packKey} is no longer stored`);
+		this.name = "PackVanishedError";
+	}
+}
+
+/** The largest object any read, push or fork accepts: 32 MiB. */
+export const MAX_OBJECT_BYTES = 32 * 1024 * 1024;
+
+/** Deepest delta chain followed to a base; git's own default is 50. */
+const MAX_DELTA_DEPTH = 64;
+/** Gap between two entries that one batched read still spans. */
+const BATCH_GAP_BYTES = 64 * 1024;
+/** The most one batched read fetches. */
+const BATCH_SPAN_BYTES = 4 * 1024 * 1024;
+/** Range reads one batch keeps in flight at once. */
+const BATCH_IN_FLIGHT = 8;
+/** Resolved objects kept for delta bases and repeated reads (per repository). */
+const RESOLVED_CACHE_BYTES = 8 * 1024 * 1024;
+/** Only objects up to this size are worth keeping resolved. */
+const RESOLVED_CACHE_ENTRY_BYTES = 512 * 1024;
+const PACK_TRAILER_BYTES = 20;
+
+const TYPE_BY_BITS: Readonly<Record<number, GitObjectType>> = {
+	[OBJ_COMMIT]: "commit",
+	[OBJ_TREE]: "tree",
+	[OBJ_BLOB]: "blob",
+	[OBJ_TAG]: "tag",
+};
+
+export interface PackInfo {
+	readonly base: string;
+	readonly key: string;
+	readonly size: number;
+	readonly idx: Uint8Array;
+	/** Entry offsets, ascending: an entry ends where the next one starts. */
+	readonly offsets: Float64Array;
+	readonly count: number;
+}
+
+/** Everything `PackReader`s of one repository share across requests. */
+interface SharedPackState {
+	packs: Map<string, PackInfo>;
+	resolved: Map<string, PackedObject>;
+	resolvedBytes: number;
+}
+
+const SHARED = Symbol.for("git-fs-s3.pack-reader");
+
+function sharedState(repo: Repo): SharedPackState {
+	const holder = repo.cache as { [SHARED]?: SharedPackState } | undefined;
+	const existing = holder?.[SHARED];
+	if (existing) return existing;
+	const created: SharedPackState = {
+		packs: new Map(),
+		resolved: new Map(),
+		resolvedBytes: 0,
+	};
+	if (holder) holder[SHARED] = created;
+	return created;
+}
+
+/** The `.idx` fanout's last slot is the object count; offsets follow the names and CRCs. */
+function offsetTable(idx: Uint8Array): {
+	count: number;
+	offsets: Float64Array;
+} {
+	const view = new DataView(idx.buffer, idx.byteOffset, idx.byteLength);
+	const namesStart = 8 + 256 * 4;
+	if (
+		idx.byteLength < namesStart ||
+		view.getUint32(0) !== 0xff744f63 ||
+		view.getUint32(4) !== 2
+	) {
+		throw new CorruptPackError("unsupported pack index format");
+	}
+	const count = view.getUint32(namesStart - 4);
+	const offsetsStart = namesStart + count * OID_BYTES + count * 4;
+	if (idx.byteLength < offsetsStart + count * 4) {
+		throw new CorruptPackError("truncated pack index");
+	}
+	const offsets = new Float64Array(count);
+	for (let i = 0; i < count; i++) {
+		const offset = view.getUint32(offsetsStart + i * 4);
+		if (offset & 0x80000000) {
+			throw new CorruptPackError("pack index with 64-bit offsets");
+		}
+		offsets[i] = offset;
+	}
+	offsets.sort();
+	return { count, offsets };
+}
+
+/** First index in `sorted` whose value is greater than `value`. */
+function upperBound(sorted: Float64Array, value: number): number {
+	let lo = 0;
+	let hi = sorted.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if ((sorted[mid] as number) <= value) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo;
+}
+
+/** Where the entry at `offset` ends: the next entry's start, or the trailer. */
+export function entryEnd(pack: PackInfo, offset: number): number {
+	const next = upperBound(pack.offsets, offset);
+	return next < pack.offsets.length
+		? (pack.offsets[next] as number)
+		: pack.size - PACK_TRAILER_BYTES;
+}
+
+/** Apply a git delta (`gitformat-pack(5)`) to `base`. */
+export function applyDelta(
+	base: Uint8Array,
+	delta: Uint8Array,
+): Uint8Array<ArrayBuffer> {
+	let pos = 0;
+	const varint = (): number => {
+		let value = 0;
+		let shift = 0;
+		for (;;) {
+			const byte = delta[pos++];
+			if (byte === undefined) throw new CorruptPackError("truncated delta");
+			value += (byte & 0x7f) * 2 ** shift;
+			shift += 7;
+			if (!(byte & 0x80)) return value;
+			if (shift > 35) throw new CorruptPackError("oversized delta header");
+		}
+	};
+	const baseSize = varint();
+	if (baseSize !== base.length) {
+		throw new CorruptPackError(
+			`delta expects a ${baseSize} byte base, got ${base.length}`,
+		);
+	}
+	const resultSize = varint();
+	if (resultSize > MAX_OBJECT_BYTES) {
+		throw new ObjectTooLargeError(null, resultSize, MAX_OBJECT_BYTES);
+	}
+	const out = new Uint8Array(resultSize);
+	let written = 0;
+	while (pos < delta.length) {
+		const command = delta[pos++] as number;
+		if (command & 0x80) {
+			let offset = 0;
+			let size = 0;
+			for (let bit = 0; bit < 4; bit++) {
+				if (command & (1 << bit)) {
+					offset += (delta[pos++] as number) * 2 ** (8 * bit);
+				}
+			}
+			for (let bit = 0; bit < 3; bit++) {
+				if (command & (0x10 << bit)) {
+					size += (delta[pos++] as number) * 2 ** (8 * bit);
+				}
+			}
+			if (size === 0) size = 0x10000;
+			if (offset + size > base.length || written + size > resultSize) {
+				throw new CorruptPackError("delta copy out of range");
+			}
+			out.set(base.subarray(offset, offset + size), written);
+			written += size;
+		} else if (command !== 0) {
+			if (pos + command > delta.length || written + command > resultSize) {
+				throw new CorruptPackError("delta insert out of range");
+			}
+			out.set(delta.subarray(pos, pos + command), written);
+			pos += command;
+			written += command;
+		} else {
+			throw new CorruptPackError("delta with a reserved command");
+		}
+	}
+	if (written !== resultSize) {
+		throw new CorruptPackError("delta result has the wrong size");
+	}
+	return out;
+}
+
+type RangeRead = (
+	key: string,
+	start: number,
+	end: number,
+) => Promise<Uint8Array | null>;
+
+interface Located {
+	pack: PackInfo;
+	offset: number;
+}
+
+export interface PackReaderOptions {
+	maxObjectBytes?: number;
+}
+
+/**
+ * Reads objects from one repository's packs. Cheap to create: the parsed
+ * indexes live in the repository's `cache` object, so only the directory
+ * listing is repeated per reader.
+ */
+export class PackReader {
+	private readonly shared: SharedPackState;
+	private readonly read: RangeRead;
+	private readonly maxObjectBytes: number;
+	private listing: Promise<PackInfo[]> | null = null;
+	private windows = new Map<
+		string,
+		Array<{ start: number; bytes: Uint8Array }>
+	>();
+
+	constructor(
+		private readonly repo: Repo,
+		options: PackReaderOptions = {},
+	) {
+		this.shared = sharedState(repo);
+		this.maxObjectBytes = options.maxObjectBytes ?? MAX_OBJECT_BYTES;
+		const promises = rawFs(repo) as unknown as { getRange?: RangeRead };
+		if (!promises.getRange) {
+			throw new TypeError(
+				"Reading packs by range needs a store with range reads (`getRange`)",
+			);
+		}
+		this.read = promises.getRange.bind(promises);
+	}
+
+	get packDir(): string {
+		return `${this.repo.gitdir}/objects/pack`;
+	}
+
+	/** List the packs now, replacing the listing this reader remembered. */
+	refresh(): Promise<PackInfo[]> {
+		this.listing = this.list();
+		return this.listing;
+	}
+
+	packs(): Promise<PackInfo[]> {
+		if (!this.listing) this.listing = this.list();
+		return this.listing;
+	}
+
+	private async list(): Promise<PackInfo[]> {
+		const fsp = rawFs(this.repo);
+		const entries = await fsp.readdir(this.packDir).catch((error: unknown) => {
+			if ((error as { code?: string } | null)?.code === "ENOENT") return [];
+			throw error;
+		});
+		const files = parsePackDirectory(entries);
+		const packBases = new Set(
+			files.filter((file) => file.kind === "pack").map((file) => file.base),
+		);
+		const bases = files
+			.filter((file) => file.kind === "idx" && packBases.has(file.base))
+			.map((file) => file.base);
+		const live = new Set(bases);
+		for (const known of this.shared.packs.keys()) {
+			if (!live.has(known)) this.shared.packs.delete(known);
+		}
+		return Promise.all(
+			bases.map(async (base) => {
+				const cached = this.shared.packs.get(base);
+				if (cached) return cached;
+				const key = `${this.packDir}/${packFileName(base, "pack")}`;
+				const [idx, stat] = await Promise.all([
+					fsp.readFile(`${this.packDir}/${packFileName(base, "idx")}`),
+					fsp.stat(key),
+				]);
+				if (typeof idx === "string") {
+					throw new CorruptPackError("pack index read as text");
+				}
+				const { count, offsets } = offsetTable(idx);
+				const info: PackInfo = {
+					base,
+					key,
+					size: (stat as { size: number }).size,
+					idx,
+					offsets,
+					count,
+				};
+				this.shared.packs.set(base, info);
+				return info;
+			}),
+		);
+	}
+
+	/** The pack and offset holding `oid`, or null. */
+	async locate(oid: string): Promise<Located | null> {
+		for (const pack of await this.packs()) {
+			const offset = findPackIndexOffset(pack.idx, oid);
+			if (offset !== null) return { pack, offset };
+		}
+		return null;
+	}
+
+	async has(oid: string): Promise<boolean> {
+		return (await this.locate(oid)) !== null;
+	}
+
+	/** Every oid with the given hex prefix (for short-id expansion). */
+	async oidsWithPrefix(prefix: string): Promise<string[]> {
+		const found: string[] = [];
+		const first = Number.parseInt(prefix.slice(0, 2), 16);
+		if (Number.isNaN(first)) return found;
+		for (const pack of await this.packs()) {
+			const view = new DataView(
+				pack.idx.buffer,
+				pack.idx.byteOffset,
+				pack.idx.byteLength,
+			);
+			const namesStart = 8 + 256 * 4;
+			const lo = first === 0 ? 0 : view.getUint32(8 + (first - 1) * 4);
+			const hi = view.getUint32(8 + first * 4);
+			for (let i = lo; i < hi; i++) {
+				const at = namesStart + i * OID_BYTES;
+				const oid = toHex(pack.idx.subarray(at, at + OID_BYTES));
+				if (oid.startsWith(prefix)) found.push(oid);
+			}
+		}
+		return found;
+	}
+
+	/** The object `oid`, or null when no pack holds it. */
+	async readObject(oid: string): Promise<PackedObject | null> {
+		const located = await this.locate(oid);
+		if (!located) return null;
+		return this.readAt(located.pack, located.offset, 0, oid);
+	}
+
+	/**
+	 * Many objects at once. Entries near each other in a pack share one range
+	 * read, so a tree's worth of lookups costs a handful of requests, not one
+	 * each. Absent oids are missing from the result.
+	 */
+	async readObjects(
+		oids: readonly string[],
+	): Promise<Map<string, PackedObject>> {
+		const found = new Map<string, PackedObject>();
+		const targets: Array<{ oid: string; located: Located }> = [];
+		for (const oid of oids) {
+			const located = await this.locate(oid);
+			if (located) targets.push({ oid, located });
+		}
+		await this.prefetch(targets.map((target) => target.located));
+		try {
+			for (let i = 0; i < targets.length; i += 64) {
+				await Promise.all(
+					targets.slice(i, i + 64).map(async ({ oid, located }) => {
+						found.set(
+							oid,
+							await this.readAt(located.pack, located.offset, 0, oid),
+						);
+					}),
+				);
+			}
+		} finally {
+			this.windows.clear();
+		}
+		return found;
+	}
+
+	/** Fetch spans covering `targets` so the reads that follow hit memory. */
+	private async prefetch(targets: readonly Located[]): Promise<void> {
+		const byPack = new Map<PackInfo, number[]>();
+		for (const { pack, offset } of targets) {
+			const list = byPack.get(pack) ?? [];
+			list.push(offset);
+			byPack.set(pack, list);
+		}
+		const tasks: Array<() => Promise<void>> = [];
+		for (const [pack, offsets] of byPack) {
+			offsets.sort((a, b) => a - b);
+			let spanStart = -1;
+			let spanEnd = -1;
+			const flush = () => {
+				if (spanStart < 0) return;
+				const start = spanStart;
+				const end = spanEnd;
+				tasks.push(async () => {
+					const bytes = await this.read(pack.key, start, end - 1);
+					if (!bytes) throw new PackVanishedError(pack.key);
+					const list = this.windows.get(pack.key) ?? [];
+					list.push({ start, bytes });
+					this.windows.set(pack.key, list);
+				});
+			};
+			for (const offset of offsets) {
+				const end = entryEnd(pack, offset);
+				if (
+					spanStart >= 0 &&
+					offset - spanEnd <= BATCH_GAP_BYTES &&
+					end - spanStart <= BATCH_SPAN_BYTES
+				) {
+					spanEnd = Math.max(spanEnd, end);
+				} else {
+					flush();
+					spanStart = offset;
+					spanEnd = end;
+				}
+			}
+			flush();
+		}
+		let next = 0;
+		const worker = async () => {
+			while (next < tasks.length) {
+				const task = tasks[next++];
+				if (task) await task();
+			}
+		};
+		await Promise.all(
+			Array.from({ length: Math.min(BATCH_IN_FLIGHT, tasks.length) }, worker),
+		);
+	}
+
+	/** Bytes `start` (inclusive) to `end` (exclusive) of a pack. */
+	async readRange(
+		pack: PackInfo,
+		start: number,
+		end: number,
+	): Promise<Uint8Array> {
+		const bytes = await this.read(pack.key, start, end - 1);
+		if (!bytes) throw new PackVanishedError(pack.key);
+		return bytes;
+	}
+
+	private async entryBytes(
+		pack: PackInfo,
+		start: number,
+		end: number,
+	): Promise<Uint8Array> {
+		for (const window of this.windows.get(pack.key) ?? []) {
+			if (start >= window.start && end <= window.start + window.bytes.length) {
+				return window.bytes.subarray(start - window.start, end - window.start);
+			}
+		}
+		const bytes = await this.read(pack.key, start, end - 1);
+		if (!bytes) throw new PackVanishedError(pack.key);
+		return bytes;
+	}
+
+	private async readAt(
+		pack: PackInfo,
+		offset: number,
+		depth: number,
+		oid: string | null,
+	): Promise<PackedObject> {
+		if (depth > MAX_DELTA_DEPTH) {
+			throw new CorruptPackError("delta chain is too deep");
+		}
+		const key = `${pack.base}:${offset}`;
+		const hit = this.shared.resolved.get(key);
+		if (hit) return hit;
+
+		const end = entryEnd(pack, offset);
+		const bytes = await this.entryBytes(pack, offset, end);
+		const header = readEntryHeader(bytes, 0);
+		if (header.length > bytes.length) {
+			throw new CorruptPackError(
+				`truncated entry at ${offset} in ${pack.base}`,
+			);
+		}
+		if (header.size > this.maxObjectBytes) {
+			throw new ObjectTooLargeError(oid, header.size, this.maxObjectBytes);
+		}
+		let bodyStart = header.length;
+		let resolved: PackedObject;
+		if (header.type === OBJ_OFS_DELTA || header.type === OBJ_REF_DELTA) {
+			let base: PackedObject;
+			if (header.type === OBJ_OFS_DELTA) {
+				const ofs = readOfsDeltaOffset(bytes, bodyStart);
+				bodyStart += ofs.length;
+				base = await this.readAt(pack, offset - ofs.distance, depth + 1, null);
+			} else {
+				const baseOid = toHex(bytes.subarray(bodyStart, bodyStart + OID_BYTES));
+				bodyStart += OID_BYTES;
+				const located = await this.locate(baseOid);
+				if (!located) {
+					throw new CorruptPackError(`delta base ${baseOid} is not stored`);
+				}
+				base = await this.readAt(
+					located.pack,
+					located.offset,
+					depth + 1,
+					baseOid,
+				);
+			}
+			const delta = await inflateExactly(
+				bytes.subarray(bodyStart),
+				header.size,
+			);
+			resolved = { type: base.type, content: applyDelta(base.content, delta) };
+		} else {
+			const type = TYPE_BY_BITS[header.type];
+			if (!type) {
+				throw new CorruptPackError(`unknown entry type ${header.type}`);
+			}
+			resolved = {
+				type,
+				content: await inflateExactly(bytes.subarray(bodyStart), header.size),
+			};
+		}
+		this.remember(key, resolved);
+		return resolved;
+	}
+
+	private remember(key: string, object: PackedObject): void {
+		if (object.content.length > RESOLVED_CACHE_ENTRY_BYTES) return;
+		const { resolved } = this.shared;
+		resolved.set(key, object);
+		this.shared.resolvedBytes += object.content.length;
+		for (const [oldest, value] of resolved) {
+			if (this.shared.resolvedBytes <= RESOLVED_CACHE_BYTES) break;
+			resolved.delete(oldest);
+			this.shared.resolvedBytes -= value.content.length;
+		}
+	}
+}
+
+/**
+ * Inflate a zlib stream that must produce exactly `size` bytes. Bytes after
+ * the stream's end are ignored: the range read for an entry may run into an
+ * omitted duplicate entry that follows it.
+ */
+async function inflateExactly(
+	data: Uint8Array,
+	size: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+	if (size === 0) return new Uint8Array(0);
+	const out =
+		(await inflatePrefix(new Uint8Array(data), size)) ?? new Uint8Array(0);
+	if (out.length !== size) {
+		throw new CorruptPackError(
+			`entry inflated to ${out.length} bytes, its header says ${size}`,
+		);
+	}
+	return out;
+}
+
+/** `<type> <size>\0<content>`: the form an object's id is the SHA-1 of. */
+export function wrapObject(object: PackedObject): Uint8Array<ArrayBuffer> {
+	const header = new TextEncoder().encode(
+		`${object.type} ${object.content.length}\0`,
+	);
+	return concat(header, object.content);
+}
+
+/** The reader for `repo`'s packs. */
+export function getPackReader(
+	repo: Repo,
+	options?: PackReaderOptions,
+): PackReader {
+	return new PackReader(repo, options);
+}

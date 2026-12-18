@@ -23,7 +23,7 @@ something consolidates them. `repackRepository` does that consolidation.
 	returns="Promise<string[]>"
 >
 	The gitdir-relative paths of the pack files it removed *locally* — every
-	`.pack`, `.idx`, `.keep`, `.bitmap` and `.rev` except the new pack's. After syncing the new consolidated pack to any secondary
+	stale `.pack`, `.idx`, `.keep`, `.bitmap` and `.rev` files; kept packs are excluded. After syncing the new consolidated pack to any secondary
 	storage, delete those same paths there too — see the note in
 	[Serving clones and pushes](/docs/libraries/git-fs-s3/http/serving-clones-and-pushes).
 </ApiSignature>
@@ -36,24 +36,17 @@ otherwise get repacked until its next push crosses it again.
 ## Why the threshold
 
 Consolidating is **O(total repo object count)** — a full reachability
-traversal plus a full pack build over *everything*, not just what the
-triggering push added. Paying that cost on every single push makes push
+traversal plus a streamed pack build over the reachable objects. Paying that cost on every single push makes push
 latency grow with total repo size forever, not with the size of the
-just-pushed delta. Below the threshold, clone/fetch's own near-O(1) pack
-search (isomorphic-git checks each pack's index) is already cheap enough
-that consolidating isn't worth the extra push latency — skip it and let the
-next call re-check once enough small pushes have piled up packs.
+just-pushed delta. Below the threshold, the pack reader uses indexes to locate objects without
+downloading whole packs, so consolidation can wait.
 
 ## How the consolidated pack is built
 
-When every reachable object is already in a pack (the normal case — pushes
-arrive as packs), `repackRepository` builds the new pack by **copying stored
-entries** out of the existing packs, the same pack reuse upload-pack uses
-(see [Serving clones and pushes](/docs/libraries/git-fs-s3/http/serving-clones-and-pushes)).
-Nothing is inflated or re-deflated, deltas are kept, and the consolidated
-pack is no larger than the packs it replaces. Only when some objects are
-loose does it fall back to reading each object, recomputing its SHA-1 from
-the bytes returned, and writing a pack of full, non-deltified entries.
+`repackRepository` streams the replacement pack using the same builder as
+upload-pack. It copies stored entries by range and keeps deltas whose bases
+are also selected. It encodes a missing-base delta or a loose object as a
+full entry, one object at a time.
 
 Submodule gitlinks (tree entries with mode `160000`) point at commits in
 another repository; the walk doesn't follow them, so a repository with
@@ -61,20 +54,13 @@ submodules in its history consolidates normally.
 
 ## How the result is verified
 
-isomorphic-git's *packed*-object read path never checks a resolved object's
-SHA-1 against the requested oid, so the new pack is not trusted on the
-strength of how it was built. The reachability walk that decides what the
-pack must contain bounds its in-flight reads with one semaphore per walk
-(`MAX_CONCURRENT_READS`), and `git.indexPack` then resolves every entry —
-deltas included — and derives each oid by hashing the result. Every reachable
-oid must appear in that index; extra delta bases carried over by reuse are
-fine.
-
-<Callout type="info">
-	If any reachable oid is missing from the new index, the new pack and
-	index are deleted and the repack aborts — old packs are never removed on
-	anything less than full certainty the replacement is complete.
-</Callout>
+A reachability walk determines which objects the new pack must hold. If
+the walk is incomplete, consolidation stops before writing a replacement.
+Stored entries were verified when ingested. The writer records entries and
+computes the pack checksum as it streams, then writes the index from that
+metadata. Repack checks the replacement's object count before retiring old
+packs. It removes old indexes first so new readers do not discover a pack
+after its bytes have been deleted.
 
 ## Repack failure is non-fatal
 

@@ -24,6 +24,7 @@ import {
 	type PackObjectType,
 	storePack,
 } from "../pack-write.js";
+import { invalidatePackedObjects } from "../packed-objects-fs.js";
 import type { IsoGitFs, Repo } from "./types.js";
 
 interface PromiseFs {
@@ -108,6 +109,7 @@ export async function withPackedWrites<T>(
 			),
 		);
 		const stored = await storePack(repo, await encodePack(objects));
+		invalidatePackedObjects(repo);
 		if (options.keepUntil) {
 			await rawFs(repo).writeFile(
 				`${repo.gitdir}/objects/pack/${packFileName(stored.base, "keep")}`,

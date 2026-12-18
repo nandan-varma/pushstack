@@ -18,9 +18,4 @@ export const GIT_CACHE_MAX_BYTES = positiveInt(
 /** TTL for immutable cache entries (mutable refs/listings use 5s). */
 export const GIT_CACHE_TTL_MS = positiveInt("GIT_CACHE_TTL", 3600) * 1000;
 
-export const GIT_HTTP_MAX_BODY_BYTES = positiveInt(
-	"GIT_HTTP_MAX_BODY_BYTES",
-	50 * 1024 * 1024,
-);
-
 export const SLOW_REQUEST_MS = positiveInt("SLOW_REQUEST_MS", 3000);

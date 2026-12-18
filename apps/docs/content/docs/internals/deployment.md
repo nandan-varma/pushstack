@@ -5,13 +5,15 @@ description: "Cloudflare Workers runtime constraints that are easy to break."
 
 ## Target: one Cloudflare Worker
 
-Production is the `pushstack` Worker (`apps/web/cloudflare.config.ts`) built
-through `@cloudflare/vite-plugin` and served on `git.nandan.fyi`; staging uses
-the `pushstack-staging` R2 bucket and no custom domain. Cloudflare also provides
+The `pushstack` Worker (`apps/web/cloudflare.config.ts`) builds through
+`@cloudflare/vite-plugin`. Its production configuration names `git.nandan.fyi`;
+staging is configured with the `pushstack-staging` R2 bucket and no custom domain. Cloudflare also provides
 Hyperdrive (Neon Postgres), Workers Rate Limiting bindings, R2 and Workers Logs.
 The deployment stays on the Workers Paid plan only: no Containers, always-on
 processes, Workers Cache or Sentry. Browser release uploads stay on the app
-origin (`connect-src 'self'`) and use the same `STORAGE` binding.
+origin (`connect-src 'self'`) and use the same `STORAGE` binding, in 8 MiB parts.
+Git packs stream through the Worker to stay within its isolate memory budget;
+see [Git storage](/docs/internals/git-storage) for request and repository caps.
 
 The Worker runs on workerd with compatibility date `2026-12-17` (Node
 compatibility and `process.env` population are on by default, so there is no

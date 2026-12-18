@@ -1,9 +1,8 @@
 /**
- * Per-repository mutual exclusion now lives in the RepoStore Durable Object.
- * A web/git write takes the wildcard publish ("*") on the repository's DO so it
- * serializes with receive-pack's repo/wiki publish fence and with other writes
- * (fork/rename/transfer/delete included). No Postgres lease row and no heartbeat
- * interval: the DO alarm expires an abandoned lock.
+ * Web writes and lifecycle operations take a wildcard publish lease ("*") in
+ * RepoStore. It excludes other wildcard leases and receive-pack publish leases
+ * for either the repository or its wiki. Leases have a fixed expiry; the
+ * Durable Object's alarm clears expired holders.
  */
 
 import {

@@ -16,6 +16,19 @@ export interface R2BindingObjectBody {
 	arrayBuffer(): Promise<ArrayBuffer>;
 }
 
+interface UploadedPart {
+	partNumber: number;
+	etag: string;
+}
+
+interface MultipartUpload {
+	uploadPart(partNumber: number, value: Uint8Array): Promise<UploadedPart>;
+	complete(parts: UploadedPart[]): Promise<unknown>;
+	abort(): Promise<void>;
+}
+
+const PART_BYTES = 8 * 1024 * 1024;
+
 export interface R2BucketBinding {
 	get(
 		key: string,
@@ -25,6 +38,7 @@ export interface R2BucketBinding {
 		key: string,
 		value: Uint8Array | ArrayBuffer | ReadableStream | string,
 	): Promise<unknown>;
+	createMultipartUpload(key: string): Promise<MultipartUpload>;
 	delete(keys: string | string[]): Promise<void>;
 	head(key: string): Promise<{ size: number } | null>;
 	list(options?: {
@@ -62,8 +76,79 @@ export class R2BindingObjectStore implements ObjectStore {
 		return new Uint8Array(await object.arrayBuffer());
 	}
 
+	async getStream(
+		key: string,
+		range?: { start: number; end: number },
+	): Promise<ReadableStream<Uint8Array> | null> {
+		if (range && range.end < range.start) {
+			return (await this.head(key))
+				? new ReadableStream({ start: (controller) => controller.close() })
+				: null;
+		}
+		const object = await this.bucket.get(
+			key,
+			range
+				? {
+						range: { offset: range.start, length: range.end - range.start + 1 },
+					}
+				: undefined,
+		);
+		return object?.body ?? null;
+	}
+
 	async put(key: string, data: Uint8Array): Promise<void> {
 		await this.bucket.put(key, data);
+	}
+
+	async putStream(
+		key: string,
+		body: ReadableStream<Uint8Array>,
+	): Promise<{ size: number }> {
+		const part = new Uint8Array(PART_BYTES);
+		const reader = body.getReader();
+		const parts: UploadedPart[] = [];
+		let upload: MultipartUpload | undefined;
+		let used = 0;
+		let size = 0;
+		try {
+			for (;;) {
+				const { done, value } = await reader.read();
+				if (done) break;
+				for (let offset = 0; offset < value.length; ) {
+					// Keep a full first part pending until we know this isn't a single put.
+					if (used === part.length) {
+						upload ??= await this.bucket.createMultipartUpload(key);
+						parts.push(await upload.uploadPart(parts.length + 1, part));
+						used = 0;
+					}
+					const length = Math.min(part.length - used, value.length - offset);
+					part.set(value.subarray(offset, offset + length), used);
+					used += length;
+					offset += length;
+				}
+				size += value.length;
+			}
+			const last = part.subarray(0, used);
+			if (upload) {
+				parts.push(await upload.uploadPart(parts.length + 1, last));
+				await upload.complete(parts);
+			} else {
+				await this.put(key, last);
+			}
+			return { size };
+		} catch (error) {
+			void reader.cancel(error).catch(() => {});
+			try {
+				await upload?.abort();
+			} catch (abortError) {
+				// Preserve the primary failure, including an ingest limit/format error.
+				if (error instanceof Error && error.cause === undefined)
+					error.cause = abortError;
+			}
+			throw error;
+		} finally {
+			reader.releaseLock();
+		}
 	}
 
 	async delete(key: string): Promise<void> {
@@ -102,11 +187,7 @@ export class R2BindingObjectStore implements ObjectStore {
 		return { objects, prefixes: [...prefixes] };
 	}
 
-	/**
-	 * Server-side-streamed copy using the binding's body stream (the Workers
-	 * R2 binding has no CopyObject API); replaces S3 CopyObject for forks,
-	 * renames and transfers.
-	 */
+	/** Pipes the source object's body stream into the destination write. */
 	async copy(from: string, to: string): Promise<void> {
 		const object = await this.bucket.get(from);
 		if (!object) throw new Error(`Cannot copy missing object ${from}`);

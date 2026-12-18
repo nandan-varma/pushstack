@@ -19,9 +19,9 @@ function hunksOf(patch: string): string {
 type DiffFile = DiffResult["files"][number];
 
 /**
- * The given files of `diff` as GitHub diff entries. Patches count against one
- * `apiCaps.patchBudgetBytes` budget per call (Vercel caps buffered responses at
- * 4.5 MB); files past it, binary and oversized ones list without a patch.
+ * Patches share one `apiCaps.patchBudgetBytes` budget per call to bound their
+ * contribution to the JSON response. Files past the budget, binary files and
+ * oversized files list without a patch.
  */
 export async function diffFileObjects(
 	ownerKey: string,

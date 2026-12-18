@@ -1,9 +1,10 @@
 /**
- * Pack consolidation: merge all packs into one, reusing stored (possibly
- * deltified) entries when every object is packed.
+ * Pack consolidation: merge all packs into one, copying the stored (possibly
+ * deltified) entries of every reachable object as a stream. Memory stays at a
+ * few MiB however large the repository is.
  *
- * Edge-compatible: uses Web Crypto (SHA-1), CompressionStream (deflate),
- * and Uint8Array throughout — no node:crypto, node:zlib, or Buffer.
+ * Edge-compatible: Web Streams and Uint8Array throughout — no node:crypto,
+ * node:zlib, or Buffer.
  */
 
 import git from "isomorphic-git";
@@ -18,59 +19,12 @@ import {
 	parsePackDirectory,
 } from "../pack-files.js";
 import { readPackIndex } from "../pack-index.js";
-import {
-	encodePack,
-	hashGitObject,
-	type PackObject,
-	type PackObjectType,
-	packBaseName,
-} from "../pack-write.js";
+import { getPackReader } from "../pack-reader.js";
+import { storeStreamedPack } from "../pack-store.js";
+import { looseReader, streamPack } from "../pack-writer.js";
 import { pullHeadRefName } from "../refs.js";
-import { buildPackFromExistingPacks } from "./pack-reuse.js";
 import { collectReachableOids } from "./reachability.js";
 import { type HttpHooks, rawFs } from "./types.js";
-
-/**
- * Read every reachable object and independently re-derive its oid from the
- * bytes isomorphic-git handed back, instead of trusting the oid it was asked
- * for. isomorphic-git's *packed*-object read path never verifies the
- * resolved content's SHA-1 against the requested oid — only the
- * loose-object branch does.
- */
-async function readAndVerifyObjects(
-	repo: Repo,
-	oids: string[],
-): Promise<Map<string, PackObject>> {
-	const objects = new Map<string, PackObject>();
-	const BATCH_SIZE = 100;
-	for (let i = 0; i < oids.length; i += BATCH_SIZE) {
-		const batch = oids.slice(i, i + BATCH_SIZE);
-		const entries = await Promise.all(
-			batch.map(async (oid) => {
-				const { type, object } = await git.readObject({
-					...repo,
-					oid,
-					format: "content",
-				});
-				// Own ArrayBuffer-backed copy: Web APIs (Blob, digest) reject
-				// views that might sit on a SharedArrayBuffer.
-				const content = new Uint8Array(object as Uint8Array);
-				const actualOid = await hashGitObject(type, content);
-				if (actualOid !== oid) {
-					throw new Error(
-						`repack: object ${oid} failed independent SHA-1 verification ` +
-							`(recomputed ${actualOid}) — refusing to trust this read, aborting repack`,
-					);
-				}
-				return { oid, type: type as PackObjectType, content };
-			}),
-		);
-		for (const { oid, type, content } of entries) {
-			objects.set(oid, { type, content });
-		}
-	}
-	return objects;
-}
 
 /**
  * Default repack threshold. Consolidating is O(total repo object count) —
@@ -172,23 +126,14 @@ export async function consolidateKeptPacks(
 		for (const entry of entries) oids.add(entry.oid);
 	}
 	const wanted = [...oids];
-	const packBuffer =
-		(await buildPackFromExistingPacks(repo, wanted, bases)) ??
-		(await (async () => {
-			const objects = await readAndVerifyObjects(repo, wanted);
-			return encodePack(wanted.map((oid) => objects.get(oid) as PackObject));
-		})());
-
-	const newBase = packBaseName(packBuffer);
-	const newPackFile = packFileName(newBase, "pack");
-	await fsp.writeFile(`${packDir}/${newPackFile}`, packBuffer);
-	const { oids: indexedOids } = await git.indexPack({
-		...repo,
-		dir: packDir,
-		filepath: newPackFile,
-	});
-	const indexed = new Set(indexedOids);
-	if (wanted.some((oid) => !indexed.has(oid))) {
+	const stored = await storeStreamedPack(
+		repo,
+		await streamPack(getPackReader(repo), wanted, {
+			readLoose: looseReader(repo),
+		}),
+	);
+	const newBase = stored.base;
+	if (stored.objectCount !== wanted.length) {
 		throw new Error("consolidate: merged pack is missing kept objects");
 	}
 	const until = new Date(
@@ -299,61 +244,18 @@ export async function repackRepository(
 	);
 	if (!complete || reachable.length === 0) return [];
 
-	const packDir = `${repo.gitdir}/objects/pack`;
-	// Copy stored entries when everything is packed: keeps deltas, so
-	// the consolidated pack is as compact as its sources. Loose objects
-	// fall back to a verified, non-deltified rebuild.
-	const packBuffer =
-		(await buildPackFromExistingPacks(
-			repo,
-			reachable,
-			undefined,
-			new Set(reachable),
-		)) ??
-		(await (async () => {
-			const objects = await readAndVerifyObjects(repo, reachable);
-			return encodePack(
-				reachable.map((oid) => {
-					const object = objects.get(oid);
-					if (!object) {
-						throw new Error(`repack: missing verified object for ${oid}`);
-					}
-					return object;
-				}),
-			);
-		})());
-
-	await fsp.mkdir(packDir, { recursive: true });
-	const newBase = packBaseName(packBuffer);
-	const newPackFile = packFileName(newBase, "pack");
-	// Checksum-named, so an identical pack may already be stored — never
-	// delete that one on the abort path below.
-	const preexisting = (await readPackDirectory(repo)).some(
-		(file) => file.base === newBase,
+	// Entries are copied as stored (deltas kept) while the pack streams out; a
+	// delta whose base is not reachable is written whole instead. Everything
+	// the new pack holds was verified when it was first indexed.
+	const stored = await storeStreamedPack(
+		repo,
+		await streamPack(getPackReader(repo), reachable, {
+			readLoose: looseReader(repo),
+		}),
 	);
-	await fsp.writeFile(`${packDir}/${newPackFile}`, packBuffer);
-
-	const { oids: indexedOids } = await git.indexPack({
-		...repo,
-		dir: packDir,
-		filepath: newPackFile,
-	});
-
-	// indexPack re-hashes every object it indexes, so this also verifies
-	// the content. Reused packs may carry extra delta bases: superset is fine.
-	const indexed = new Set(indexedOids);
-	if (reachable.some((oid) => !indexed.has(oid))) {
-		if (!preexisting)
-			await Promise.all(
-				(["pack", "idx"] as const).map((kind) =>
-					fsp
-						.unlink(`${packDir}/${packFileName(newBase, kind)}`)
-						.catch(() => {}),
-				),
-			);
-		throw new Error(
-			"repack: indexed pack is missing reachable objects — aborting",
-		);
+	const newBase = stored.base;
+	if (stored.objectCount !== reachable.length) {
+		throw new Error("repack: new pack is missing reachable objects — aborting");
 	}
 
 	// An expired `.keep` goes with its pack; unreachable objects in it are

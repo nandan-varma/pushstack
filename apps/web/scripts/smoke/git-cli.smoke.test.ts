@@ -4,8 +4,8 @@
  * Native-git smoke test: the real `git` CLI against the real smart-HTTP
  * route handlers at the clone URL (src/routes/$owner.$name.{info.refs,git-*}.ts)
  * on a loopback HTTP server, over
- * the real storage stack (git-fs.ts → src/lib/r2.ts, signing and all) backed
- * by an in-memory S3 endpoint, with an in-memory Postgres (pglite) for the
+ * the real storage stack (git-fs.ts over an in-memory R2 binding), with an
+ * in-memory Postgres (pglite) for the
  * app's own tables. Nothing here touches the network, a real database, or —
  * importantly — the user's own git configuration: every git invocation gets
  * a scratch HOME and GIT_CONFIG_GLOBAL, with system config disabled.
@@ -14,6 +14,7 @@
  * binary). Run with `pnpm smoke:git`.
  */
 import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -41,6 +42,7 @@ vi.mock("@tanstack/react-start", () => import("@/test/server-test-utils"));
 
 const { installTestR2 } = await import("../../src/test/cloudflare-workers");
 const storageKeys = await installTestR2();
+const { MAX_PUSH_BYTES } = await import("#/lib/limits");
 
 const USER = {
 	id: "smoke_user",
@@ -597,6 +599,33 @@ describe("native git against the pushstack git endpoint", () => {
 		expect((await git(work, "ls-remote", remote)).stdout).toMatch(
 			/refs\/heads\/guarded/,
 		);
+	}, 120_000);
+
+	it("refuses a push over the size limit, telling the client why", async () => {
+		const a = path.join(work, "a");
+		await git(a, "checkout", "-q", "-b", "toobig");
+		// Random bytes do not compress, so the pack is as large as the file.
+		await writeFile(
+			path.join(a, "big.bin"),
+			randomBytes(MAX_PUSH_BYTES + 1024 * 1024),
+		);
+		await git(a, "add", "big.bin");
+		await git(a, "commit", "-q", "-m", "too big");
+		const before = [...storageKeys.keys()].filter((key) =>
+			key.startsWith(`repos/${USER.username}/${REPO}/git/`),
+		);
+		const out = await gitFails(a, "push", "origin", "toobig");
+		expect(out).toMatch(/remote: error: push exceeds the 32 MiB limit/);
+		expect((await git(work, "ls-remote", remote)).stdout).not.toMatch(
+			/refs\/heads\/toobig/,
+		);
+		// A refused push leaves nothing behind in the repository.
+		expect(
+			[...storageKeys.keys()].filter((key) =>
+				key.startsWith(`repos/${USER.username}/${REPO}/git/`),
+			),
+		).toEqual(before);
+		await git(a, "checkout", "-q", "main");
 	}, 120_000);
 
 	it("never wrote a loose object to storage", () => {

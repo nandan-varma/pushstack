@@ -1,9 +1,6 @@
 import git from "isomorphic-git";
 import { describe, expect, it, vi } from "vitest";
-import {
-	collectReachableOids,
-	MAX_CONCURRENT_READS,
-} from "../../src/http/reachability.js";
+import { collectReachableOids } from "../../src/http/reachability.js";
 import { createGitFs, MemoryObjectStore } from "../../src/index.js";
 import type { Repo } from "../../src/ops/index.js";
 
@@ -45,7 +42,7 @@ describe("collectReachableOids", () => {
 		expect(new Set(oids)).toEqual(new Set([commit, tree, blob]));
 	});
 
-	it("finds every object in a wide tree while holding at most MAX_CONCURRENT_READS reads, never inflating a blob", async () => {
+	it("finds every object in a wide tree with serial loose reads, never inflating a blob", async () => {
 		const repo = makeRepo();
 		await git.init({ ...repo, dir: repo.gitdir, bare: true });
 		// 40 subtrees, so the parsed reads (commits and trees) fan out wide.
@@ -100,10 +97,7 @@ describe("collectReachableOids", () => {
 			expect(new Set(oids)).toEqual(
 				new Set([commit, tree, ...subtrees, ...blobs]),
 			);
-			expect(maxInFlight).toBeLessThanOrEqual(MAX_CONCURRENT_READS);
-			// If the bound were not what limited the walk, the fan-out would
-			// have reached 40 — assert it actually engaged.
-			expect(maxInFlight).toBe(MAX_CONCURRENT_READS);
+			expect(maxInFlight).toBe(1);
 			// Blobs are verified from headers, not read.
 			expect(read.filter((oid) => blobs.includes(oid))).toEqual([]);
 		} finally {

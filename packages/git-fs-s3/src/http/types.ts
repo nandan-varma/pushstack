@@ -1,4 +1,5 @@
 import type { Repo } from "../ops/types.js";
+import type { GitFsClient } from "../types.js";
 
 /**
  * Transport-agnostic HTTP response the handlers produce.
@@ -8,12 +9,18 @@ import type { Repo } from "../ops/types.js";
  * so it's always assignable to Fetch API `BodyInit` regardless of which
  * TypeScript/lib version a consumer compiles against — every producer here
  * (`concat`, `pktLine`, `TextEncoder.encode`) is ArrayBuffer-backed already.
+ * A pack is the one body that is a stream: it is never held whole.
  */
-export interface GitHttpResult {
+export interface GitHttpResult<Body = Uint8Array<ArrayBuffer>> {
 	status: number;
 	headers: Record<string, string>;
-	body: Uint8Array<ArrayBuffer>;
+	body: Body;
 }
+
+/** The response of a handler whose body can be a pack stream (`handleUploadPack`). */
+export type StreamedGitHttpResult = GitHttpResult<
+	Uint8Array<ArrayBuffer> | ReadableStream<Uint8Array<ArrayBuffer>>
+>;
 
 /** Optional instrumentation hooks shared by the /http handlers. */
 export interface HttpHooks {
@@ -34,7 +41,11 @@ export const runStep = <T>(
  * plumbing (writing an incoming pack file, listing/deleting pack files).
  * Both `node:fs` and this package's `GitFs` satisfy it via `.promises`.
  */
-export interface RawFsPromises {
+export interface RawFsPromisesLike
+	extends Pick<
+		GitFsClient["promises"],
+		"getRange" | "getStream" | "putStream" | "copy"
+	> {
 	readFile(path: string): Promise<Uint8Array | string>;
 	writeFile(path: string, data: Uint8Array | string): Promise<void>;
 	unlink(path: string): Promise<void>;
@@ -43,7 +54,10 @@ export interface RawFsPromises {
 	stat(path: string): Promise<unknown>;
 }
 
+export type RawFsPromises = RawFsPromisesLike;
+
 export function rawFs(repo: Repo): RawFsPromises {
+	if (repo.raw) return repo.raw;
 	const fs = repo.fs as { promises?: RawFsPromises };
 	if (!fs?.promises) {
 		throw new TypeError(

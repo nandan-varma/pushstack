@@ -8,13 +8,8 @@ vi.mock("../git-storage-naming", async (importOriginal) => ({
 		`repos/${owner}/${repo}/git/`,
 }));
 
-const {
-	detectLooseObjectsHint,
-	gitFs,
-	prefetchAllPacks,
-	putStorageObject,
-	registerRepoGitdir,
-} = await import("../git-fs");
+const { detectLooseObjectsHint, gitFs, putStorageObject, registerRepoGitdir } =
+	await import("../git-fs");
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -26,12 +21,6 @@ describe("wrapper gitdir derivation", () => {
 			.spyOn(gitFs, "detectLooseObjects")
 			.mockResolvedValue(undefined);
 		await detectLooseObjectsHint("alice", "blog");
-		expect(spy).toHaveBeenCalledWith("repos/alice/blog/git");
-	});
-
-	it("prefetchAllPacks targets the repo's storage root", async () => {
-		const spy = vi.spyOn(gitFs, "prefetchPacks").mockResolvedValue(undefined);
-		await prefetchAllPacks("alice", "blog");
 		expect(spy).toHaveBeenCalledWith("repos/alice/blog/git");
 	});
 });

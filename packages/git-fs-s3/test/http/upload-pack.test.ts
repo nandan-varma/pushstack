@@ -1,5 +1,8 @@
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import git from "isomorphic-git";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pktLine } from "../../src/http/pkt-line.js";
 import { deletePullHead, repackRepository } from "../../src/http/repack.js";
 import { rawFs } from "../../src/http/types.js";
@@ -12,12 +15,16 @@ import {
 	withPackedWrites,
 } from "../../src/ops/index.js";
 import { parsePackDirectory } from "../../src/pack-files.js";
+import { readPackIndex } from "../../src/pack-index.js";
+import { storePack } from "../../src/pack-write.js";
+import { bytesOf } from "../support/body.js";
+import { gitCommit, scratchGit } from "../support/git-cli.js";
 import { writeDeltaAgainstPrOnlyBlob } from "../support/packs.js";
 
 const author = authorNow("Test", "test@example.com");
 
-function makeRepo(): Repo {
-	const fs = createGitFs(new MemoryObjectStore());
+function makeRepo(store = new MemoryObjectStore()): Repo {
+	const fs = createGitFs(store);
 	return { fs, gitdir: "git", cache: {} };
 }
 
@@ -41,30 +48,25 @@ async function seed(repo: Repo, commitCount: number) {
 function decodeSideBandPackfile(buf: Uint8Array): Uint8Array {
 	const chunks: Uint8Array[] = [];
 	let pos = 0;
-	let total = 0;
 	while (pos + 4 <= buf.length) {
 		const len = Number.parseInt(
 			new TextDecoder().decode(buf.subarray(pos, pos + 4)),
 			16,
 		);
 		if (len === 0) {
-			pos += 4;
-			break;
+			expect(pos + 4).toBe(buf.length);
+			return concatBuffers(...chunks);
 		}
+		expect(len).toBeGreaterThanOrEqual(5);
+		expect(len).toBeLessThanOrEqual(65520);
+		expect(pos + len).toBeLessThanOrEqual(buf.length);
 		const band = buf[pos + 4];
 		if (band !== 1) throw new Error(`unexpected side-band marker ${band}`);
 		const chunk = buf.subarray(pos + 5, pos + len);
 		chunks.push(chunk);
-		total += chunk.length;
 		pos += len;
 	}
-	const out = new Uint8Array(total);
-	let offset = 0;
-	for (const c of chunks) {
-		out.set(c, offset);
-		offset += c.length;
-	}
-	return out;
+	throw new Error("missing side-band flush");
 }
 
 /**
@@ -101,7 +103,9 @@ describe("handleUploadPack", () => {
 			new TextEncoder().encode("0000"),
 		);
 		expect(result.status).toBe(200);
-		expect(new TextDecoder().decode(result.body)).toBe(pktLineDecoded("NAK\n"));
+		expect(new TextDecoder().decode(await bytesOf(result.body))).toBe(
+			pktLineDecoded("NAK\n"),
+		);
 	});
 
 	it("serves a full clone pack via the general reachability-walk path", async () => {
@@ -117,12 +121,15 @@ describe("handleUploadPack", () => {
 		const result = await handleUploadPack(repo, body);
 		expect(result.status).toBe(200);
 
+		const bytes = await bytesOf(result.body);
 		const nakLen = 4;
-		const nak = new TextDecoder().decode(result.body.subarray(4, nakLen + 4));
+		const nak = new TextDecoder().decode(bytes.subarray(4, nakLen + 4));
 		expect(nak).toBe("NAK\n");
-		const packfile = decodeSideBandPackfile(result.body.subarray(8));
+		const packfile = decodeSideBandPackfile(bytes.subarray(8));
 		expect(new TextDecoder().decode(packfile.subarray(0, 4))).toBe("PACK");
 
+		expect(result.body).toBeInstanceOf(ReadableStream);
+		expect(servedOids(packfile)).toHaveLength(9);
 		const clone = makeRepo();
 		await cloneInto(clone, packfile, headOid);
 		const log = await git.log({ ...clone, ref: "main" });
@@ -131,7 +138,10 @@ describe("handleUploadPack", () => {
 	});
 
 	it("serves the consolidated pack directly on a fresh clone (single-pack fast path)", async () => {
-		const repo = makeRepo();
+		const store = new MemoryObjectStore();
+		const get = vi.spyOn(store, "get");
+		const getStream = vi.spyOn(store, "getStream");
+		const repo = makeRepo(store);
 		await seed(repo, 3);
 		// Force down to exactly one pack so the fast path (readdir sees a
 		// single .pack file) is what actually serves this request.
@@ -143,9 +153,18 @@ describe("handleUploadPack", () => {
 			new TextEncoder().encode("0000"),
 			pktLine("done\n"),
 		);
+		get.mockClear();
 		const result = await handleUploadPack(repo, body);
-		const packfile = decodeSideBandPackfile(result.body.subarray(8));
+		expect(result.body).toBeInstanceOf(ReadableStream);
+		const packfile = decodeSideBandPackfile(
+			(await bytesOf(result.body)).subarray(8),
+		);
 
+		expect(
+			getStream.mock.calls.filter(([key]) => key.endsWith(".pack")),
+		).toHaveLength(1);
+		expect(get.mock.calls.filter(([key]) => key.endsWith(".pack"))).toEqual([]);
+		expect(servedOids(packfile)).toHaveLength(9);
 		const clone = makeRepo();
 		await cloneInto(clone, packfile, headOid);
 		const log = await git.log({ ...clone, ref: "main" });
@@ -166,19 +185,52 @@ describe("handleUploadPack", () => {
 		);
 		const result = await handleUploadPack(repo, body);
 		expect(result.status).toBe(200);
-		const text = new TextDecoder().decode(result.body);
-		const packStart = text.indexOf("PACK");
-		expect(packStart).toBeGreaterThan(0);
-		const packfile = decodeSideBandPackfile(
-			result.body.subarray(text.lastIndexOf("\n", packStart) + 1),
+		const packfile = packOfResponse(await bytesOf(result.body));
+		const tree = await git.readTree({ ...repo, oid: head.commit.tree });
+		expect(servedOids(packfile).sort()).toEqual(
+			[head.oid, head.commit.tree, tree.tree[0]?.oid].sort(),
 		);
-		// Header: "PACK", version, object count (big-endian u32).
-		const count = new DataView(
-			packfile.buffer,
-			packfile.byteOffset + 8,
-			4,
-		).getUint32(0);
-		expect(count).toBe(3);
+	});
+
+	it("streams a multi-pack clone containing a blob larger than one MiB without sizing its objects", async () => {
+		const { git: cli } = scratchGit();
+		const first = gitCommit(cli, randomBytes(1150 * 1024));
+		const second = gitCommit(cli, Buffer.from("next"), first.commit);
+		const store = new MemoryObjectStore();
+		const get = vi.spyOn(store, "get");
+		const repo = makeRepo(store);
+		await git.init({
+			...repo,
+			dir: repo.gitdir,
+			bare: true,
+			defaultBranch: "main",
+		});
+		await storePack(
+			repo,
+			cli(["pack-objects", "--stdout", "--revs"], `${first.commit}\n`),
+		);
+		await storePack(
+			repo,
+			cli(
+				["pack-objects", "--stdout", "--revs"],
+				`${second.commit}\n^${first.commit}\n`,
+			),
+		);
+		await git.writeRef({
+			...repo,
+			ref: "refs/heads/main",
+			value: second.commit,
+		});
+		get.mockClear();
+
+		const result = await handleUploadPack(repo, cloneRequest(second.commit));
+		expect(result.body).toBeInstanceOf(ReadableStream);
+		const pack = packOfResponse(await bytesOf(result.body));
+		expect(pack.length).toBeGreaterThan(1024 * 1024);
+		expect(servedOids(pack).sort()).toEqual(
+			[...Object.values(first), ...Object.values(second)].sort(),
+		);
+		expect(get.mock.calls.filter(([key]) => key.endsWith(".pack"))).toEqual([]);
 	});
 
 	it("returns a bare NAK (no pack) when haves are sent without done", async () => {
@@ -193,7 +245,7 @@ describe("handleUploadPack", () => {
 			new TextEncoder().encode("0000"),
 		);
 		const result = await handleUploadPack(repo, body);
-		expect(result.body.length).toBe(8);
+		expect((await bytesOf(result.body)).length).toBe(8);
 	});
 });
 
@@ -281,7 +333,7 @@ describe("handleUploadPack — negotiation reply", () => {
 		);
 
 		expect(result.status).toBe(200);
-		expect(firstPktLine(result.body)).toBe(`ACK ${older}\n`);
+		expect(firstPktLine(await bytesOf(result.body))).toBe(`ACK ${older}\n`);
 	});
 
 	it("NAKs when none of the client's haves are known", async () => {
@@ -294,7 +346,7 @@ describe("handleUploadPack — negotiation reply", () => {
 			fetchRequest(head, ["1".repeat(40)]),
 		);
 
-		expect(firstPktLine(result.body)).toBe("NAK\n");
+		expect(firstPktLine(await bytesOf(result.body))).toBe("NAK\n");
 	});
 });
 
@@ -306,7 +358,9 @@ describe("handleUploadPack — edge cases", () => {
 		const headOid = await looseCommit(repo, "loose after repack");
 
 		const result = await handleUploadPack(repo, cloneRequest(headOid));
-		const packfile = decodeSideBandPackfile(result.body.subarray(8));
+		const packfile = decodeSideBandPackfile(
+			(await bytesOf(result.body)).subarray(8),
+		);
 		const clone = makeRepo();
 		await cloneInto(clone, packfile, headOid);
 		const log = await git.log({ ...clone, ref: "main" });
@@ -336,7 +390,7 @@ describe("handleUploadPack — edge cases", () => {
 			},
 		});
 		const result = await handleUploadPack(repo, cloneRequest(orphan));
-		expect(new TextDecoder().decode(result.body)).toContain(
+		expect(new TextDecoder().decode(await bytesOf(result.body))).toContain(
 			`ERR upload-pack: not our ref ${orphan}`,
 		);
 	});
@@ -347,7 +401,9 @@ describe("handleUploadPack — edge cases", () => {
 		const [, parent] = await git.log({ ...repo, ref: "main", depth: 2 });
 		if (!parent) throw new Error("seed failed");
 		const result = await handleUploadPack(repo, cloneRequest(parent.oid));
-		expect(new TextDecoder().decode(result.body)).not.toContain("ERR");
+		expect(new TextDecoder().decode(await bytesOf(result.body))).not.toContain(
+			"ERR",
+		);
 	});
 
 	it("rejects a malformed object id instead of reading it as a path", async () => {
@@ -357,7 +413,9 @@ describe("handleUploadPack — edge cases", () => {
 			repo,
 			cloneRequest("aa/../../../../other/repo/git/objects/zz", ""),
 		);
-		expect(new TextDecoder().decode(result.body)).toContain("ERR");
+		expect(new TextDecoder().decode(await bytesOf(result.body))).toContain(
+			"ERR",
+		);
 	});
 
 	it("sends the raw pack when the client didn't ask for side-band", async () => {
@@ -365,7 +423,9 @@ describe("handleUploadPack — edge cases", () => {
 		await seed(repo, 1);
 		const headOid = await git.resolveRef({ ...repo, ref: "refs/heads/main" });
 		const result = await handleUploadPack(repo, cloneRequest(headOid, ""));
-		expect(new TextDecoder().decode(result.body.subarray(8, 12))).toBe("PACK");
+		expect(
+			new TextDecoder().decode((await bytesOf(result.body)).subarray(8, 12)),
+		).toBe("PACK");
 	});
 
 	it("fetches onto diverged history: the result has everything the client lacks", async () => {
@@ -389,7 +449,7 @@ describe("handleUploadPack — edge cases", () => {
 		const first = await handleUploadPack(repo, cloneRequest(base));
 		await cloneInto(
 			clone,
-			decodeSideBandPackfile(first.body.subarray(8)),
+			decodeSideBandPackfile((await bytesOf(first.body)).subarray(8)),
 			base,
 		);
 		const body = concatBuffers(
@@ -399,14 +459,15 @@ describe("handleUploadPack — edge cases", () => {
 			pktLine("done\n"),
 		);
 		const fetched = await handleUploadPack(repo, body);
+		const fetchedBytes = await bytesOf(fetched.body);
 		const ackLength = Number.parseInt(
-			new TextDecoder().decode(fetched.body.subarray(0, 4)),
+			new TextDecoder().decode(fetchedBytes.subarray(0, 4)),
 			16,
 		);
-		expect(new TextDecoder().decode(fetched.body.subarray(4, ackLength))).toBe(
+		expect(new TextDecoder().decode(fetchedBytes.subarray(4, ackLength))).toBe(
 			`ACK ${base}\n`,
 		);
-		const pack = decodeSideBandPackfile(fetched.body.subarray(ackLength));
+		const pack = decodeSideBandPackfile(fetchedBytes.subarray(ackLength));
 		const packDir = `${clone.gitdir}/objects/pack`;
 		await rawFs(clone).writeFile(`${packDir}/fetch.pack`, pack);
 		await git.indexPack({ ...clone, dir: packDir, filepath: "fetch.pack" });
@@ -429,22 +490,18 @@ describe("handleUploadPack — edge cases", () => {
 });
 
 /** The object ids a served pack would hand a client, as the client indexes them. */
-async function servedOids(packfile: Uint8Array): Promise<string[]> {
-	const scratch = makeRepo();
-	await git.init({
-		...scratch,
-		dir: scratch.gitdir,
-		bare: true,
-		defaultBranch: "main",
-	});
-	const packDir = `${scratch.gitdir}/objects/pack`;
-	await rawFs(scratch).writeFile(`${packDir}/served.pack`, packfile);
-	const { oids } = await git.indexPack({
-		...scratch,
-		dir: packDir,
-		filepath: "served.pack",
-	});
-	return oids;
+function servedOids(packfile: Uint8Array): string[] {
+	const { dir, git: cli } = scratchGit();
+	const checksum = cli(["index-pack", "--stdin"], packfile)
+		.toString()
+		.trim()
+		.split(/\s+/)
+		.at(-1);
+	const path = join(dir, "objects", "pack", `pack-${checksum}.idx`);
+	cli(["verify-pack", path]);
+	const index = readPackIndex(readFileSync(path));
+	if (!index) throw new Error("Git produced an unreadable pack index");
+	return index.map(({ oid }) => oid);
 }
 
 /** A response body with its leading ACK/NAK pkt-line removed, then the framed pack. */
@@ -490,7 +547,7 @@ describe("handleUploadPack and pull request heads", () => {
 		const { repo, mainHead, prOnly } = await repoWithPrOnlyObjects();
 
 		const result = await handleUploadPack(repo, cloneRequest(mainHead));
-		const oids = await servedOids(packOfResponse(result.body));
+		const oids = servedOids(packOfResponse(await bytesOf(result.body)));
 
 		expect(oids).toContain(mainHead);
 		for (const oid of prOnly) expect(oids).not.toContain(oid);
@@ -506,7 +563,7 @@ describe("handleUploadPack and pull request heads", () => {
 		);
 
 		const result = await handleUploadPack(repo, body);
-		const oids = await servedOids(packOfResponse(result.body));
+		const oids = servedOids(packOfResponse(await bytesOf(result.body)));
 
 		expect(oids).toContain(mainHead);
 		for (const oid of prOnly) expect(oids).not.toContain(oid);
@@ -524,7 +581,7 @@ describe("handleUploadPack after a pull request head is deleted", () => {
 		await deletePullHead(repo, 7);
 
 		const result = await handleUploadPack(repo, cloneRequest(mainHead));
-		const oids = await servedOids(packOfResponse(result.body));
+		const oids = servedOids(packOfResponse(await bytesOf(result.body)));
 		expect(oids).toContain(mainHead);
 		expect(oids).not.toContain(prHead);
 		expect(oids).not.toContain(baseBlob);
@@ -536,7 +593,7 @@ describe("handleUploadPack after a pull request head is deleted", () => {
 		const stored = await rawFs(repo).readFile(
 			`${repo.gitdir}/objects/pack/${packs[0]?.name}`,
 		);
-		expect(await servedOids(stored as Uint8Array)).not.toContain(baseBlob);
+		expect(servedOids(stored as Uint8Array)).not.toContain(baseBlob);
 	});
 });
 
@@ -564,7 +621,7 @@ describe("handleUploadPack guards for pull request objects", () => {
 		);
 
 		const result = await handleUploadPack(fork, cloneRequest(mainHead));
-		const oids = await servedOids(packOfResponse(result.body));
+		const oids = servedOids(packOfResponse(await bytesOf(result.body)));
 
 		expect(oids).toContain(mainHead);
 		expect(oids).not.toContain(prHead);
@@ -626,7 +683,7 @@ describe("handleUploadPack guards for pull request objects", () => {
 		).toHaveLength(1);
 
 		const result = await handleUploadPack(repo, cloneRequest(head));
-		const oids = await servedOids(packOfResponse(result.body));
+		const oids = servedOids(packOfResponse(await bytesOf(result.body)));
 
 		expect(oids).toContain(head);
 		expect(oids).not.toContain(orphan);
@@ -640,7 +697,7 @@ describe("handleUploadPack guards for pull request objects", () => {
 		);
 
 		const result = await handleUploadPack(repo, cloneRequest(mainHead));
-		const oids = await servedOids(packOfResponse(result.body));
+		const oids = servedOids(packOfResponse(await bytesOf(result.body)));
 
 		expect(oids).toContain(mainHead);
 		expect(oids).not.toContain(baseBlob);
