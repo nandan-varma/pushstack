@@ -74,6 +74,41 @@ describe("timeline", () => {
 		]);
 	});
 
+	it("batches cross-references and keeps a reference while another comment mentions it", async () => {
+		signIn(users.owner);
+		const targets = [];
+		for (let index = 0; index < 25; index++) {
+			targets.push(
+				await issues.createIssue({
+					data: { repoId, title: `Target ${index}` },
+				}),
+			);
+		}
+		const source = await issues.createIssue({
+			data: { repoId, title: "Source" },
+		});
+		const target = targets[0];
+		const bulk = await comments.createComment({
+			data: {
+				issueId: source.id,
+				body: targets.map(({ number }) => `#${number}`).join(" "),
+			},
+		});
+		const duplicate = await comments.createComment({
+			data: { issueId: source.id, body: `Also #00${target.number}` },
+		});
+		for (const { number } of targets) {
+			expect(await events(number)).toMatchObject([
+				{ event: "cross-referenced", source: { number: source.number } },
+			]);
+		}
+		await comments.deleteComment({ data: { commentId: bulk.id } });
+		expect(await events(target.number)).toHaveLength(1);
+		expect(await events(targets[24].number)).toEqual([]);
+		await comments.deleteComment({ data: { commentId: duplicate.id } });
+		expect(await events(target.number)).toEqual([]);
+	});
+
 	it("records closing and reopening by hand", async () => {
 		signIn(users.owner);
 		const issue = await issues.createIssue({

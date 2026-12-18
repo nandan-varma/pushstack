@@ -1,3 +1,4 @@
+/** @vitest-environment node */
 import { createHash } from "node:crypto";
 import fs, { promises as nodeFs } from "node:fs";
 import nodeHttp, { createServer, type Server } from "node:http";

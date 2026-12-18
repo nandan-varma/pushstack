@@ -24,7 +24,7 @@ import {
 	ne,
 	sql,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { alias } from "drizzle-orm/sqlite-core";
 import { db } from "#/db";
 import {
 	issues,
@@ -40,6 +40,7 @@ import {
 	PARTICIPATING_REASONS,
 	type ThreadSubscriptionState,
 } from "#/lib/notifications";
+import { inJsonArray } from "./db-filters";
 import { canReadRepositoryCondition } from "./repo-access";
 import { ignoringUsers, watcherIds } from "./watch-store";
 
@@ -112,7 +113,7 @@ export async function recordThreadActivity(
 					await db
 						.select({ id: user.id })
 						.from(user)
-						.where(inArray(sql`lower(${user.username})`, mentioned))
+						.where(inJsonArray(sql`lower(${user.username})`, mentioned))
 				).map((row) => row.id);
 
 	const involved: { userId: string; reason: NotificationReason }[] = [
@@ -141,7 +142,10 @@ export async function recordThreadActivity(
 							.from(user)
 							.where(
 								and(
-									inArray(user.id, [...new Set(involved.map((i) => i.userId))]),
+									inJsonArray(
+										user.id,
+										involved.map((i) => i.userId),
+									),
 									canReadRepositoryCondition(user.id, repoId),
 								),
 							)
@@ -152,8 +156,11 @@ export async function recordThreadActivity(
 		// An existing row wins: it keeps its first reason and an explicit
 		// unsubscribe stays one.
 		await db
-			.insert(threadSubscriptions)
-			.values(newSubscriptions.map((s) => ({ ...s, issueId: thread.id })))
+			.insert(threadSubscriptions, "userId", "issueId", "reason")
+			.select(sql`
+				select value ->> 'userId', ${thread.id}, value ->> 'reason'
+				from json_each(${JSON.stringify(newSubscriptions)}) order by key
+			`)
 			.onConflictDoNothing();
 	}
 
@@ -189,7 +196,7 @@ export async function recordThreadActivity(
 							and(
 								eq(threadSubscriptions.issueId, thread.id),
 								eq(threadSubscriptions.subscribed, false),
-								inArray(threadSubscriptions.userId, watchers),
+								inJsonArray(threadSubscriptions.userId, watchers),
 							),
 						)
 				).map((row) => row.userId),
@@ -211,17 +218,19 @@ export async function recordThreadActivity(
 
 	const now = new Date();
 	await db
-		.insert(notifications)
-		.values(
-			[...reasons].map(([userId, reason]) => ({
-				userId,
-				repoId: thread.repoId,
-				issueId: thread.id,
-				reason,
-				unread: true,
-				updatedAt: now,
-			})),
+		.insert(
+			notifications,
+			"userId",
+			"repoId",
+			"issueId",
+			"reason",
+			"unread",
+			"updatedAt",
 		)
+		.select(sql`
+			select value ->> 0, ${thread.repoId}, ${thread.id}, value ->> 1, 1, ${now.getTime()}
+			from json_each(${JSON.stringify([...reasons])}) where true
+		`)
 		.onConflictDoUpdate({
 			target: [notifications.userId, notifications.issueId],
 			set: {

@@ -11,7 +11,6 @@ import {
 	count,
 	desc,
 	eq,
-	inArray,
 	isNotNull,
 	isNull,
 	ne,
@@ -29,6 +28,7 @@ import {
 	labels,
 	threadLabels,
 } from "#/db/app-schema";
+import { insertAll } from "#/db/bulk";
 import { user } from "#/db/schema";
 import {
 	DEFAULT_DISCUSSION_CATEGORIES,
@@ -42,6 +42,7 @@ import { deleteActivity, recordActivity } from "./activity";
 import { bestEffort } from "./best-effort";
 import { deleteCommentRow, updateCommentRow } from "./comment-store";
 import { isUniqueViolation } from "./db-errors";
+import { inJsonArray, parseJson } from "./db-filters";
 import { recordThreadActivity } from "./notification-store";
 import { logError } from "./perf-log";
 import {
@@ -251,7 +252,8 @@ export async function deleteDiscussionCategory(
 export async function createDefaultDiscussionCategories(
 	repoId: number,
 ): Promise<void> {
-	await db.insert(discussionCategories).values(
+	await insertAll(
+		discussionCategories,
 		DEFAULT_DISCUSSION_CATEGORIES.map((category, position) => ({
 			repoId,
 			name: category.name,
@@ -290,15 +292,12 @@ export interface DiscussionCommentRow {
 	total: number;
 }
 
-const json = <T>(value: unknown): T =>
-	(typeof value === "string" ? JSON.parse(value) : value) as T;
-
-const discussionLabels = sql`coalesce((select json_agg(json_build_object(
+const discussionLabels = sql`(select json_group_array(json_object(
 	'id', ${labels.id}, 'name', ${labels.name}, 'color', ${labels.color},
 	'description', ${labels.description}) order by lower(${labels.name}))
 	from ${threadLabels} inner join ${labels} on ${labels.id} = ${threadLabels.labelId}
-	where ${threadLabels.issueId} = ${issues.id}), '[]'::json)`.mapWith(
-	json<LabelView[]>,
+	where ${threadLabels.issueId} = ${issues.id})`.mapWith(
+	parseJson<LabelView[]>,
 );
 
 function discussionColumns(viewerId: string) {
@@ -307,14 +306,14 @@ function discussionColumns(viewerId: string) {
 		author: publicUserColumns,
 		category: discussionCategories,
 		discussion: discussions,
-		upvoteCount: sql<number>`(select count(*)::int from ${discussionUpvotes}
+		upvoteCount: sql<number>`(select count(*) from ${discussionUpvotes}
 			where ${discussionUpvotes.issueId} = ${issues.id}
 			and ${discussionUpvotes.commentId} is null)`.mapWith(Number),
-		viewerHasUpvoted: sql<boolean>`exists (select 1 from ${discussionUpvotes}
+		viewerHasUpvoted: sql`exists (select 1 from ${discussionUpvotes}
 			where ${discussionUpvotes.issueId} = ${issues.id}
 			and ${discussionUpvotes.commentId} is null
-			and ${discussionUpvotes.userId} = ${viewerId})`,
-		commentsCount: sql<number>`(select count(*)::int from ${comments}
+			and ${discussionUpvotes.userId} = ${viewerId})`.mapWith(Boolean),
+		commentsCount: sql<number>`(select count(*) from ${comments}
 			where ${comments.issueId} = ${issues.id}
 			and ${comments.replyToId} is null)`.mapWith(Number),
 		labels: discussionLabels,
@@ -418,7 +417,7 @@ export async function listDiscussions(
 		return { discussions: records.map(toDiscussion), total: first.total };
 	if (!options.offset) return { discussions: [], total: 0 };
 	const [row] = await db
-		.select({ total: sql<number>`count(*)::int`.mapWith(Number) })
+		.select({ total: sql<number>`count(*)`.mapWith(Number) })
 		.from(issues)
 		.innerJoin(discussions, eq(discussions.issueId, issues.id))
 		.where(discussionWhere(filter));
@@ -500,13 +499,13 @@ function discussionCommentColumns(viewerId: string) {
 	return {
 		comment: comments,
 		author: publicUserColumns,
-		replyCount: sql<number>`(select count(*)::int from ${comments} reply
+		replyCount: sql<number>`(select count(*) from ${comments} reply
 			where reply.reply_to_id = ${comments.id})`.mapWith(Number),
-		upvoteCount: sql<number>`(select count(*)::int from ${discussionUpvotes}
+		upvoteCount: sql<number>`(select count(*) from ${discussionUpvotes}
 			where ${discussionUpvotes.commentId} = ${comments.id})`.mapWith(Number),
-		viewerHasUpvoted: sql<boolean>`exists (select 1 from ${discussionUpvotes}
+		viewerHasUpvoted: sql`exists (select 1 from ${discussionUpvotes}
 			where ${discussionUpvotes.commentId} = ${comments.id}
-			and ${discussionUpvotes.userId} = ${viewerId})`,
+			and ${discussionUpvotes.userId} = ${viewerId})`.mapWith(Boolean),
 		total: sql<number>`count(*) over ()`.mapWith(Number),
 	};
 }
@@ -587,7 +586,7 @@ export async function listRepliesForComments(
 		.select(discussionCommentColumns(viewerId))
 		.from(comments)
 		.innerJoin(user, eq(user.id, comments.authorId))
-		.where(inArray(comments.replyToId, parentIds))
+		.where(inJsonArray(comments.replyToId, parentIds))
 		.orderBy(
 			asc(comments.createdAt),
 			asc(comments.id),

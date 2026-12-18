@@ -9,18 +9,20 @@
  * handful of batched queries however many commits or refs were pushed.
  */
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { isNotFoundError } from "git-fs-s3";
 import type { RefUpdateCommand, RefUpdateResult } from "git-fs-s3/http";
 import type { CommitInfo } from "git-fs-s3/ops";
 import { db } from "#/db";
 import { issues, timelineEvents } from "#/db/app-schema";
+import { insertAll } from "#/db/bulk";
 import {
 	getClosingIssueNumbers,
 	getReferencedIssueNumbers,
 } from "#/lib/issue-references";
 import type { TimelineEvent } from "#/lib/timeline-types";
 import { recordActivity } from "./activity";
+import { inJsonArray } from "./db-filters";
 import { getCommitLog } from "./git-read";
 
 const MAX_PUSH_COMMITS = 100;
@@ -129,7 +131,7 @@ export async function recordPushReferences(input: {
 		})
 		.from(issues)
 		.where(
-			and(eq(issues.repoId, input.repoId), inArray(issues.number, wanted)),
+			and(eq(issues.repoId, input.repoId), inJsonArray(issues.number, wanted)),
 		);
 	const existing = new Map(threads.map((row) => [row.number, row.id]));
 	const openIssues = new Set(
@@ -141,17 +143,18 @@ export async function recordPushReferences(input: {
 
 	// Skip pairs already recorded (the same commit pushed to another branch).
 	const shas = [...new Set(commits.map((commit) => commit.sha))];
+	const commitSha = sql<string>`json_extract(${timelineEvents.payload}, '$.commitSha')`;
 	const prior = await db
 		.select({
 			issueId: timelineEvents.issueId,
-			sha: sql<string>`${timelineEvents.payload}->>'commitSha'`,
+			sha: commitSha,
 		})
 		.from(timelineEvents)
 		.where(
 			and(
 				eq(timelineEvents.event, "referenced"),
-				inArray(timelineEvents.issueId, [...existing.values()]),
-				inArray(sql`${timelineEvents.payload}->>'commitSha'`, shas),
+				inJsonArray(timelineEvents.issueId, [...existing.values()]),
+				inJsonArray(commitSha, shas),
 			),
 		);
 	const recorded = new Set(prior.map((row) => `${row.issueId}:${row.sha}`));
@@ -198,7 +201,7 @@ export async function recordPushReferences(input: {
 					.where(
 						and(
 							eq(issues.repoId, input.repoId),
-							inArray(issues.number, [...toClose]),
+							inJsonArray(issues.number, [...toClose]),
 							eq(issues.status, "open"),
 						),
 					)
@@ -214,7 +217,7 @@ export async function recordPushReferences(input: {
 			stateReason: "completed",
 		});
 	}
-	if (rows.length > 0) await db.insert(timelineEvents).values(rows);
+	await insertAll(timelineEvents, rows);
 	for (const { number, title } of closed) {
 		await recordActivity(input.actorId, input.repoId, {
 			type: "issue",

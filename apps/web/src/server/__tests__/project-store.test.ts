@@ -226,24 +226,54 @@ describe("project items", () => {
 describe("caps", () => {
 	it("refuses a project past the per-user cap", async () => {
 		const owner = await createUsers("capped");
-		await db.execute(sql`
+		await db.run(sql`
+			with recursive numbers(n) as (
+				values (1) union all select n + 1 from numbers where n < 100
+			)
 			insert into project_v2 (owner_id, number, title)
-			select ${owner.capped.id}, n, 'Project ' || n
-			from generate_series(1, 100) as n
+			select ${owner.capped.id}, n, 'Project ' || n from numbers
 		`);
 		await rejectsWith422(
 			createProjectForUser(owner.capped.id, { title: "Over" }),
 		);
 	});
 
+	it("admits only one concurrent create at the project cap", async () => {
+		const { racer } = await createUsers("racer");
+		await db.run(sql`
+			with recursive numbers(n) as (
+				values (1) union all select n + 1 from numbers where n < 99
+			)
+			insert into project_v2 (owner_id, number, title)
+			select ${racer.id}, n + 1, 'Project ' || n from numbers
+		`);
+		const [first, second] = await Promise.allSettled([
+			createProjectForUser(racer.id, { title: "First" }),
+			createProjectForUser(racer.id, { title: "Second" }),
+		]);
+		expect([first.status, second.status].sort()).toEqual([
+			"fulfilled",
+			"rejected",
+		]);
+		const project = await findProjectByNumber(racer.id, 1);
+		if (!project) throw new Error("No project was created");
+		const { total } = await listProjectFields(project.id, {
+			offset: 0,
+			limit: 10,
+		});
+		expect(total).toBe(1);
+	});
+
 	it("refuses an item past the per-project cap", async () => {
 		const project = await createProjectForUser(users.alice.id, {
 			title: "Full",
 		});
-		await db.execute(sql`
+		await db.run(sql`
+			with recursive numbers(n) as (
+				values (1) union all select n + 1 from numbers where n < 10000
+			)
 			insert into project_v2_items (project_id, draft_title)
-			select ${project.id}, 'Draft ' || n
-			from generate_series(1, 10000) as n
+			select ${project.id}, 'Draft ' || n from numbers
 		`);
 		await rejectsWith422(
 			addProjectItem(project.id, users.alice.id, { draftTitle: "One more" }),
@@ -281,11 +311,24 @@ describe("caps", () => {
 				})),
 			}),
 		);
+		const options = Array.from({ length: 50 }, (_, index) => ({
+			name: `Option ${index}`,
+		}));
 		const field = await createProjectField(project.id, users.alice.id, {
 			name: "Sized",
 			dataType: "SINGLE_SELECT",
-			options: [{ name: "Todo" }],
+			options,
 		});
+		expect((await listFieldOptions(field.id)).map(({ name }) => name)).toEqual(
+			options.map(({ name }) => name),
+		);
+		const replacements = options.map(({ name }) => ({ name: `New ${name}` }));
+		await updateProjectField(field.id, users.alice.id, {
+			options: replacements,
+		});
+		expect((await listFieldOptions(field.id)).map(({ name }) => name)).toEqual(
+			replacements.map(({ name }) => name),
+		);
 		await rejectsWith422(
 			updateProjectField(field.id, users.alice.id, {
 				options: Array.from({ length: 51 }, (_, index) => ({

@@ -5,13 +5,13 @@
  * carries its open and closed counts (issues and pull requests together, as on
  * GitHub); a merged pull request counts as closed.
  */
-import { and, asc, desc, eq, ilike, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { issues, milestones, repositories } from "#/db/app-schema";
 import { user } from "#/db/schema";
 import { MAX_MILESTONES_PER_REPOSITORY } from "#/lib/limits";
 import { isUniqueViolation } from "./db-errors";
-import { containing } from "./db-filters";
+import { likeContains, parseJson } from "./db-filters";
 import {
 	assertRepositoryCapacity,
 	withRepositoryCapacityLock,
@@ -49,18 +49,15 @@ export class UnknownMilestoneError extends Error {
 	}
 }
 
-const json = <T>(value: unknown): T =>
-	(typeof value === "string" ? JSON.parse(value) : value) as T;
-
-const userObject = sql`json_build_object(
+const userObject = sql`json_object(
 	'id', ${user.id}, 'apiId', ${user.apiId}, 'username', ${user.username},
 	'name', ${user.name}, 'image', ${user.image})`;
 
 // Written out with the table name: drizzle leaves columns unqualified in a
 // single-table select, where `milestones.id` would read as `ms_issues.id`.
-const openCount = sql`(select count(*)::int from issues ms_issues
+const openCount = sql`(select count(*) from issues ms_issues
 	where ms_issues.milestone_id = "milestones"."id" and ms_issues.status = 'open')`;
-const closedCount = sql`(select count(*)::int from issues ms_issues
+const closedCount = sql`(select count(*) from issues ms_issues
 	where ms_issues.milestone_id = "milestones"."id" and ms_issues.status = 'closed')`;
 
 const creatorJson = sql`(select ${userObject} from ${user}
@@ -77,7 +74,7 @@ const milestoneColumns = {
 	createdAt: milestones.createdAt,
 	updatedAt: milestones.updatedAt,
 	closedAt: milestones.closedAt,
-	creator: creatorJson.mapWith(json<PublicUser | null>),
+	creator: creatorJson.mapWith(parseJson<PublicUser | null>),
 	openIssues: openCount.mapWith(Number),
 	closedIssues: closedCount.mapWith(Number),
 };
@@ -87,30 +84,30 @@ interface MilestoneJson
 		MilestoneView,
 		"dueOn" | "createdAt" | "updatedAt" | "closedAt"
 	> {
-	dueOn: string | null;
-	createdAt: string;
-	updatedAt: string;
-	closedAt: string | null;
+	dueOn: number | null;
+	createdAt: number;
+	updatedAt: number;
+	closedAt: number | null;
 }
 
-const date = (value: string | null) => (value ? new Date(value) : null);
+const date = (value: number | null) =>
+	value === null ? null : new Date(value);
 
 /**
  * The milestone of `issues.milestone_id` as one json value, for the thread
  * queries (one round trip per page); `null` when the thread has none.
  */
-export const threadMilestoneJson = sql`(select json_build_object(
+export const threadMilestoneJson = sql`(select json_object(
 	'id', ${milestones.id}, 'repoId', ${milestones.repoId},
 	'number', ${milestones.number},
 	'title', ${milestones.title}, 'description', ${milestones.description},
 	'state', ${milestones.state}, 'dueOn', ${milestones.dueOn},
 	'createdAt', ${milestones.createdAt}, 'updatedAt', ${milestones.updatedAt},
-	'closedAt', ${milestones.closedAt}, 'creator', ${creatorJson},
+	'closedAt', ${milestones.closedAt}, 'creator', json(${creatorJson}),
 	'openIssues', ${openCount}, 'closedIssues', ${closedCount})
 	from ${milestones} where ${milestones.id} = ${issues.milestoneId})`.mapWith(
 	(value): MilestoneView | null => {
-		const raw = json<MilestoneJson | null>(value);
-		if (!raw) return null;
+		const raw = parseJson<MilestoneJson>(value);
 		return {
 			...raw,
 			dueOn: date(raw.dueOn),
@@ -137,7 +134,7 @@ export async function listMilestones(
 ): Promise<{ milestones: MilestoneView[]; total: number }> {
 	const order = options.direction === "asc" ? asc : desc;
 	const share = sql`case when ${openCount} + ${closedCount} = 0 then 0
-		else ${closedCount}::float / (${openCount} + ${closedCount}) end`;
+		else cast(${closedCount} as real) / (${openCount} + ${closedCount}) end`;
 	const key =
 		options.sort === "completeness"
 			? order(share)
@@ -153,9 +150,7 @@ export async function listMilestones(
 	const where = and(
 		eq(milestones.repoId, repoId),
 		options.state === "all" ? undefined : eq(milestones.state, options.state),
-		options.query
-			? ilike(milestones.title, containing(options.query))
-			: undefined,
+		options.query ? likeContains(milestones.title, options.query) : undefined,
 	);
 	const rows = await db
 		.select({
@@ -176,7 +171,7 @@ export async function listMilestones(
 	}
 	if (!options.offset) return { milestones: [], total: 0 };
 	const [row] = await db
-		.select({ total: sql<number>`count(*)::int`.mapWith(Number) })
+		.select({ total: sql<number>`count(*)`.mapWith(Number) })
 		.from(milestones)
 		.where(where);
 	return { milestones: [], total: row?.total ?? 0 };
@@ -212,7 +207,7 @@ export async function countMilestones(
 	const rows = await db
 		.select({
 			state: milestones.state,
-			total: sql<number>`count(*)::int`.mapWith(Number),
+			total: sql<number>`count(*)`.mapWith(Number),
 		})
 		.from(milestones)
 		.where(eq(milestones.repoId, repoId))

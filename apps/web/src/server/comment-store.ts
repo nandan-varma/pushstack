@@ -201,8 +201,6 @@ export async function deleteCommentRow(
 	await db.delete(comments).where(eq(comments.id, comment.id));
 	const numbers = getReferencedIssueNumbers(comment.body);
 	if (numbers.length === 0) return;
-	// The numbers are integers the parser produced, so the pattern is plain.
-	const mentions = `#0*(${numbers.join("|")})([^0-9]|$)`;
 	const others = await db
 		.select({ body: comments.body })
 		.from(comments)
@@ -210,7 +208,11 @@ export async function deleteCommentRow(
 			and(
 				eq(comments.issueId, comment.issueId),
 				ne(comments.id, comment.id),
-				sql`${comments.body} ~ ${mentions}`,
+				// Check references with leading zeros too; the parser validates matches.
+				sql`(${comments.body} glob '*#0[0-9]*' or exists (
+					select 1 from json_each(${JSON.stringify(numbers)})
+					where (${comments.body} || ' ') glob ('*#' || value || '[^0-9]*')
+				))`,
 			),
 		);
 	await removeCrossReferences(thread.repoId, thread.id, comment.body, [

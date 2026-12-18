@@ -44,8 +44,8 @@ export async function listThreadReactions(
 			content: reactions.content,
 			total: count(),
 			viewer: viewerId
-				? sql<boolean>`bool_or(${reactions.userId} = ${viewerId})`
-				: sql<boolean>`false`,
+				? sql`max(${reactions.userId} = ${viewerId})`.mapWith(Boolean)
+				: sql`false`.mapWith(Boolean),
 		})
 		.from(reactions)
 		.where(eq(reactions.issueId, issueId))

@@ -18,6 +18,7 @@ import {
 	repositorySubscriptions,
 } from "#/db/app-schema";
 import { user } from "#/db/schema";
+import { inJsonArray } from "./db-filters";
 import {
 	canReadRepositoryCondition,
 	readableRepositoriesCondition,
@@ -202,7 +203,7 @@ export async function ignoringUsers(
 			and(
 				eq(repositorySubscriptions.repoId, repoId),
 				eq(repositorySubscriptions.ignored, true),
-				inArray(repositorySubscriptions.userId, candidates),
+				inJsonArray(repositorySubscriptions.userId, candidates),
 			),
 		);
 	return new Set(rows.map((row) => row.userId));

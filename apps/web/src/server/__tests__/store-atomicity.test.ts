@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  *
- * The Neon HTTP driver has no transactions, so multi-step writes undo
+ * D1 has no interactive transactions, so multi-step writes undo
  * themselves on failure. Failures are injected by SQL text in the query
  * logger (it runs before the statement, so a throw fails that statement).
  * Covers: a comment, a pull request and a merge record that die midway leave

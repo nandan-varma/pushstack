@@ -6,8 +6,7 @@ import { createFileRoute } from "@tanstack/react-router";
  * Checks real DB connectivity (the one dependency every request needs)
  * rather than just returning a static 200, so a monitor actually catches a
  * dead database connection instead of reporting healthy while every real route 500s.
- * `?shallow=1` skips the DB check: frequent DB pings keep Neon's compute from
- * auto-suspending, so point high-frequency monitors there instead.
+ * `?shallow=1` checks only that the Worker can respond.
  */
 export const Route = createFileRoute("/api/health")({
 	server: {
@@ -21,7 +20,7 @@ export const Route = createFileRoute("/api/health")({
 						import("drizzle-orm"),
 						import("#/db/index"),
 					]);
-					await db.execute(sql`select 1`);
+					await db.run(sql`select 1`);
 					return Response.json({ status: "ok" });
 				} catch (err) {
 					return Response.json(

@@ -5,7 +5,7 @@
  * conditional UPDATE, and the tokens are the same `pst_` tokens as any other.
  */
 import { timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { db } from "#/db";
 import { oauthApps, oauthCodes, tokens } from "#/db/app-schema";
 import { bytesToBase64Url, randomBytes, sha256Hex } from "#/lib/bytes";
@@ -269,14 +269,15 @@ export async function exchangeAuthorizationCode(input: {
 		return { ok: false, error: "redirect_uri_mismatch" };
 	}
 
+	const now = new Date();
 	const [consumed] = await db
 		.update(oauthCodes)
-		.set({ consumedAt: sql`now()` })
+		.set({ consumedAt: now })
 		.where(
 			and(
 				eq(oauthCodes.codeHash, codeHash),
 				isNull(oauthCodes.consumedAt),
-				gt(oauthCodes.expiresAt, sql`now()`),
+				gt(oauthCodes.expiresAt, now),
 			),
 		)
 		.returning({ userId: oauthCodes.userId, scopes: oauthCodes.scopes });

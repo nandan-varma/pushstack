@@ -4,17 +4,18 @@
  * (`valid`, `unknown_key`, `bad_email`, …) REST serves.
  *
  * The crypto lives in `signature-verify.ts`; this module resolves the signer
- * account and its keys from Postgres and caches one verdict per object oid.
+ * account and its keys from D1 and caches one verdict per object oid.
  * Key mutations call {@link clearVerificationCache} so a newly added key
  * applies immediately on the instance that handled the write; other instances
  * converge within the cache TTL.
  */
-import { inArray, or, sql } from "drizzle-orm";
+import { or, sql } from "drizzle-orm";
 import type { CommitInfo } from "git-fs-s3/ops";
 import { db } from "#/db";
 import { gpgKeys, sshSigningKeys } from "#/db/app-schema";
 import { user } from "#/db/schema";
 import { MAX_VERIFICATION_CACHE_ENTRIES } from "#/lib/limits";
+import { inJsonArray } from "./db-filters";
 import { getRawObject } from "./git-read";
 import {
 	gpgSignatureKeyIds,
@@ -209,13 +210,13 @@ async function loadAccounts(emails: string[], ids: string[]) {
 	const clauses = [
 		...(emails.length > 0
 			? [
-					inArray(
+					inJsonArray(
 						sql`lower(${user.email})`,
 						emails.map((email) => email.toLowerCase()),
 					),
 				]
 			: []),
-		...(ids.length > 0 ? [inArray(user.id, ids)] : []),
+		...(ids.length > 0 ? [inJsonArray(user.id, ids)] : []),
 	];
 	if (clauses.length === 0) return [];
 	return db
@@ -230,21 +231,19 @@ async function loadAccounts(emails: string[], ids: string[]) {
 
 /** Every GPG/SSH key matching the batch's signatures. */
 async function loadKeys(gpgIds: string[], sshFingerprints: string[]) {
-	const gpgClauses = gpgIds.map(
-		(keyId) => sql`${gpgKeys.keyIds} @> ${JSON.stringify([keyId])}::jsonb`,
-	);
 	const [gpg, ssh] = await Promise.all([
-		gpgClauses.length > 0
+		gpgIds.length > 0
 			? db
 					.select()
 					.from(gpgKeys)
-					.where(gpgClauses.length === 1 ? gpgClauses[0] : or(...gpgClauses))
+					.where(sql`exists (select 1 from json_each(${gpgKeys.keyIds}) as key_id
+						where ${inJsonArray(sql`key_id.value`, gpgIds)})`)
 			: Promise.resolve([] as GpgKeyRecord[]),
 		sshFingerprints.length > 0
 			? db
 					.select()
 					.from(sshSigningKeys)
-					.where(inArray(sshSigningKeys.fingerprint, sshFingerprints))
+					.where(inJsonArray(sshSigningKeys.fingerprint, sshFingerprints))
 			: Promise.resolve([] as SshSigningKeyRecord[]),
 	]);
 	return { gpg, ssh };

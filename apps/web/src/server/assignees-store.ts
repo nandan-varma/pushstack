@@ -8,6 +8,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "#/db";
 import { repositoryCollaborators, threadAssignees } from "#/db/app-schema";
 import { MAX_ASSIGNEES } from "#/lib/limits";
+import { inJsonArray } from "./db-filters";
 import { withRepositoryLock } from "./git-repo-lock";
 import { recordThreadActivity } from "./notification-store";
 import { type PublicUser, publicUserFields } from "./repository-lookup";
@@ -36,7 +37,10 @@ export async function listAssignableUsers(
 	);
 	const users = await db.query.user.findMany({
 		...publicUserFields,
-		where: { id: { in: ids } },
+		where: {
+			// biome-ignore lint/correctness/noComponentHookFactories: Drizzle relational filter
+			RAW: (table) => inJsonArray(table.id, ids),
+		},
 	});
 	return users.sort((a, b) => a.username.localeCompare(b.username));
 }
@@ -72,22 +76,25 @@ export async function replaceThreadAssignees(
 			const added = wanted.filter((u) => !currentIds.has(u.id));
 			const removed = current.filter((a) => !wantedIds.has(a.userId));
 
-			if (added.length > 0) {
-				await db
-					.insert(threadAssignees)
-					.values(added.map((u) => ({ issueId: issue.id, userId: u.id })))
-					.onConflictDoNothing();
-			}
-			if (removed.length > 0) {
-				await db.delete(threadAssignees).where(
-					and(
-						eq(threadAssignees.issueId, issue.id),
-						inArray(
-							threadAssignees.userId,
-							removed.map((a) => a.userId),
-						),
+			const remove = db.delete(threadAssignees).where(
+				and(
+					eq(threadAssignees.issueId, issue.id),
+					inJsonArray(
+						threadAssignees.userId,
+						removed.map((a) => a.userId),
 					),
-				);
+				),
+			);
+			if (added.length > 0) {
+				await db.batch([
+					remove,
+					db
+						.insert(threadAssignees)
+						.values(added.map((u) => ({ issueId: issue.id, userId: u.id })))
+						.onConflictDoNothing(),
+				]);
+			} else if (removed.length > 0) {
+				await remove;
 			}
 			for (const u of added) {
 				await recordTimelineEvent(issue.id, actorId, {

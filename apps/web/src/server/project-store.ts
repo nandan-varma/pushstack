@@ -7,8 +7,8 @@
  * A public project is readable, but its items are readable only as far as the
  * repository holding each item is readable (`repo-access.ts`), so an
  * unreadable issue or pull request is omitted rather than merely hidden.
- * A create that fans out to several rows cleans up what it wrote when a later
- * step fails.
+ * Project and field creation use a batch so their default options are written
+ * atomically.
  */
 import {
 	and,
@@ -17,7 +17,6 @@ import {
 	desc,
 	eq,
 	exists,
-	ilike,
 	inArray,
 	isNull,
 	or,
@@ -35,7 +34,6 @@ import {
 	projectV2SingleSelectOptions,
 	repositories,
 } from "#/db/app-schema";
-import { withDatabaseLock } from "#/db/lock";
 import { user } from "#/db/schema";
 import {
 	MAX_BODY_CHARS,
@@ -53,7 +51,7 @@ import {
 } from "#/lib/limits";
 import { parseProjectFilter } from "#/lib/project-filter";
 import { isUniqueViolation } from "./db-errors";
-import { containing } from "./db-filters";
+import { inJsonArray, likeContains } from "./db-filters";
 import { canReadRepo, readableForViewer } from "./repo-access";
 
 /**
@@ -154,20 +152,6 @@ const projectColumns = {
 	closedAt: projectV2.closedAt,
 };
 
-/**
- * Claim the next project number for an owner with one atomic UPDATE …
- * RETURNING, so concurrent creates never share a number.
- */
-export async function claimProjectNumber(ownerId: string): Promise<number> {
-	const [row] = await db
-		.update(user)
-		.set({ nextProjectNumber: sql`${user.nextProjectNumber} + 1` })
-		.where(eq(user.id, ownerId))
-		.returning({ next: user.nextProjectNumber });
-	if (!row) throw new Error("User not found");
-	return row.next - 1;
-}
-
 const projectVisibility = (
 	viewerId: string | null | undefined,
 ): SQL | undefined =>
@@ -197,12 +181,7 @@ export interface CreateProjectInput {
 	public?: boolean;
 }
 
-/**
- * Create a project and its built-in Status field (Todo / In Progress / Done).
- * The count-then-insert cap check runs under the owner's lease, and a failure
- * after the project row exists drops it (cascading to the field) so a retry
- * does not leave a nameless project behind.
- */
+/** Create a project and its built-in Status field in one D1 batch. */
 export async function createProjectForUser(
 	ownerId: string,
 	input: CreateProjectInput,
@@ -222,37 +201,56 @@ export async function createProjectForUser(
 			`A project description is at most ${MAX_PROJECT_DESCRIPTION_CHARS} characters`,
 		);
 	const readme = input.readme || null;
-	return withDatabaseLock(`caps/projects/${ownerId}`, async () => {
-		if ((await countProjects(ownerId)) >= MAX_PROJECTS_PER_USER) {
+	const currentProjectId = sql`(
+		select ${projectV2.id} from ${projectV2}
+		inner join ${user} on ${projectV2.ownerId} = ${user.id}
+		where ${user.id} = ${ownerId} and ${projectV2.number} = ${user.nextProjectNumber}
+	)`;
+	const statusFieldId = sql`(
+		select ${projectV2Fields.id} from ${projectV2Fields}
+		where ${projectV2Fields.projectId} = ${currentProjectId} and ${projectV2Fields.name} = ${STATUS_FIELD}
+	)`;
+	// Each dependent write is skipped if the preceding insert hit the cap.
+	const [[project], , , , [owner]] = await db.batch([
+		db
+			.insert(
+				projectV2,
+				"ownerId",
+				"number",
+				"title",
+				"shortDescription",
+				"readme",
+				"public",
+			)
+			.select(sql`
+				select ${user.id}, ${user.nextProjectNumber}, ${title}, ${description}, ${readme},
+					${Number(input.public ?? false)}
+				from ${user}
+				where ${user.id} = ${ownerId}
+					and (select count(*) from ${projectV2} where ${projectV2.ownerId} = ${ownerId}) < ${MAX_PROJECTS_PER_USER}
+			`)
+			.returning(),
+		db
+			.insert(projectV2Fields, "projectId", "name", "dataType", "position")
+			.select(
+				sql`select ${currentProjectId}, ${STATUS_FIELD}, 'SINGLE_SELECT', 0 where changes() > 0`,
+			),
+		insertProjectOptions(statusFieldId, STATUS_OPTIONS, sql`changes() > 0`),
+		db
+			.update(user)
+			.set({ nextProjectNumber: sql`${user.nextProjectNumber} + 1` })
+			.where(and(eq(user.id, ownerId), sql`changes() > 0`)),
+		db.select({ id: user.id }).from(user).where(eq(user.id, ownerId)),
+	]);
+	if (!project) {
+		if (owner) {
 			throw new ProjectValidationError(
 				`A user holds at most ${MAX_PROJECTS_PER_USER} projects`,
 			);
 		}
-		const number = await claimProjectNumber(ownerId);
-		const [project] = await db
-			.insert(projectV2)
-			.values({
-				ownerId,
-				number,
-				title,
-				shortDescription: description,
-				readme,
-				public: input.public ?? false,
-			})
-			.returning();
-		if (!project) throw new Error("Project insert returned no row");
-		try {
-			await insertField(project.id, {
-				name: STATUS_FIELD,
-				dataType: "SINGLE_SELECT",
-				options: STATUS_OPTIONS,
-			});
-		} catch (error) {
-			await db.delete(projectV2).where(eq(projectV2.id, project.id));
-			throw error;
-		}
-		return project;
-	});
+		throw new Error("User not found");
+	}
+	return project;
 }
 
 /** A project by its owner and per-owner number, ignoring the viewer. */
@@ -378,10 +376,9 @@ export async function listProjectsForOwner(
 }
 
 function projectSearch(search: string): SQL | undefined {
-	const pattern = containing(search);
 	return or(
-		ilike(projectV2.title, pattern),
-		ilike(projectV2.shortDescription, pattern),
+		likeContains(projectV2.title, search),
+		likeContains(projectV2.shortDescription, search),
 	);
 }
 
@@ -581,6 +578,25 @@ function checkedOptions(
 	});
 }
 
+function insertProjectOptions(
+	fieldId: number | SQL,
+	options: readonly { name: string; color: string; position?: number }[],
+	condition = sql`true`,
+) {
+	return db
+		.insert(
+			projectV2SingleSelectOptions,
+			"fieldId",
+			"name",
+			"color",
+			"position",
+		)
+		.select(sql`
+			select ${fieldId}, value ->> 'name', value ->> 'color', coalesce(value ->> 'position', key)
+			from json_each(${JSON.stringify(options)}) where ${condition}
+		`);
+}
+
 async function insertField(
 	projectId: number,
 	input: ProjectFieldInput,
@@ -593,45 +609,42 @@ async function insertField(
 		`A field name is at most ${MAX_PROJECT_FIELD_NAME_CHARS} characters`,
 	);
 	const options = checkedOptions(input);
-	const [last] = await db
-		.select({ position: projectV2Fields.position })
-		.from(projectV2Fields)
-		.where(eq(projectV2Fields.projectId, projectId))
-		.orderBy(desc(projectV2Fields.position))
-		.limit(1);
-	const [field] = await db
-		.insert(projectV2Fields)
-		.values({
-			projectId,
-			name,
-			dataType: input.dataType,
-			position: (last?.position ?? -1) + 1,
-		})
-		.returning()
-		.catch((error: unknown) => {
-			throw isUniqueViolation(error)
-				? new ProjectValidationError(`A field named ${name} already exists`)
-				: error;
-		});
-	if (!field) throw new Error("Field insert returned no row");
-	if (options.length > 0) {
-		try {
-			await db.insert(projectV2SingleSelectOptions).values(
-				options.map((option, position) => ({
-					fieldId: field.id,
-					name: option.name,
-					color: option.color,
-					position,
-				})),
+	const insert = db
+		.insert(projectV2Fields, "projectId", "name", "dataType", "position")
+		.select(sql`
+			select ${projectId}, ${name}, ${input.dataType},
+				coalesce(max(${projectV2Fields.position}), -1) + 1
+			from ${projectV2Fields} where ${projectV2Fields.projectId} = ${projectId}
+			having count(*) < ${MAX_PROJECT_FIELDS}
+		`)
+		.returning();
+	try {
+		const [field] =
+			options.length === 0
+				? await insert
+				: (
+						await db.batch([
+							insert,
+							insertProjectOptions(
+								sql`(
+						select ${projectV2Fields.id} from ${projectV2Fields}
+						where ${projectV2Fields.projectId} = ${projectId} and ${projectV2Fields.name} = ${name}
+					)`,
+								options,
+								sql`changes() > 0`,
+							),
+						])
+					)[0];
+		if (!field)
+			throw new ProjectValidationError(
+				`A project holds at most ${MAX_PROJECT_FIELDS} fields`,
 			);
-		} catch (error) {
-			await db.delete(projectV2Fields).where(eq(projectV2Fields.id, field.id));
-			throw isUniqueViolation(error)
-				? new ProjectValidationError("Duplicate option name")
-				: error;
-		}
+		return field;
+	} catch (error) {
+		throw isUniqueViolation(error)
+			? new ProjectValidationError(`A field named ${name} already exists`)
+			: error;
 	}
-	return field;
 }
 
 /** Create a field on a project the viewer owns and that is not closed. */
@@ -767,18 +780,20 @@ async function replaceOptions(
 	const updated = rows.filter((row): row is OptionUpdate => "id" in row);
 	const created = rows.filter((row): row is OptionInsert => !("id" in row));
 	try {
-		if (removed.length > 0)
-			await db
-				.delete(projectV2SingleSelectOptions)
-				.where(inArray(projectV2SingleSelectOptions.id, removed));
-		for (const row of updated) {
-			await db
+		const deleteRemoved = db
+			.delete(projectV2SingleSelectOptions)
+			.where(inArray(projectV2SingleSelectOptions.id, removed));
+		const updateKept = updated.map((row) =>
+			db
 				.update(projectV2SingleSelectOptions)
 				.set({ name: row.name, color: row.color, position: row.position })
-				.where(eq(projectV2SingleSelectOptions.id, row.id));
-		}
-		if (created.length > 0)
-			await db.insert(projectV2SingleSelectOptions).values(created);
+				.where(eq(projectV2SingleSelectOptions.id, row.id)),
+		);
+		await db.batch([
+			deleteRemoved,
+			...updateKept,
+			...(created.length ? [insertProjectOptions(fieldId, created)] : []),
+		]);
 	} catch (error) {
 		throw isUniqueViolation(error)
 			? new ProjectValidationError("Duplicate option name")
@@ -812,7 +827,7 @@ function itemTitle() {
 function itemFieldDisplay(name: string) {
 	return sql<string>`coalesce((select case ${projectV2Fields.dataType}
 		when 'TEXT' then ${projectV2ItemFieldValues.valueText}
-		when 'NUMBER' then cast(${projectV2ItemFieldValues.valueNumber} as text)
+		when 'NUMBER' then printf('%.15g', ${projectV2ItemFieldValues.valueNumber})
 		when 'DATE' then cast(${projectV2ItemFieldValues.valueDate} as text)
 		when 'SINGLE_SELECT' then ${projectV2SingleSelectOptions.name}
 		end
@@ -827,7 +842,7 @@ function itemFieldDisplay(name: string) {
 function itemSearch(search: string): SQL | undefined {
 	const filter = parseProjectFilter(search);
 	const conditions: SQL[] = filter.terms.map((term) =>
-		ilike(itemTitle(), containing(term)),
+		likeContains(itemTitle(), term),
 	);
 	if (filter.kinds.length) {
 		conditions.push(sql`(case when ${projectV2Items.issueId} is null then 'draft'
@@ -1030,15 +1045,21 @@ export async function addProjectItem(
 		values = { projectId, draftTitle: title, draftBody: body };
 	}
 	const [item] = await db
-		.insert(projectV2Items)
-		.values(values)
+		.insert(projectV2Items, "projectId", "issueId", "draftTitle", "draftBody")
+		.select(sql`
+			select ${projectId}, ${values.issueId ?? null}, ${values.draftTitle ?? null}, ${values.draftBody ?? null}
+			where (select count(*) from ${projectV2Items} where ${projectV2Items.projectId} = ${projectId}) < ${MAX_PROJECT_ITEMS}
+		`)
 		.returning()
 		.catch((error: unknown) => {
 			throw isUniqueViolation(error)
 				? new ProjectValidationError("The item is already in the project")
 				: error;
 		});
-	if (!item) throw new Error("Item insert returned no row");
+	if (!item)
+		throw new ProjectValidationError(
+			`A project holds at most ${MAX_PROJECT_ITEMS} items`,
+		);
 	await touchProject(projectId);
 	return item;
 }
@@ -1330,7 +1351,7 @@ export async function listProjectItemFieldValuesForItems(
 			projectV2Fields,
 			eq(projectV2Fields.id, projectV2ItemFieldValues.fieldId),
 		)
-		.where(inArray(projectV2ItemFieldValues.itemId, itemIds))
+		.where(inJsonArray(projectV2ItemFieldValues.itemId, itemIds))
 		.orderBy(asc(projectV2Fields.position), asc(projectV2ItemFieldValues.id));
 }
 
@@ -1417,7 +1438,7 @@ export async function searchAddableProjectItems(
 				search
 					? number !== null
 						? eq(issues.number, number)
-						: or(ilike(issues.title, containing(search)))
+						: or(likeContains(issues.title, search))
 					: undefined,
 			),
 		)

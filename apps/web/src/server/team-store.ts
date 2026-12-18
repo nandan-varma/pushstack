@@ -4,7 +4,7 @@
  * organization's whole team tree (bounded by MAX_TEAMS_PER_ORG), never from
  * the request alone.
  */
-import { and, count, eq, inArray, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { db } from "#/db";
 import {
 	type Repository,
@@ -22,6 +22,7 @@ import {
 } from "#/lib/limits";
 import { STORAGE_NAME_RE } from "#/lib/storage-name";
 import { isUniqueViolation } from "./db-errors";
+import { inJsonArray } from "./db-filters";
 import { invalidateRepositoryAccess } from "./repo-access";
 import { publicUserColumns } from "./repository-owner";
 
@@ -169,17 +170,22 @@ export async function createTeam(
 	});
 	try {
 		const [team] = await db
-			.insert(teams)
-			.values({
-				orgId,
-				slug,
-				name: input.name,
-				description: input.description || null,
-				privacy: input.privacy ?? "closed",
-				parentTeamId: parent?.id ?? null,
-			})
+			.insert(
+				teams,
+				"orgId",
+				"slug",
+				"name",
+				"description",
+				"privacy",
+				"parentTeamId",
+			)
+			.select(sql`
+				select ${orgId}, ${slug}, ${input.name}, ${input.description || null},
+					${input.privacy ?? "closed"}, ${parent?.id ?? null}
+				where (select count(*) from ${teams} where ${teams.orgId} = ${orgId}) < ${MAX_TEAMS_PER_ORG}
+			`)
 			.returning();
-		if (!team) throw new Error("Team insert returned no row");
+		if (!team) throw new TeamLimitError();
 		return team;
 	} catch (error) {
 		if (isUniqueViolation(error)) throw new TeamExistsError();
@@ -237,13 +243,15 @@ export async function updateTeam(
 
 /** Delete a team; its children move to its parent, as GitHub does. */
 export async function deleteTeam(team: Team): Promise<void> {
-	await db.transaction(async (tx) => {
-		await tx
+	await db.batch([
+		db
 			.update(teams)
-			.set({ parentTeamId: team.parentTeamId })
-			.where(eq(teams.parentTeamId, team.id));
-		await tx.delete(teams).where(eq(teams.id, team.id));
-	});
+			.set({
+				parentTeamId: sql`(select parent_team_id from ${teams} where id = ${team.id})`,
+			})
+			.where(eq(teams.parentTeamId, team.id)),
+		db.delete(teams).where(eq(teams.id, team.id)),
+	]);
 }
 
 export function findTeamBySlug(
@@ -292,7 +300,7 @@ export function listTeams(
 	userLogins?: string[],
 ): Promise<TeamPage> {
 	const memberLogins = userLogins?.length
-		? sql`exists (select 1 from ${teamMemberships} inner join ${user} on ${user.id} = ${teamMemberships.userId} where ${teamMemberships.teamId} = ${teams.id} and ${user.username} in ${userLogins})`
+		? sql`exists (select 1 from ${teamMemberships} inner join ${user} on ${user.id} = ${teamMemberships.userId} where ${teamMemberships.teamId} = ${teams.id} and ${inJsonArray(user.username, userLogins)})`
 		: undefined;
 	const visible = viewer.isOrgAdmin
 		? and(eq(teams.orgId, orgId), memberLogins)
@@ -411,12 +419,12 @@ export async function teamCounts(
 		db
 			.select({ teamId: teamMemberships.teamId, total: count() })
 			.from(teamMemberships)
-			.where(inArray(teamMemberships.teamId, teamIds))
+			.where(inJsonArray(teamMemberships.teamId, teamIds))
 			.groupBy(teamMemberships.teamId),
 		db
 			.select({ teamId: teamRepositories.teamId, total: count() })
 			.from(teamRepositories)
-			.where(inArray(teamRepositories.teamId, teamIds))
+			.where(inJsonArray(teamRepositories.teamId, teamIds))
 			.groupBy(teamRepositories.teamId),
 	]);
 	for (const row of members) {
@@ -504,21 +512,23 @@ export async function setTeamRepoPermission(
 	repoId: number,
 	permission: TeamPermission,
 ): Promise<void> {
-	const existing = await teamRepoPermission(teamId, repoId);
-	if (!existing) {
-		const [{ total } = { total: 0 }] = await db
-			.select({ total: count() })
-			.from(teamRepositories)
-			.where(eq(teamRepositories.teamId, teamId));
-		if (total >= MAX_TEAM_REPOS) throw new TeamLimitError();
-	}
-	await db
-		.insert(teamRepositories)
-		.values({ teamId, repoId, permission })
+	const [grant] = await db
+		.insert(teamRepositories, "teamId", "repoId", "permission")
+		.select(sql`
+			select ${teamId}, ${repoId}, ${permission}
+			where exists (
+				select 1 from ${teamRepositories}
+				where ${teamRepositories.teamId} = ${teamId} and ${teamRepositories.repoId} = ${repoId}
+			) or (
+				select count(*) from ${teamRepositories} where ${teamRepositories.teamId} = ${teamId}
+			) < ${MAX_TEAM_REPOS}
+		`)
 		.onConflictDoUpdate({
 			target: [teamRepositories.teamId, teamRepositories.repoId],
 			set: { permission },
-		});
+		})
+		.returning({ repoId: teamRepositories.repoId });
+	if (!grant) throw new TeamLimitError();
 	await invalidateRepositoryAccess(repoId);
 }
 

@@ -563,12 +563,12 @@ describe("discussion mutations", () => {
 			title: "locked",
 			body: "",
 		});
-		await db.execute("update discussions set locked = true");
+		await db.run("update discussions set locked = true");
 		const refused = await graphql(alice, COMMENT, {
 			input: { discussionId: discussion.id, body: "hello" },
 		});
 		expect(refused.body.errors?.[0]?.type).toBe("UNPROCESSABLE");
-		await db.execute("update discussions set locked = false");
+		await db.run("update discussions set locked = false");
 	});
 
 	it("edits and deletes a comment", async () => {

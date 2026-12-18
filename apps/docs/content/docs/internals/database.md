@@ -39,6 +39,15 @@ Thread reads go through `thread-store.ts`: one list query serves the web and
 REST lists — a single indexed `SELECT` per page, with the total from
 `count(*) over ()` and a separate count only for a page past the end.
 
+## D1 limits that shape the code
+
+| Limit | Effect |
+| --- | --- |
+| 100 bound parameters per statement | Variable-size inserts go through `insertAll` (`src/db/bulk.ts`), which splits rows into statements that fit and sends one atomic `db.batch()`. Variable `IN` lists use `inJsonArray` (`db-filters.ts`), which packs the values into one JSON parameter. |
+| 2 MB per row or value | Large payloads (Git objects, release assets, wiki and gist content) live in R2 and Durable Objects, never in D1 columns. |
+| 10 GB per database | Holds metadata only; repository bytes are in R2. |
+| No interactive transactions | Atomic multi-step writes are `db.batch()`; cross-step caps use a guarded single statement or the `RepoStore` lease. |
+
 ## Migrations
 
 From `apps/web`, generate with `pnpm db:generate`, review the SQL in

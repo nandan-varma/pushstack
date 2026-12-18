@@ -1,10 +1,12 @@
-import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, count, eq, sql } from "drizzle-orm";
 import { db } from "#/db";
 import { labels, threadLabels } from "#/db/app-schema";
+import { insertAll } from "#/db/bulk";
 import { DEFAULT_LABELS, type LabelView } from "#/lib/labels";
 import { MAX_LABELS_PER_REPOSITORY, MAX_LABELS_PER_THREAD } from "#/lib/limits";
 import { bestEffort } from "./best-effort";
 import { isUniqueViolation } from "./db-errors";
+import { inJsonArray } from "./db-filters";
 import {
 	assertRepositoryCapacity,
 	withRepositoryCapacityLock,
@@ -124,10 +126,11 @@ export async function deleteRepoLabelById(
 }
 
 export async function createDefaultLabels(repoId: number): Promise<void> {
-	await db
-		.insert(labels)
-		.values(DEFAULT_LABELS.map((label) => ({ repoId, ...label })))
-		.onConflictDoNothing();
+	await insertAll(
+		labels,
+		DEFAULT_LABELS.map((label) => ({ repoId, ...label })),
+		{ onConflictDoNothing: true },
+	);
 }
 
 export function listLabels(repoId: number): Promise<LabelView[]> {
@@ -198,7 +201,7 @@ export async function setThreadLabels(
 					.where(
 						and(
 							eq(labels.repoId, repoId),
-							inArray(sql`lower(${labels.name})`, wanted),
+							inJsonArray(sql`lower(${labels.name})`, wanted),
 						),
 					);
 	const known = new Set(chosen.map((label) => label.name.toLowerCase()));
@@ -213,17 +216,16 @@ export async function setThreadLabels(
 	const added = chosen.filter((label) => !currentIds.has(label.id));
 	const removed = current.filter((label) => !chosenIds.has(label.id));
 
-	if (added.length > 0) {
-		await db
-			.insert(threadLabels)
-			.values(added.map((label) => ({ issueId, labelId: label.id })))
-			.onConflictDoNothing();
-	}
+	await insertAll(
+		threadLabels,
+		added.map((label) => ({ issueId, labelId: label.id })),
+		{ onConflictDoNothing: true },
+	);
 	if (removed.length > 0) {
 		await db.delete(threadLabels).where(
 			and(
 				eq(threadLabels.issueId, issueId),
-				inArray(
+				inJsonArray(
 					threadLabels.labelId,
 					removed.map((label) => label.id),
 				),

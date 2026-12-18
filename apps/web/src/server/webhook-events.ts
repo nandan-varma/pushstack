@@ -7,7 +7,7 @@
  * and never fails the write that triggered it; GitHub also never retries a
  * failed delivery.
  */
-import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import type { RefUpdateCommand, RefUpdateResult } from "git-fs-s3/http";
 import { db } from "#/db";
 import { issues, pullRequests, webhooks } from "#/db/app-schema";
@@ -20,6 +20,7 @@ import {
 import { afterResponse } from "./after-response";
 import { bestEffort } from "./best-effort";
 import { commitsInUpdate } from "./commit-references";
+import { jsonArrayContains } from "./db-filters";
 import { ownerKeyOf } from "./git-storage-naming";
 import {
 	findRepositoryById,
@@ -44,8 +45,8 @@ async function hooksListeningTo(
 				eq(webhooks.repoId, repoId),
 				eq(webhooks.active, true),
 				or(
-					sql`${webhooks.events} @> ${JSON.stringify([event])}::jsonb`,
-					sql`${webhooks.events} @> '["*"]'::jsonb`,
+					jsonArrayContains(webhooks.events, event),
+					jsonArrayContains(webhooks.events, "*"),
 				),
 			),
 		);

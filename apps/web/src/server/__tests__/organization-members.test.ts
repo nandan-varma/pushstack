@@ -75,7 +75,7 @@ beforeAll(async () => {
 });
 
 async function accessFor(base: BasePermission, direct: DirectRole | null) {
-	await db.execute(
+	await db.run(
 		sql`update organizations set default_repository_permission = ${base} where id = ${organizationId}`,
 	);
 	await db
@@ -129,13 +129,13 @@ describe("the organization base permission", () => {
 	);
 
 	it("grants nothing while the membership is pending", async () => {
-		await db.execute(
+		await db.run(
 			sql`update org_memberships set state = 'pending' where org_id = ${organizationId} and user_id = ${users.orgmember.id}`,
 		);
 		const access = await accessFor("admin", null);
 		expect(access.canRead).toBe(false);
 		expect(access.role).toBe("anonymous");
-		await db.execute(
+		await db.run(
 			sql`update org_memberships set state = 'active' where org_id = ${organizationId} and user_id = ${users.orgmember.id}`,
 		);
 	});
@@ -143,7 +143,7 @@ describe("the organization base permission", () => {
 
 describe("organization membership REST", () => {
 	beforeAll(async () => {
-		await db.execute(
+		await db.run(
 			sql`update organizations set default_repository_permission = 'read' where id = ${organizationId}`,
 		);
 	});

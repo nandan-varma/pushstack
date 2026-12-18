@@ -1,13 +1,11 @@
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 import { drizzle } from "drizzle-orm/d1";
 import { migrate } from "drizzle-orm/d1/migrator";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { relations } from "#/db/relations";
 import { openD1, openLocalD1 } from "./d1-binding";
 
-const migrationsFolder = fileURLToPath(
-	new URL("../../drizzle", import.meta.url),
-);
+const migrationsFolder = resolve(import.meta.dirname, "../../drizzle");
 
 let migrationSql: string | undefined;
 
