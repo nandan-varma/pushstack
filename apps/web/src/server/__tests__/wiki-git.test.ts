@@ -2,7 +2,7 @@
  * @vitest-environment node
  *
  * Wiki git over HTTP (#392): `/{owner}/{repo}.wiki.git` clones and pushes
- * through the real dispatcher on pglite + the in-memory git store. Who may
+ * through the real dispatcher on D1 + the in-memory git store. Who may
  * push is the wiki edit policy (a collaborator, or a signed-in user on a
  * public wiki unless restricted), and a wiki push runs none of a repository's
  * post-push bookkeeping.
@@ -13,7 +13,7 @@ import git from "isomorphic-git";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

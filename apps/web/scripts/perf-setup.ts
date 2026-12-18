@@ -1,10 +1,25 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
 import { eq } from "drizzle-orm";
-import { db } from "#/db";
 import { repositories, tokens } from "#/db/app-schema";
 import { user } from "#/db/schema";
 import { bytesToBase64Url, randomBytes } from "#/lib/bytes";
 import { hashToken, TOKEN_PREFIX } from "#/lib/token-scopes";
-import { initBareRepo } from "#/server/git-repo";
+import { migrateLocalD1 } from "../src/test/d1-db";
+import { registerLocalRuntime } from "./local-runtime";
+
+if (process.env.NODE_ENV === "production") {
+	throw new Error("Performance fixtures require an offline local database");
+}
+const directory = path.resolve(
+	process.env.PUSHSTACK_LOCAL_DIR ?? ".pushstack-local",
+);
+process.env.PUSHSTACK_LOCAL_DIR = directory;
+mkdirSync(directory, { recursive: true });
+await migrateLocalD1(directory);
+const hooks = registerLocalRuntime();
+const { db } = await import("#/db");
+const { initBareRepo } = await import("#/server/git-repo");
 
 const USER_ID = "perf-test-user";
 const USERNAME = "perfuser";
@@ -51,9 +66,8 @@ async function main() {
 	);
 }
 
-main()
-	.then(() => process.exit(0))
-	.catch((err) => {
-		console.error(err);
-		process.exit(1);
-	});
+try {
+	await main();
+} finally {
+	hooks.deregister();
+}

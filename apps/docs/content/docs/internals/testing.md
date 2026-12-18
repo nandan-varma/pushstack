@@ -8,10 +8,9 @@ description: "Vitest and Playwright layout, conventions and known gaps."
 Tests live in `__tests__/` beside the code they cover.
 
 **Behavior tests run the real stack, not module mocks**: the server functions
-execute against an in-memory pglite holding the real schema (a template built
-once per run, so a new schema file must be added to `SCHEMA_SOURCE_FILES` or
-the cached template goes stale), the in-memory git store (`git-fs.ts` without
-R2 env vars), and a faked session from `app-harness.ts`
+use the production Drizzle D1 driver with a fresh in-memory SQLite database
+created from the checked-in migrations, an in-memory Git store, and a faked
+session from `app-harness.ts`
 (`signIn`/`signOut`, `createUsers`, `rejectsNotFound`). A mock silently drifts
 from the code it replaces. Where one is unavoidable, spread
 `importOriginal()` and override the single export under test: a replacement
@@ -23,7 +22,7 @@ helpers by relative path:
 
 ```ts
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock("#/server/session", async () => (await import("../../test/app-harness")).sessionModule);
@@ -58,12 +57,9 @@ viewers, upload, comment forms) are covered only by e2e.
 Config is `apps/web/playwright.config.ts`; `pnpm test:e2e` (`:ui`, `:headed`)
 runs it. Two rules before touching it:
 
-- It loads `.env.local` directly, into both the dev server and the test files,
-  and creates and deletes users — point it at a dev database, never production.
-  The helpers refuse a non-local `DATABASE_URL` unless `E2E_ALLOW_REMOTE_DB=1`
-  because `.env.local` is the file most likely to point at a real one.
-  Set `E2E_BASE_URL` to run against a deployed staging Worker instead of starting
-  the dev server. The test runner still needs the corresponding `DATABASE_URL`.
+- Playwright starts `pnpm dev:local` with a dedicated SQLite file under
+  `.pushstack-local/e2e/`. Tests that create, verify or delete users require that
+  local database. Specs that don't use those fixtures can use `E2E_BASE_URL`.
 - It runs with one worker on purpose: all specs share one dev server, one
   database and one auth rate limiter, and parallel workers produced contention
   that looked like flaky rate-limit failures and let hydration lag behind input.

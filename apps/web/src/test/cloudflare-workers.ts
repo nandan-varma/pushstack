@@ -8,8 +8,9 @@ import {
 	RATE_LIMIT_POLICIES,
 	type RateLimitPolicy,
 } from "#/server/rate-limit-config";
-
 import type { ReleaseMultipartUpload } from "#/server/release-multipart";
+import { openLocalD1 } from "./d1-binding";
+import { createTestD1 } from "./d1-db";
 
 export interface TestRateLimitBinding {
 	type: "rate-limit";
@@ -64,7 +65,14 @@ function createBinding(policy: RateLimitPolicy): TestRateLimitBinding {
 }
 
 const bindings = new Map<string, TestRateLimitBinding>();
-export const env: Record<string, unknown> = {};
+let db: D1Database | undefined;
+export const env: { DB: D1Database; [key: string]: unknown } = {
+	get DB() {
+		const localDir = process.env.PUSHSTACK_LOCAL_DIR;
+		db ??= localDir ? openLocalD1(localDir).binding : createTestD1().binding;
+		return db;
+	},
+};
 
 // Unrelated tests share anonymous IPs and are about other behavior, so limits
 // only refuse when a rate-limit test opts in. Counters, calls and failure

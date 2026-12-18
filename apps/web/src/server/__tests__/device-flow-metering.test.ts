@@ -2,7 +2,7 @@
  * @vitest-environment node
  *
  * The approval page's server functions (`getDeviceAuthorization`,
- * `decideDeviceAuthorization`) against pglite: every user-code attempt is
+ * `decideDeviceAuthorization`) against D1: every user-code attempt is
  * counted per signed-in user and per client IP, a refusal is a 429 with
  * Retry-After, and an uncountable attempt is refused (fail closed).
  */
@@ -17,7 +17,7 @@ const http = vi.hoisted(() => ({
 }));
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock("@tanstack/react-start/server", () => ({

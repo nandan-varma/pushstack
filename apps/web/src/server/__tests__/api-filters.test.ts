@@ -2,13 +2,13 @@
  * @vitest-environment node
  *
  * GitHub's list filters and body fields over `/api/v3`, end to end (the real
- * dispatcher over pglite). A filter the server implements must shrink the
+ * dispatcher over D1). A filter the server implements must shrink the
  * result; one it does not must be a 422 naming it, never a silent no-op.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

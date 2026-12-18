@@ -1,31 +1,19 @@
-/**
- * `pnpm dev:local`: run PushStack with no cloud accounts. Git objects live on
- * disk (git-fs-s3's FileObjectStore) and the database is an on-disk
- * pglite (src/db/index.ts), both under `.pushstack-local/` (override with
- * PUSHSTACK_LOCAL_DIR). Vite runs in Node for this path because Workers'
- * virtual filesystem is per-request memory, so pglite/disk git cannot live
- * inside workerd. Emails print to the terminal (src/lib/email.ts).
- *
- * Variables from `.env.local` that would reach real services — Postgres and Resend —
- * are blanked here, and email is forced to log mode, so this never touches
- * production even when `.env.local` points at it. Delete `.pushstack-local/`
- * to start over.
- */
+// Run Vite in Node with on-disk SQLite and Git under PUSHSTACK_LOCAL_DIR.
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
+import { migrateLocalD1 } from "../src/test/d1-db";
 
 const localDir = path.resolve(
 	process.env.PUSHSTACK_LOCAL_DIR ?? ".pushstack-local",
 );
 mkdirSync(localDir, { recursive: true });
 
-const blank = ["DATABASE_URL", "RESEND_API_KEY"];
 // `PORT` lets several worktrees run their own local server side by side.
 const port = process.env.PORT || "3000";
 const env: NodeJS.ProcessEnv = {
 	...process.env,
-	...Object.fromEntries(blank.map((name) => [name, ""])),
+	RESEND_API_KEY: "",
 	PUSHSTACK_LOCAL_DIR: localDir,
 	BETTER_AUTH_URL: `http://localhost:${port}`,
 	EMAIL_MODE: "log",
@@ -35,17 +23,7 @@ const env: NodeJS.ProcessEnv = {
 		"pushstack-local-dev-secret-not-for-production",
 };
 
-const setup = spawn("pnpm", ["exec", "tsx", "scripts/seed-local.ts"], {
-	env,
-	stdio: "inherit",
-});
-await new Promise<void>((resolve, reject) => {
-	setup.once("error", reject);
-	setup.once("exit", (code) => {
-		if (code === 0) resolve();
-		else reject(new Error(`Local database setup exited with ${code}`));
-	});
-});
+await migrateLocalD1(localDir);
 
 console.info(`[dev:local] data in ${localDir}`);
 const vite = spawn(

@@ -1,7 +1,7 @@
 /**
  * @vitest-environment node
  *
- * OAuth apps and the authorization-code grant against pglite: registration
+ * OAuth apps and the authorization-code grant against D1: registration
  * (the secret is stored only as a hash), the consent lookup, the exchange of a
  * code for a token (single use, client and redirect checked), and revocation.
  */
@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 
 const { db } = await import("#/db");

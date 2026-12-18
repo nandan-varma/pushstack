@@ -13,13 +13,11 @@ const localEnv = {
 	NODE_ENV: "development",
 	PUSHSTACK_LOCAL_DIR: localDir,
 	BETTER_AUTH_URL: "http://localhost:3000",
-	DATABASE_URL: "",
 };
 
 test.each([
 	{ NODE_ENV: "production" },
 	{ PUSHSTACK_LOCAL_DIR: "" },
-	{ DATABASE_URL: "postgres://example.invalid/production" },
 	{ BETTER_AUTH_URL: "https://git.example.invalid" },
 	{ BETTER_AUTH_URL: "http://localhost.example.invalid" },
 ])(

@@ -4,12 +4,12 @@
  * Wiki storage (#391): the wiki is a second bare repository at
  * `repos/{owner}/{repo}/wiki/git` on `master`, moved and deleted with its
  * repository, not copied by a fork; `has_wiki` defaults to true and a name
- * ending in `.wiki` is refused. pglite + the in-memory git store.
+ * ending in `.wiki` is refused. D1 + the in-memory git store.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

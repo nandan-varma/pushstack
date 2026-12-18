@@ -35,8 +35,8 @@ objects through the R2 binding without a working directory or local scratch copy
 
 ## Storage
 
-- **Neon Postgres** — application metadata (users, repositories, issues, pull
-  requests and comments), accessed via `pg` over Hyperdrive. See
+- **Cloudflare D1** — application metadata (users, repositories, issues, pull
+  requests and comments), accessed via Drizzle. See
   [database.md](/docs/internals/database).
 - **Cloudflare R2** — Git objects, packs and release assets, accessed through
   `env.STORAGE` using the keys defined in `git-storage-naming.ts`.

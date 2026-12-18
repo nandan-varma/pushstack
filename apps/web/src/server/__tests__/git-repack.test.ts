@@ -2,16 +2,16 @@
  * @vitest-environment node
  *
  * Pack consolidation against real fragmented packs: real isomorphic-git over
- * git-fs.ts's in-memory store, the repo lock over pglite.
+ * git-fs.ts's in-memory store, the repo lock over D1.
  */
 import { authorNow, commitFilesToBare } from "git-fs-s3/ops";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 
-// Boot the database (pglite) at collection, not inside the first test that
+// Boot the database at collection, not inside the first test that
 // takes the repo lock: under a loaded full run that boot alone can pass 5s.
 await import("#/db");
 const { gitFs } = await import("../git-fs");

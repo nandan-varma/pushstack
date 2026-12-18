@@ -2,7 +2,7 @@
  * @vitest-environment node
  *
  * `GET /search/repositories`, `GET /search/issues` and `GET /meta` over the real
- * dispatcher and pglite: what each query finds for an anonymous caller and for
+ * dispatcher and D1: what each query finds for an anonymous caller and for
  * readers, what it refuses (a 422 naming the qualifier, never a wider answer),
  * and the sort, order and page bounds.
  */
@@ -11,7 +11,7 @@ import pkg from "../../../package.json" with { type: "json" };
 
 const { queries } = vi.hoisted(() => ({ queries: [] as string[] }));
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb({
+	db: await (await import("../../test/d1-db")).createTestDb({
 		onQuery: (query) => queries.push(query),
 	}),
 }));

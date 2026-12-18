@@ -2,7 +2,7 @@
  * @vitest-environment node
  *
  * Real-gh smoke test: the stock GitHub CLI against the app's real route
- * handlers (`/api/v3/$`, `/api/graphql`, git smart HTTP at the clone URL) over pglite and an
+ * handlers (`/api/v3/$`, `/api/graphql`, git smart HTTP at the clone URL) over D1 and an
  * in-memory S3, exactly as a GitHub Enterprise Server host. gh runs with a
  * scratch GH_CONFIG_DIR and HOME: it never sees the user's own config.
  *
@@ -37,14 +37,13 @@ const run = promisify(execFile);
 const GH_HOST = "pushstack.test";
 
 vi.hoisted(() => {
-	process.env.DATABASE_URL ??= "postgresql://test@localhost/test";
 	process.env.BETTER_AUTH_SECRET ??=
 		"test-better-auth-secret-with-32-plus-characters";
 	process.env.BETTER_AUTH_URL ??= "https://pushstack.test";
 });
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../src/test/pglite-db")).createTestDb(),
+	db: await (await import("../../src/test/d1-db")).createTestDb(),
 }));
 vi.mock("#/lib/auth", () => ({
 	auth: { api: { getSession: vi.fn(async () => null) } },

@@ -61,7 +61,7 @@ const ENV = vi.hoisted(() => {
 });
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 
 const { installTestR2 } = await import("../../test/cloudflare-workers");

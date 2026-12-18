@@ -1,32 +1,26 @@
 /**
  * @vitest-environment node
  *
- * Real Better Auth (email + username plugin) against in-memory Postgres
- * (pglite): sign-up still sets a username, profile edits still work, but the
- * username and email — which repository storage keys derive from — can't be
- * changed afterwards. The email refusal is asserted twice: once through the
+ * Real Better Auth against in-memory D1: sign-up sets a username, and profile
+ * edits cannot change usernames or email addresses. The email refusal is asserted twice: once through the
  * public API and once against this app's own `databaseHooks` refusal, because
  * Better Auth's own guard would mask a missing entry in that list.
  */
 import { describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
-	process.env.DATABASE_URL ??= "postgresql://test@localhost/test";
 	process.env.BETTER_AUTH_SECRET ??=
 		"test-better-auth-secret-with-32-plus-characters";
 });
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 
 vi.mock("../email", () => ({ sendEmail: vi.fn(async () => undefined) }));
 
-// Load Better Auth, build its context and boot the database (pglite) at
-// collection, so the first test is not charged with that startup (about 4s
-// idle; past 5s under a full parallel run).
+// Initialize Better Auth before the timed test cases.
 await (await import("../auth")).auth.$context;
-await import("#/db/index");
 
 describe("immutable user fields", () => {
 	it.each(["repo", "users", "RePo", "UsErS"])(
@@ -51,7 +45,7 @@ describe("immutable user fields", () => {
 			);
 			expect(response.status).toBe(400);
 			expect(await response.json()).toMatchObject({ code: "INVALID_USERNAME" });
-			const { db } = await import("#/db/index");
+			const { db } = await import("#/db");
 			expect(
 				await db.query.user.findFirst({
 					where: { username: username.toLowerCase() },
@@ -60,9 +54,9 @@ describe("immutable user fields", () => {
 		},
 	);
 
-	it("keeps username and email fixed after sign-up, allows other profile edits", async () => {
+	it("allocates an API ID and keeps username and email fixed after sign-up", async () => {
 		const { auth } = await import("../auth");
-		const { db } = await import("#/db/index");
+		const { db } = await import("#/db");
 		const { user } = await import("../../db/schema");
 		const { eq } = await import("drizzle-orm");
 
@@ -77,6 +71,9 @@ describe("immutable user fields", () => {
 		const userId = signUp.user.id;
 		const [created] = await db.select().from(user).where(eq(user.id, userId));
 		expect(created?.username).toBe("octocat");
+		expect(created?.apiId).toBeGreaterThan(0);
+		expect(created?.nextProjectNumber).toBe(1);
+		expect(signUp.user).not.toHaveProperty("apiId");
 
 		await db
 			.update(user)

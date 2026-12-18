@@ -2,16 +2,16 @@
  * @vitest-environment node
  *
  * The GitHub-compatible REST API's pull requests surface (`/api/v3`), end to
- * end: the real dispatcher over pglite and git-fs.ts's in-memory store.
+ * end: the real dispatcher over D1 and git-fs.ts's in-memory store.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 // Holds the `race` head's insert for a moment after its duplicate check, so
-// an unlocked check-then-insert interleaves deterministically in pglite.
+// an unlocked check-then-insert interleaves deterministically in D1.
 vi.mock("../pull-request-store", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../pull-request-store")>();
 	return {

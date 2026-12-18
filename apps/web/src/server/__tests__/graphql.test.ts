@@ -1,13 +1,13 @@
 /**
  * @vitest-environment node
  *
- * GitHub's GraphQL API (`/api/graphql`): the real handler over pglite and
+ * GitHub's GraphQL API (`/api/graphql`): the real handler over D1 and
  * the in-memory git store, with real personal access tokens.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

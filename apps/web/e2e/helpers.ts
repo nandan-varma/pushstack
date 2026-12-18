@@ -1,84 +1,43 @@
+import type { SQLInputValue } from "node:sqlite";
 import type { Page } from "@playwright/test";
-import { Client } from "pg";
+import { openLocalD1 } from "../src/test/d1-binding";
 
-// Shared across every e2e spec that needs a real, disposable user: registers
-// go through the actual Postgres database (see auth.spec.ts's original
-// comment) since there's no way to read the real verification email here.
-//
-// These helpers DELETE rows, and `.env.local` is the file a developer is most
-// likely to have pointed at a real database, so the client refuses a non-local
-// host unless `E2E_ALLOW_REMOTE_DB=1` is set deliberately.
-function databaseUrl() {
-	const url = process.env.DATABASE_URL;
-	if (!url) {
-		throw new Error("DATABASE_URL is not set — cannot verify test user email");
+function withDatabase<T>(
+	fn: (sqlite: ReturnType<typeof openLocalD1>["sqlite"]) => T,
+): T {
+	const localDir = process.env.PUSHSTACK_LOCAL_DIR;
+	if (!localDir || process.env.E2E_BASE_URL) {
+		throw new Error("These e2e fixtures require the local Playwright database");
 	}
-	let host: string;
+	const { sqlite } = openLocalD1(localDir);
 	try {
-		host = new URL(url).hostname;
-	} catch {
-		throw new Error(
-			"DATABASE_URL is not a valid URL — cannot verify test user email",
-		);
-	}
-	const isLocal =
-		host === "localhost" || host === "127.0.0.1" || host === "::1";
-	if (!isLocal && process.env.E2E_ALLOW_REMOTE_DB !== "1") {
-		throw new Error(
-			`Refusing to run e2e against the remote database ${host}: these helpers ` +
-				"delete rows. Point DATABASE_URL at a local database, or set " +
-				"E2E_ALLOW_REMOTE_DB=1 to run against this one on purpose.",
-		);
-	}
-	return url;
-}
-
-async function withClient<T>(fn: (client: Client) => Promise<T>): Promise<T> {
-	const client = new Client({ connectionString: databaseUrl() });
-	await client.connect();
-	try {
-		return await fn(client);
+		return fn(sqlite);
 	} finally {
-		await client.end();
+		sqlite.close();
 	}
 }
 
-/** Tagged template over pg, preserving the old neon-on-row-array shape. */
 export function dbClient() {
-	return async (strings: TemplateStringsArray, ...values: unknown[]) => {
-		let text = "";
-		const params: unknown[] = [];
-		strings.forEach((part, index) => {
-			text += part;
-			if (index < values.length) {
-				params.push(values[index]);
-				text += `$${params.length}`;
-			}
-		});
-		const result = await withClient((client) => client.query(text, params));
-		return result.rows;
-	};
+	return async (strings: TemplateStringsArray, ...values: SQLInputValue[]) =>
+		withDatabase((sqlite) => sqlite.prepare(strings.join("?")).all(...values));
 }
 
 export async function verifyUserEmail(email: string) {
-	await withClient((client) =>
-		client.query('UPDATE "user" SET "emailVerified" = true WHERE email = $1', [
-			email,
-		]),
+	withDatabase((sqlite) =>
+		sqlite
+			.prepare('UPDATE "user" SET email_verified = 1 WHERE email = ?')
+			.run(email),
 	);
 }
 
 export async function deleteTestUser(email: string) {
-	await withClient(async (client) => {
-		await client.query(
-			'DELETE FROM "session" WHERE "userId" IN (SELECT id FROM "user" WHERE email = $1)',
-			[email],
-		);
-		await client.query(
-			'DELETE FROM "account" WHERE "userId" IN (SELECT id FROM "user" WHERE email = $1)',
-			[email],
-		);
-		await client.query('DELETE FROM "user" WHERE email = $1', [email]);
+	withDatabase((sqlite) => {
+		sqlite
+			.prepare(
+				"DELETE FROM logins WHERE kind = 'user' AND ref_id IN (SELECT id FROM user WHERE email = ?)",
+			)
+			.run(email);
+		sqlite.prepare('DELETE FROM "user" WHERE email = ?').run(email);
 	});
 }
 

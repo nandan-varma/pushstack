@@ -2,12 +2,12 @@
  * @vitest-environment node
  *
  * The notifications REST API (`/notifications`, `/repos/{o}/{r}/notifications`,
- * `/notifications/threads/{id}[/subscription]`) end to end over pglite.
+ * `/notifications/threads/{id}[/subscription]`) end to end over D1.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

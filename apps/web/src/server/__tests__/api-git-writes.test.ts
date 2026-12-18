@@ -3,13 +3,13 @@
  *
  * The REST API's Git database writes: blobs, trees, commits, annotated tags
  * and refs — the blob → tree → commit → ref sequence clients like Octokit
- * use to commit without a working tree — end to end over pglite and the
+ * use to commit without a working tree — end to end over D1 and the
  * in-memory git store.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

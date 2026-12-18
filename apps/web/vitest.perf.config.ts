@@ -11,7 +11,7 @@ const cloudflareWorkersAlias = [
 ];
 
 /**
- * Timings against the local pglite + on-disk git data dir, never a cloud
+ * Timings against the local SQLite + on-disk git data dir, never a cloud
  * service. `PUSHSTACK_LOCAL_DIR` is overridable so a fixture copy can be used
  * while the dev server holds the default one.
  */
@@ -30,7 +30,6 @@ export default defineConfig({
 		env: {
 			PUSHSTACK_LOCAL_DIR: process.env.PERF_LOCAL_DIR ?? ".pushstack-local",
 			PUSHSTACK_PERF_LOG: "0",
-			DATABASE_URL: "",
 			BETTER_AUTH_URL: "http://localhost:3000",
 			BETTER_AUTH_SECRET: "pushstack-local-dev-secret-not-for-production",
 		},

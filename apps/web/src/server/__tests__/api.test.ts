@@ -2,14 +2,14 @@
  * @vitest-environment node
  *
  * The GitHub-compatible REST API (`/api/v3`), end to end: the real dispatcher
- * over real Postgres (pglite) and git-fs.ts's in-memory store. Requests carry
+ * over real D1 and git-fs.ts's in-memory store. Requests carry
  * real personal access tokens; only the web session (used here to mint
  * tokens and seed commits) is faked.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("#/db", async () => ({
-	db: await (await import("../../test/pglite-db")).createTestDb(),
+	db: await (await import("../../test/d1-db")).createTestDb(),
 }));
 vi.mock("@tanstack/react-start", () => import("../../test/server-test-utils"));
 vi.mock(

@@ -1,5 +1,4 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
-import { withRequestDatabase } from "#/db/index";
 
 /**
  * A gist's clone URL (`/{id}.git/…`, or `/gist/{id}.git/…` as gh asks for on
@@ -54,10 +53,8 @@ function withSecurityHeaders(request: Request, response: Response): Response {
 	});
 }
 
-const fetch = (request: Request): Promise<Response> =>
-	withRequestDatabase(async () =>
-		withSecurityHeaders(request, await baseFetch(request)),
-	);
+const fetch = async (request: Request): Promise<Response> =>
+	withSecurityHeaders(request, await baseFetch(request));
 
 const serverEntry = createServerEntry({ fetch });
 
