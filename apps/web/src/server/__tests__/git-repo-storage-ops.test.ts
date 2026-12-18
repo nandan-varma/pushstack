@@ -30,6 +30,7 @@ vi.mock("../perf-log", () => ({
 	perfStep: vi.fn((_label: string, fn: () => Promise<unknown>) => fn()),
 	recordCacheHit: vi.fn(),
 	recordCacheMiss: vi.fn(),
+	requestScope: vi.fn(() => undefined),
 }));
 
 import { invalidateRepoCache } from "git-edge";
