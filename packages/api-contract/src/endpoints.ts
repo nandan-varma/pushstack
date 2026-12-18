@@ -1128,30 +1128,6 @@ export const endpoints = defineEndpoints({
 		params: branchParams,
 		response: noContent,
 	},
-	"repos/get-force-push-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/set-force-push-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/delete-force-push-protection": {
-		params: branchParams,
-		response: noContent,
-	},
-	"repos/get-deletion-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/set-deletion-protection": {
-		params: branchParams,
-		response: branchProtectionToggle,
-	},
-	"repos/delete-deletion-protection": {
-		params: branchParams,
-		response: noContent,
-	},
 	"repos/list-tags": {
 		params: repoParams,
 		query: pagination,

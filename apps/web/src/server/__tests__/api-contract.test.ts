@@ -249,12 +249,6 @@ beforeAll(async () => {
 	await check(`${protection}/enforce_admins`);
 	await check(`${protection}/enforce_admins`, post(alice, {}));
 	await check(`${protection}/enforce_admins`, del(alice));
-	await check(`${protection}/allow_force_pushes`);
-	await check(`${protection}/allow_force_pushes`, post(alice, {}));
-	await check(`${protection}/allow_force_pushes`, del(alice));
-	await check(`${protection}/allow_deletions`);
-	await check(`${protection}/allow_deletions`, post(alice, {}));
-	await check(`${protection}/allow_deletions`, del(alice));
 	await check(`${protection}/required_pull_request_reviews`, del(alice));
 	await check(`${protection}/required_status_checks`, del(alice));
 	await check(protection, del(alice));

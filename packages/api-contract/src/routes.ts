@@ -667,38 +667,6 @@ export const routes = {
 		docs: `${DOCS}/branches/branch-protection#delete-admin-branch-protection`,
 		status: 204,
 	},
-	"repos/get-force-push-protection": {
-		method: "GET",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_force_pushes",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/set-force-push-protection": {
-		method: "POST",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_force_pushes",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/delete-force-push-protection": {
-		method: "DELETE",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_force_pushes",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-		status: 204,
-	},
-	"repos/get-deletion-protection": {
-		method: "GET",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_deletions",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/set-deletion-protection": {
-		method: "POST",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_deletions",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-	},
-	"repos/delete-deletion-protection": {
-		method: "DELETE",
-		path: "/repos/{owner}/{repo}/branches/{+branch}/protection/allow_deletions",
-		docs: `${DOCS}/branches/branch-protection#get-branch-protection`,
-		status: 204,
-	},
 	"repos/get-branch": {
 		method: "GET",
 		path: "/repos/{owner}/{repo}/branches/{+branch}",

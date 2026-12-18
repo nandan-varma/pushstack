@@ -1163,13 +1163,7 @@
 	"absentFromGitHub": [
 		"git/list-refs",
 		"repos/create-release-asset-upload",
-		"repos/delete-deletion-protection",
-		"repos/delete-force-push-protection",
 		"repos/finish-release-asset-upload",
-		"repos/upload-release-asset-part",
-		"repos/get-deletion-protection",
-		"repos/get-force-push-protection",
-		"repos/set-deletion-protection",
-		"repos/set-force-push-protection"
+		"repos/upload-release-asset-part"
 	]
 }

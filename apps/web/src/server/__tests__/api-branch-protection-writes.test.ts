@@ -204,12 +204,8 @@ describe("the write sub-resources", () => {
 		);
 	});
 
-	it("sets and clears each toggle", async () => {
-		for (const name of [
-			"enforce_admins",
-			"allow_force_pushes",
-			"allow_deletions",
-		]) {
+	it("sets and clears enforce_admins", async () => {
+		for (const name of ["enforce_admins"]) {
 			const set = await call(`${protection()}/${name}`, {
 				...asToken(alice),
 				method: "POST",
