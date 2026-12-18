@@ -904,7 +904,10 @@ async function applyReceivePackAfterInit(
 				...(stored
 					? {
 							pack: {
-								sha: stored.base,
+								// The manifest keys a pack by its bare checksum, as the pending
+								// row the index write recorded does: a "pack-" prefix here would
+								// leave that row pending, to be reaped with the pack's objects.
+								sha: stored.base.replace(/^pack-/, ""),
 								key: stored.packKey,
 								size: stored.size,
 								objectCount: stored.objectCount,

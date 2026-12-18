@@ -38,17 +38,21 @@ export default defineConfig(({ mode }) => {
 		: requiredEnv("RESEND_EMAIL_FROM", mode);
 	return {
 		worker: {
-			name: "pushstack",
+			name: production ? "pushstack" : "pushstack-staging",
 			compatibilityDate: "2026-12-17",
 			compatibilityFlags: ["global_fetch_strictly_public"],
 			entrypoint,
-			domains: production ? ["git.nandan.fyi"] : [],
+			domains: [production ? "git.nandan.fyi" : "pushstack-staging.nandan.fyi"],
 			observability: { enabled: true },
 			limits: { cpuMs: 30_000 },
 			exports: { RepoStore: exports.durableObject({ storage: "sqlite" }) },
 			env: {
+				// Staging has its own database (pushstack_staging) behind its own
+				// Hyperdrive config, never production's.
 				HYPERDRIVE: bindings.hyperdrive({
-					id: "80e403e77bff48d1a4775b78dc67b1bf",
+					id: production
+						? "80e403e77bff48d1a4775b78dc67b1bf"
+						: "051855701c3c41239407dd80dc18fb7e",
 				}),
 				STORAGE: bindings.r2({
 					name: production ? "pushstack" : "pushstack-staging",

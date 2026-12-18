@@ -152,10 +152,11 @@ Setup page and can be copied from there.
 | `401 Invalid credentials` | The token is wrong, or was revoked, or has expired. |
 | `403 … no write access` | The token is valid but its scope is `repo:read`, or your account has only read access to that repository. |
 | `non-fast-forward, ref updated by another push` | The ref moved since your last fetch, so the update was rejected. Run `git fetch` and rebase or merge; a `git push --force` then works, because the check compares against the value you fetched. |
-| `repository lock` timeout | Another write to the same repository held the lock for too long. Retry. |
+| `A push is already in progress for this repository` | Another writer is publishing to the same repository. Retry. |
+| `remote: error: …` with a size or object-count limit | The whole push was refused; no refs moved. |
 
-Two limits apply to pushes: the request body is capped at 50 MB, and a branch
-name has to be a valid git ref (no spaces, no `..`, no leading or trailing `.`).
+A push is subject to the pack, object and repository limits listed [below](#limits-in-one-place).
+Branch names must be valid git refs (no spaces, no `..`, no leading or trailing `.`).
 
 ## Work in the browser
 
@@ -362,10 +363,13 @@ HTTPS addresses.
 | Limit | Value |
 | --- | --- |
 | Web file upload | 25 MB per file |
-| Raw file download (`/{owner}/{repo}/raw/…`) | 50 MB — above that, `git clone` |
+| Raw file download (`/{owner}/{repo}/raw/…`) | 32 MiB — above that, `413` |
 | Source archive (`/{owner}/{repo}/archive/…`) | 50,000 entries and 256 MiB of files — above that, `413` and `git clone` |
 | Release asset | 2 GiB per file, 1,000 files per release; a single REST request is also subject to Cloudflare’s request-size limit |
-| Git push request body | 50 MB |
+| Git push | 32 MiB of pack data, 256 MiB inflated, and 32 MiB per object |
+| Repository after a push | 100 MiB packed and 20,000 objects |
+| Clone/fetch negotiation request | 8 MiB |
+| Fork | 100 MiB of git data copied |
 | Labels, milestones and releases per repository | 1,000 each — creating past it is `422` (REST) |
 | Collaborators per repository | 1,000 — adding a new one past it is `422` (REST) |
 | Commit, compare and pull request `diff`/`patch` | 4 MB rendered through the REST media types; 10 MiB through the web `.diff`/`.patch` URLs — above either, `406` and `git clone` |

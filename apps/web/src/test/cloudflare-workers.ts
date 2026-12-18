@@ -175,7 +175,12 @@ function getNodeRepoStore(name: string): NodeRepoStoreStub {
 	const corePromise = (async () => {
 		const storage = await createNodeSqlStorage();
 		const { RepoStoreCore } = await import("../server/repo-store-core");
-		return new RepoStoreCore(storage);
+		// The real Durable Object deletes reaped pack objects from the same
+		// bucket the Worker writes; keep that coupling visible to tests.
+		return new RepoStoreCore(
+			storage,
+			env.STORAGE as ConstructorParameters<typeof RepoStoreCore>[1],
+		);
 	})();
 	const stub: NodeRepoStoreStub = new Proxy(
 		{},

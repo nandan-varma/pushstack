@@ -54,7 +54,8 @@ A relative target resolves against the containing document (`./diagram.png` in `
 - **`style-src` keeps `'unsafe-inline'` and no nonce.** Shiki puts theme colours in inline `style` attributes, which no nonce covers, and where a nonce disables `'unsafe-inline'` adding one would blank every highlighted block. Inline styles cannot execute script.
 - **A development build sends the policy report-only**, because Vite and the TanStack devtools inject nonce-less inline scripts; enforcing it would break the dev server instead of securing it.
 
-`form-action 'self'` is set because it does not fall back to `default-src`. `img-src` allows any `https:` origin on purpose: READMEs reference remote images, and an image is a content decision, not a script-execution one.
+`connect-src 'self'` permits same-origin release asset uploads through the
+Worker. `form-action 'self'` is set because it does not fall back to `default-src`. `img-src` allows any `https:` origin on purpose: READMEs reference remote images, and an image is a content decision, not a script-execution one.
 
 ## Names are single safe segments
 
@@ -84,9 +85,9 @@ The same bindings meter `/api/v3` and git smart HTTP (`hitRateLimit`), never SSR
 
 Every caller-controlled string that is persisted — a commit message, a body, an upload — has a maximum in `src/lib/limits.ts`, applied by the server function's validator. Without them the only bound is the platform body size, which says nothing about storage or rendering work. The upload bound is shared with the browser so the warning and the accepted value cannot drift.
 
-The raw-content endpoint reads the size from the pack entry and refuses anything over `MAX_RAW_BYTES` with a `413` **without reading it**, because it streams from memory. List endpoints bound `skip` (`MAX_LIST_SKIP`) — a history walk reads `limit + skip` commits — and `git-read.ts` clamps the walk again (`MAX_HISTORY_WALK`) so a caller that skipped the validator cannot reintroduce it. Lookup fields that only address an existing row are deliberately unbounded: a few kilobytes neither persists nor grows.
+The raw-content endpoint reads the size from the pack entry and uses the 32 MiB `MAX_RAW_BYTES` limit. When the pack entry exposes a size over the limit, the route returns `413` before inflating the blob. List endpoints bound `skip` (`MAX_LIST_SKIP`) — a history walk reads `limit + skip` commits — and `git-read.ts` clamps the walk again (`MAX_HISTORY_WALK`) so a caller that skipped the validator cannot reintroduce it. Lookup fields that only address an existing row are deliberately unbounded: a few kilobytes neither persists nor grows.
 
-## Caps are checked under a lease
+## Database caps are checked in a transaction
 
 Per-repository caps (labels, milestones, releases, collaborators) are a count followed by an insert, so concurrent creates could all read the same count and overshoot. Each create runs in a Postgres transaction holding `pg_advisory_xact_lock(hashtext('caps/<repoId>/lock'))`, so the check and insert serialize and the lock releases on commit/rollback; no cross-request lease row is involved.
 
@@ -96,7 +97,7 @@ The access and repository-by-name caches collapse a page load's parallel reads o
 
 ## Git request bodies and secrets
 
-`upload-pack` is reachable anonymously on public repositories, so `GIT_HTTP_MAX_BODY_BYTES` is enforced while the body streams in (`readGitRequestBody`), not just from a `Content-Length` a chunked request never sends. `BETTER_AUTH_SECRET` must never be reachable from client-bundled code — see [authentication.md](/docs/internals/authentication)'s note on the dynamic import — and no credential is ever passed to a logger on an auth path.
+`upload-pack` is reachable anonymously on public repositories. `readGitRequestBody` caps it at 8 MiB, including after HTTP decompression. Authenticated `receive-pack` bounds the ref-command prefix separately and enforces the pack, object and repository limits during ingestion and before publishing refs (see [Git storage](/docs/internals/git-storage)). `BETTER_AUTH_SECRET` must never be reachable from client-bundled code — see [authentication.md](/docs/internals/authentication)'s note on the dynamic import — and no credential is ever passed to a logger on an auth path.
 
 ## Dependencies
 

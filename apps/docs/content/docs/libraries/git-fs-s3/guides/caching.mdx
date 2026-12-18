@@ -27,14 +27,19 @@ refs and other mutable paths need a much shorter TTL instead, via
 | Option | Default | What it does |
 | --- | --- | --- |
 | `maxBytes` | 50 MiB | Total cache budget. |
-| `maxEntryBytes` | `maxBytes / 10` | Largest single entry admitted — keeps one huge packfile from evicting the whole working set. |
+| `maxEntryBytes` | `maxBytes / 10` | Largest single buffered entry admitted. |
 | `ttlMs` | 60 000 | Entry time-to-live. |
 | `ttlForKey` | — | Per-key/prefix TTL override — see below. |
 | `cacheMisses` | `false` | Also cache "not found" results. |
 | `cacheLists` | `false` | Also cache `list()` results (directory listings, existence probes). |
 | `coalesce` | `true` | Collapse concurrent identical requests into one backend call. |
-| `copy` | `true` | Return a fresh copy per hit so callers can't mutate cached bytes. Set `false` when readers never mutate (isomorphic-git doesn't) — otherwise every hit copies the whole entry, megabytes for a packfile. |
+| `copy` | `true` | Return a fresh copy per hit so callers can't mutate cached bytes. Set `false` when readers never mutate (isomorphic-git doesn't). |
 | `onHit` / `onMiss` | — | Instrumentation hooks, called with the key. |
+
+Range and streaming reads bypass the buffered-object cache. Streaming
+writes and copies invalidate the destination through the same cache wrapper.
+PushStack defaults to a 16 MiB object cache and a separate 4 MiB parsed-result
+cache. Its refs live in RepoStore and its store cache skips object listings.
 
 ## `ttlForKey`
 
@@ -62,7 +67,7 @@ whole point of content addressing is that a hit is correct forever — but it's
 	view for the rest of `ttlMs` — not because anything is wrong with its own
 	invalidation logic, but because it was never told to re-check. For a pack
 	listing specifically, this doesn't just mean a stale ref: it means a
-	prefetch/pack-lookup pass can fail to discover a freshly pushed pack
+	pack-lookup pass can fail to discover a freshly pushed pack
 	exists *at all*, and misreport its objects as missing from storage rather
 	than simply not-yet-listed.
 </Callout>

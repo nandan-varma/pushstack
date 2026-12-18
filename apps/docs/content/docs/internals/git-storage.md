@@ -28,7 +28,7 @@ it (GitHub's rule), so a fork starts with no wiki bytes at all. A repository
 name may not end in `.wiki`, so `/{repo}.wiki.git` can never be ambiguous.
 
 Release assets sit beside the git data, keyed by immutable asset ID. The Worker
-writes multipart uploads through the R2 binding and exposes an asset only after
+accepts same-origin 8 MiB parts and writes them through the R2 binding and exposes an asset only after
 the completed object's size matches the declared size. Listing or starting
 uploads for a release aborts its unfinished uploads after one hour and removes
 their pending rows. R2's incomplete-upload lifecycle covers uploads whose rows
@@ -45,12 +45,15 @@ under that name clears.
 ## The storage stack
 
 Network-outward to gitdir-facing: R2 binding store → `createRetryStore` →
-`perfR2` → `createCachedStore` → `createGitFs`. Every operation — clone, push,
-web commit, merge — goes through it; callers take `repoFor(ownerKey, repoName)`.
+`perfR2` → `createCachedStore` → `createGitFs`. `repoFor(ownerKey, repoName)`
+adds the RepoStore ref view and a packed-object adapter. The adapter uses `.idx`
+files and byte ranges to present packed objects as loose files to isomorphic-git,
+so its filesystem view never loads a whole pack. Pack maintenance uses `rawFs(repo)`.
 
 - **Retry** sits directly above the network so the cache can never store a
   transient failure, and coalesced callers share one retried attempt.
-  `git-fs.ts` owns the app's single instance; never build a second.- **Cache** is a bounded in-process LRU of immutable object bytes (default
+  `git-fs.ts` owns the app's single instance; never build a second.
+- **Cache** is a bounded in-process LRU of immutable object bytes (default
   16 MiB raw, 4 MiB parsed results), with coalescing. Mutable refs/HEAD live in
   RepoStore, and object listings are not cached (see
   [performance.md](/docs/internals/performance#caching-tiers-front-to-back)).
@@ -65,23 +68,20 @@ pack per operation flushed before the ref moves. A warm instance caches the
 loose-object answer and is never told another instance wrote one, so the answer
 stays correct only if no writer ever creates a loose object.
 
-## Writes and the repo lock
+## Writes and publication
 
 Writes build objects and move refs directly. Objects always land before a ref
 names them, so a killed function at worst leaves unreachable objects for the
 next repack.
 
-Every write runs inside `withRepositoryLock` (`git-repo-lock.ts`): a lease row
-in `repo_locks` per `{ownerKey}/{repoName}`, because two concurrent pushes can
-land on two unrelated Worker isolates with no shared state. Acquire is one
-atomic `INSERT … ON CONFLICT … WHERE expires_at < now() RETURNING`; the 60s
-lease is renewed every 20s so
-a long repack is never taken over, and a killed holder stops renewing so the
-repo recovers within one TTL. **It is not reentrant**: a holder that calls
-another locked function times out after ~65s.
+Smart HTTP pushes acquire a RepoStore `beginPublish` fence for the repository or
+wiki and publish refs with `commitPublish` compare-and-swap. `withRepositoryLock`
+(`git-repo-lock.ts`) takes the repository-wide fence for web writes and lifecycle
+operations, serializing them with pushes. A RepoStore alarm expires an abandoned
+fence. The lock is not reentrant.
 
 Storage keys derive from the repository's current name as read from its row, so
-renaming moves storage: `updateRepository` wraps the `CopyObject` copy, the old
+renaming moves storage: `updateRepository` wraps the streamed storage copy, the old
 keys' deletion and the row update in one lock span, and reverts the copy if the
 row update fails. Deleting a repository deletes the row first, then the prefix
 under the lock; `createRepository` inserts its row first and clears the prefix
@@ -92,11 +92,10 @@ same name.
 
 `repackRepository` consolidates only at `REPACK_PACK_COUNT_THRESHOLD` and
 above: it is O(total objects), so doing it on every push would make push
-latency grow with repository size forever. It writes and verifies the new pack
-before deleting the old ones, and decides that deletion is safe from traversal
-*completeness* — every visited object was read — never from an object count,
-since packs overlap. A repack after a push or web commit is best-effort (logged,
-the write stands); only the owner's explicit repack action reports a failure.
+latency grow with repository size forever. A complete reachability walk
+determines which objects to keep. Repack streams their entries into a replacement
+pack and writes its index before deleting old packs. Automatic repacks are
+best-effort; the owner's explicit repack action reports failures.
 
 Repack keeps only objects reachable from a branch, a tag or a pull head, so a
 pack holding objects no ref names yet (REST git-database writes) carries a
@@ -118,24 +117,30 @@ outlives the delete holding an object only that head named. Pushes cannot write
 the namespace: `isSafeFullRefName` accepts only `refs/heads/` and `refs/tags/`.
 
 A fork syncs through `importCommit` (`copyMissingObjects` with the
-`MAX_IMPORT_OBJECTS`/`MAX_IMPORT_BYTES` caps, over which is `422`), which walks
+`MAX_IMPORT_OBJECTS`/`MAX_IMPORT_BYTES` caps: up to 20,000 missing objects
+and 100 MiB of their uncompressed contents, otherwise `422`), which walks
 from the wanted commit and stops at every object the destination already has,
-sizing objects from the pack index so a huge blob is refused before it is
-inflated. It takes no lock: the caller holds the destination's lock across the
-copy **and** the ref move, because the pack has no `.keep`.
+sizing packed objects before inflation and streaming a pack of missing objects
+to the destination. The caller holds the destination's lock across the
+copy **and** the ref move so a concurrent repack cannot drop the copied objects.
 
 ## Smart HTTP (`git-http.ts`, `git-fs-s3/http`)
 
-`serveGitRequest` parses the clone URL, caps the streamed body
-(`GIT_HTTP_MAX_BODY_BYTES`, enforced while streaming and on decoded bytes too,
-so gzip cannot bypass it), looks up the repo, authenticates, locks pushes and
-reports timings. upload-pack is lock-free; receive-pack writes and indexes the
-pack, verifies the pushed graph, applies the ref updates concurrently, then
-repacks.
+`serveGitRequest` parses the clone URL, authenticates, and reports timings.
+Upload-pack caps negotiation bytes at 8 MiB before and after HTTP decompression.
+A qualifying single-pack clone streams the stored pack; other clones and fetches
+stream a pack built from stored entries.
 
-Packfiles are always `side-band-64k` framed, and both services advertise it:
-isomorphic-git's client always demultiplexes side-band regardless of
-negotiation and spins forever parsing a raw packfile.
+Receive-pack reads a bounded ref-command prefix and streams the remaining pack
+into R2 multipart storage while hashing and indexing it. The pack is capped at
+32 MiB on input (after any HTTP decompression) and 256 MiB inflated, with a
+32 MiB per-object cap. A push may leave at most 100 MiB of packed data and
+20,000 objects in the repository. Over-limit pushes refuse every ref update
+and report the reason through git's `remote: error: …` output. Valid pushes
+verify the incoming graph before publishing refs; repacking is best-effort.
+
+Both services advertise `side-band-64k`; pack responses are framed when the
+client negotiates side-band.
 
 Every client `refName` is validated with `isSafeFullRefName` **before** the
 isomorphic-git call, because `resolveRef`/`deleteRef` validate nothing and
@@ -151,7 +156,6 @@ written before the old ones are removed.
 ## Tuning
 
 ```bash
-GIT_HTTP_MAX_BODY_BYTES=52428800   # default 50MB — push body cap
-GIT_CACHE_MAX_SIZE=1073741824      # default 1GB — raw R2 read cache
-GIT_CACHE_TTL=3600                 # default 1h — overridden to 5s for refs and listings
+GIT_CACHE_MAX_SIZE=16777216        # default 16 MiB; parsed results get a separate 4 MiB
+GIT_CACHE_TTL=3600                 # default 1h for cached object data
 ```

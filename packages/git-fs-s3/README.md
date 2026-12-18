@@ -10,7 +10,7 @@ An [isomorphic-git](https://isomorphic-git.org) filesystem backend for S3-compat
 isomorphic-git  ──fs──►  git-fs-s3  ──►  ObjectStore  ──►  S3 / R2 / MinIO / memory
 ```
 
-Extracted from the git layer of a production git-hosting service, where it serves clones, pushes, and repo browsing directly against Cloudflare R2 from Vercel functions. Three layers, usable independently:
+Extracted from the git layer of a production git-hosting service, where it serves clones, pushes, and repo browsing against an R2 binding on Cloudflare Workers. Three layers, usable independently:
 
 - **root export** — the fs backend itself (`createGitFs`, stores, caching).
 - **`/http`** — a git smart-HTTP protocol handler (`upload-pack`/`receive-pack`) built on it.
@@ -42,7 +42,13 @@ npm install aws4fetch
 
 ## Quick start
 
-### Cloudflare R2 / AWS S3 / MinIO
+### Cloudflare Workers
+
+Use `createR2BindingStore(bucket)` from `git-fs-s3/r2` with the Worker's R2
+binding. It supports range reads, multipart stream writes and key copies.
+Wrap the repo with `createPackedObjectsRepo` for range-backed object reads.
+
+### S3-compatible endpoint
 
 ```typescript
 import { S3Client } from "@aws-sdk/client-s3";
@@ -53,10 +59,10 @@ import { S3ObjectStore } from "git-fs-s3/s3";
 const store = new S3ObjectStore({
   client: new S3Client({
     region: "auto",
-    endpoint: process.env.R2_ENDPOINT, // omit for AWS S3
+    endpoint: process.env.S3_ENDPOINT, // omit for AWS S3
     credentials: {
-      accessKeyId: process.env.R2_ACCESS_KEY_ID!,
-      secretAccessKey: process.env.R2_SECRET_ACCESS_KEY!,
+      accessKeyId: process.env.S3_ACCESS_KEY_ID!,
+      secretAccessKey: process.env.S3_SECRET_ACCESS_KEY!,
     },
   }),
   bucket: "my-git-repos",
@@ -132,9 +138,6 @@ const fs = createGitFs(store, { looseObjectHints: true });
 // packed-refs/shallow probes git makes constantly cost zero store calls.
 fs.registerGitdir(gitdir, { absentFiles: ["packed-refs", "shallow"] });
 
-// Before a full-history walk (commit log, reachability traversal):
-await fs.prefetchPacks(gitdir);        // parallel .pack/.idx warm-up
-
 // After anything writes to the bucket *around* this fs (a hydrate/sync
 // pipeline, a bulk upload, another process): drop the affected state, or
 // reads can stay stale for up to ttlMs.
@@ -155,9 +158,15 @@ The returned fs also exposes:
 
 - `registerGitdir(gitdir, { absentFiles? })` — declare an existing gitdir: `stat` answers "directory" and each top-level `absentFiles` entry answers `ENOENT`, with zero store calls. isomorphic-git stats the gitdir on every command.
 - `detectLooseObjects(gitdir)` — detect the loose-object hint up front (otherwise done on the first loose read).
-- `prefetchPacks(gitdir, { maxPacks? })` — warm every `.pack`/`.idx` in parallel before a sequential walk (skipped past `maxPacks * 2` entries).
+- `prefetchPacks(gitdir, { maxPacks? })` — optional whole-pack warm-up. PushStack uses range-backed reads instead.
 - `invalidate(pathPrefix)` — drop hints and registered gitdirs under the prefix and forward to the store's `invalidate` if it has one.
-- `getRange(filepath, start, end)` — present only when the backing store supports range reads (see `ObjectStore.getRange`); `getObjectSize` is its only caller.
+- `getRange(filepath, start, end)` — present only when the backing store supports range reads (see `ObjectStore.getRange`). Used for pack entry reads and size probes.
+
+### `createPackedObjectsRepo(repo, { maxObjectBytes? }?)`
+
+Presents packed objects as loose to isomorphic-git using indexed range reads
+(default 32 MiB per object). Use `rawFs(repo)` from `git-fs-s3/http` to access
+the underlying filesystem for pack maintenance.
 
 ### `getObjectSize(repo, oid)`
 
@@ -185,7 +194,7 @@ From `git-fs-s3/fetch-s3`. An S3/R2/MinIO store over plain `fetch`, signed with 
 
 ### `FileObjectStore(root)`
 
-From `git-fs-s3/node` (Node only, so edge bundles stay clean). A disk-backed store for local development: reads are served from memory, every write is mirrored to a file under `root`, and the tree is loaded back on first use, so repositories survive restarts. Keys that would escape `root` are rejected. Not for production.
+From `git-fs-s3/node` (Node only, so edge bundles stay clean). A disk-backed store for local development and tests. It reads files directly, supports range and streaming I/O, and rejects keys that would escape `root`.
 
 ### `MemoryObjectStore()`
 
@@ -230,52 +239,57 @@ From `git-fs-s3/testing`. **For tests only; unstable, may change in minor releas
 import {
   handleInfoRefs,
   handleUploadPack,
-  parseReceivePackBody,
+  readReceivePackCommands,
   applyReceivePack,
   receivePackResponse,
 } from "git-fs-s3/http";
 
 // GET .../info/refs?service=git-upload-pack — auth/authz is the caller's job
 export async function infoRefs(repo: Repo, service: "git-upload-pack" | "git-receive-pack") {
-  const { status, headers, body } = await handleInfoRefs(repo, { service });
+  const { status, headers, body } = await handleInfoRefs(repo, { service, defaultBranch: "main" });
   return new Response(body, { status, headers });
 }
 
 // POST .../git-upload-pack (clone/fetch)
-export async function uploadPack(repo: Repo, request: Request) {
-  const body = new Uint8Array(await request.arrayBuffer());
+// Read the negotiation body with a request-size limit before calling this.
+export async function uploadPack(repo: Repo, body: Uint8Array) {
   const { status, headers, body: respBody } = await handleUploadPack(repo, body);
   return new Response(respBody, { status, headers });
 }
 
 // POST .../git-receive-pack (push)
 export async function receivePack(repo: Repo, request: Request) {
-  const body = new Uint8Array(await request.arrayBuffer());
-  const parsed = parseReceivePackBody(body);
-  const { results, stalePackPaths, unpackError } = await applyReceivePack(
+  if (!request.body) return new Response(null, { status: 400 });
+  const parsed = await readReceivePackCommands(request.body);
+  const { results, unpackError, messages } = await applyReceivePack(
     repo,
     parsed,
-    { repack: { threshold: 4 } }, // or false to never auto-consolidate
+    { defaultBranch: "main", repack: { threshold: 4 } },
   );
-  // stalePackPaths were removed locally by the repack — delete them from any
-  // secondary storage this repo also lives in, same as you'd invalidate a cache.
   const { status, headers, body: respBody } = receivePackResponse(results, {
     capabilities: parsed.capabilities,
     unpackError,
+    messages,
   });
   return new Response(respBody, { status, headers });
 }
 ```
 
+Upload-pack streams pack responses. Receive-pack uses the store’s optional
+`getRange`, `putStream` and `copy` methods to store and index the incoming pack.
+Its default ingest limits are 32 MiB packed, 256 MiB inflated, 32 MiB per object
+and 20,000 objects per push. Pass `options.limits` to set repository totals or
+override the ingest limits; a limit refusal rejects every ref update.
+
 Every client-supplied ref name in a push is validated with `isSafeFullRefName` (from the top-level export, see below) *inside* `applyRefUpdates`/`applyReceivePack` before it reaches any filesystem call — `git.commit`/`git.merge`/`git.deleteBranch` and the raw `git.resolveRef`/`git.deleteRef`/`git.writeRef` isomorphic-git calls this module uses internally do **not** validate ref names themselves (only `git.branch` and the top-level `git.writeRef` do), so an unvalidated `"../"`-laden ref name is a cross-repo path traversal on any shared-storage server. If you build additional git-touching endpoints on top of this package, run ref/branch names from request input through `isSafeFullRefName`/`isSafeBranchName`/`isSafeRefName`/`isSafeRepoPath` yourself first.
 
 `HttpHooks` (`{ step?, onWarn? }`), accepted by every handler, is the instrumentation seam: `step(label, fn)` wraps a timed sub-step — drop in an app's own request-scoped timer — and `onWarn(message, error)` surfaces non-fatal problems (a missing object during a reachability walk, a failed repack). `handleUploadPack`'s `beforeWalk` option is where to wire loose-object detection (`GitFs.detectLooseObjects`, above) so a fully packed repo's reachability walk doesn't pay a doomed loose-object probe per object.
 
-`repackRepository(repo, options?, hooks?)` — also exported standalone for out-of-band maintenance (clearing a backlog outside a live push) — consolidates all packs into one once `objects/pack/` crosses `options.threshold` (default `REPACK_PACK_COUNT_THRESHOLD = 4`) packs, verifying every object's SHA-1 independently before writing (isomorphic-git's *packed*-object read path never checks a resolved delta's content against the requested oid — only the loose-object branch does). Returns the gitdir-relative paths of the `.pack`/`.idx` files it removed locally; if this repo's storage is also synced elsewhere, delete those same paths there too, or a reader served by the stale copy re-fetches objects that are gone from the pack it expects them in. A failed consolidation rejects — deciding whether that is fatal (an explicit maintenance call) or best-effort (a repack after a write that already landed, as `applyReceivePack` does) is the caller's.
+`repackRepository(repo, options?, hooks?)` — also exported standalone for out-of-band maintenance (clearing a backlog outside a live push) — streams a consolidated pack from stored entries once the number of unkept packs reaches `options.threshold` (default `REPACK_PACK_COUNT_THRESHOLD = 4`). It writes the replacement index before retiring old packs. Returns the gitdir-relative paths of the `.pack`/`.idx` files it removed locally; if this repo's storage is also synced elsewhere, delete those same paths there too, or a reader served by the stale copy re-fetches objects that are gone from the pack it expects them in. A failed consolidation rejects — deciding whether that is fatal (an explicit maintenance call) or best-effort (a repack after a write that already landed, as `applyReceivePack` does) is the caller's.
 
 ## App-layer git operations
 
-`git-fs-s3/ops` is a higher-level layer for building a git-hosting UI on top of `createGitFs` — the operations a repo browser / PR flow actually needs, each taking a `Repo` (`{ fs, gitdir, cache? }`) plus an optional `OpsHooks` (`{ resultCache?, step?, onNote?, prefetchPacks? }`) for the same timing/caching seam `GitFs` and `/http` use:
+`git-fs-s3/ops` is a higher-level layer for building a git-hosting UI on top of `createGitFs` — the operations a repo browser / PR flow actually needs, each taking a `Repo` (`{ fs, gitdir, cache? }`) plus an optional `OpsHooks` (`{ resultCache?, step?, onNote?, prefetch? }`) for the same timing/caching seam `GitFs` and `/http` use:
 
 - **Branches** — `listBranches`, `createBranchFrom`, `deleteBranchByName`.
 - **Tags** — `listTags` (annotated tags peeled; `peelToCommit` for one oid).

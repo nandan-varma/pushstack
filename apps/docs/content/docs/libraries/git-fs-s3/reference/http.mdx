@@ -30,7 +30,7 @@ for a full worked example.
 
 <ApiSignature
 	name="listAllRefs"
-	signature="listAllRefs(repo: Repo, defaultBranch?: string): Promise<{ refs, headSymref }>"
+	signature="listAllRefs(repo: Repo, defaultBranch: string): Promise<{ refs, headSymref }>"
 	returns="Promise<{ refs: { name; oid }[]; headSymref: string }>"
 >
 	The lower-level primitive `handleInfoRefs` is built on, exposed in case
@@ -41,7 +41,7 @@ for a full worked example.
 
 <ApiSignature
 	name="handleUploadPack"
-	signature="handleUploadPack(repo: Repo, body: Uint8Array, options?: UploadPackOptions, hooks?: HttpHooks): Promise<GitHttpResult>"
+	signature="handleUploadPack(repo: Repo, body: Uint8Array, options?: UploadPackOptions, hooks?: HttpHooks): Promise<StreamedGitHttpResult>"
 	params={[
 		{ name: 'body', type: 'Uint8Array', description: 'The raw POST body.' },
 		{
@@ -51,29 +51,40 @@ for a full worked example.
 			optional: true,
 		},
 	]}
-	returns="Promise<GitHttpResult>"
+	returns="Promise<StreamedGitHttpResult>"
 >
 	Serves a clone/fetch. Negotiation is client-driven (no `multi_ack`
 	advertised): `have` batches without `done` get a bare `NAK`; the final
 	batch gets the packfile, side-band-64k framed. A fresh clone of a repo
-	already consolidated to a single pack serves that pack's bytes directly,
-	skipping the reachability walk entirely.
+	that qualifies for the single-pack fast path streams the stored body via
+	`getStream`. Other pack responses stream selected entries. Negotiation-only
+	responses can still be bytes.
 </ApiSignature>
 
 ## receive-pack
 
 <ApiSignature
-	name="parseReceivePackBody"
-	signature="parseReceivePackBody(body: Uint8Array): { refUpdates: RefUpdateCommand[]; packData: Uint8Array }"
-	returns="{ refUpdates: RefUpdateCommand[]; packData: Uint8Array }"
+	name="readReceivePackCommands"
+	signature="readReceivePackCommands(body: ReadableStream<Uint8Array>, options?: { maxCommandBytes?: number }): Promise<StreamedReceivePack>"
+	returns="Promise<StreamedReceivePack>"
 >
-	Splits a receive-pack body into its pkt-line ref-update commands and the
-	trailing raw pack bytes.
+	Reads ref commands and capabilities, with a 1 MiB default command-prefix
+	cap. Pass the result to `applyReceivePack` to consume the remaining pack
+	stream.
+</ApiSignature>
+
+<ApiSignature
+	name="parseReceivePackBody"
+	signature="parseReceivePackBody(body: Uint8Array): ParsedReceivePack"
+	returns="ParsedReceivePack"
+>
+	Splits an already-buffered body into ref commands, capabilities and trailing
+	pack bytes. Use the streaming parser for requests.
 </ApiSignature>
 
 <ApiSignature
 	name="applyReceivePack"
-	signature="applyReceivePack(repo: Repo, parsed: ReturnType<typeof parseReceivePackBody>, options: ApplyReceivePackOptions, hooks?: HttpHooks): Promise<{ results, stalePackPaths }>"
+	signature="applyReceivePack(repo: Repo, input: ReceivePackInput, options: ApplyReceivePackOptions, hooks?: HttpHooks): Promise<ApplyReceivePackResult>"
 	params={[
 		{ name: 'options.defaultBranch', type: 'string', description: 'HEAD\'s branch when a push initializes an empty repository.' },
 		{
@@ -83,13 +94,16 @@ for a full worked example.
 			optional: true,
 		},
 	]}
-	returns="Promise<{ results: RefUpdateResult[]; stalePackPaths: string[] }>"
+	returns="Promise<ApplyReceivePackResult>"
 >
 	The storage half of a push: initializes the repo if needed, indexes the
-	incoming pack, applies ref updates with compare-and-swap against each
-	command's claimed `oldOid` (a stale push is rejected, not force-applied),
-	then repacks once enough packs have accumulated. Build the HTTP response
-	afterwards with `receivePackResponse`. See
+	incoming pack as it streams to storage, applies ref updates with
+	compare-and-swap against each command's claimed `oldOid`, then repacks
+	once enough packs have accumulated. `options.limits` overrides
+	`DEFAULT_INGEST_LIMITS` and can set `maxRepoBytes` and `maxRepoObjects`.
+	Over-limit pushes refuse all ref updates. Pass the result's `unpackError`
+	and `messages` to `receivePackResponse` along with the parsed capabilities.
+	See
 	[Repacking](/docs/libraries/git-fs-s3/http/repacking) for `stalePackPaths`.
 </ApiSignature>
 
@@ -113,14 +127,15 @@ for a full worked example.
 
 <ApiSignature
 	name="indexIncomingPack"
-	signature="indexIncomingPack(repo: Repo, packData: Uint8Array, hooks?: HttpHooks): Promise<void>"
+	signature="indexIncomingPack(repo: Repo, packData: Uint8Array, hooks?: HttpHooks): Promise<string[]>"
 >
-	Writes an incoming pack into `objects/pack/` and indexes it.
+	Stores and indexes an already-buffered pack using the default ingest limits;
+	returns the stored pack and index paths.
 </ApiSignature>
 
 <ApiSignature
 	name="receivePackResponse"
-	signature="receivePackResponse(results: RefUpdateResult[], options?: { capabilities?: string[]; unpackError?: string }): GitHttpResult"
+	signature="receivePackResponse(results: RefUpdateResult[], options?: { capabilities?: string[]; unpackError?: string; messages?: string[] }): GitHttpResult"
 	returns="GitHttpResult"
 >
 	Builds the `report-status` response from a set of ref-update results.
@@ -128,8 +143,24 @@ for a full worked example.
 	framed when the client asked for it (isomorphic-git's `push` always does,
 	and can't parse anything else), and empty when the client didn't ask for
 	`report-status`. `unpackError` (from `applyReceivePack`) reports a pack
-	that couldn't be stored, as `unpack <error>`.
+	that couldn't be stored, as `unpack <error>`. With side-band negotiated,
+	`messages` carries lines that git prints with a `remote:` prefix.
 </ApiSignature>
+
+## Internal pack pipeline
+
+`ingestPack(repo, body, limits, hooks?)` consumes a pack stream with
+`putStream`, verifies and indexes entries, then uses `copy` to install the
+checksum-named pack and writes its `.idx`. It requires `getRange`, `putStream`
+and `copy`. The exported `IngestLimits` fields are `maxPackBytes`,
+`maxObjects`, `maxObjectBytes` and `maxInflatedBytes` (defaults: 32 MiB,
+20,000, 32 MiB and 256 MiB, respectively).
+
+`streamPack(reader, oids, options?)` returns a pull-driven pack `stream`
+and a `built` promise for the size, checksum and index entries after the
+stream is consumed. It copies eligible packed entries by range and encodes
+loose objects or deltas whose base is not selected one object at a time.
+Upload-pack, repack and object copying use this internal builder.
 
 ## Repacking
 
@@ -139,7 +170,7 @@ for a full worked example.
 	returns="Promise<string[]>"
 >
 	See [the dedicated repacking page](/docs/libraries/git-fs-s3/http/repacking) — the
-	threshold, why every object is re-verified, and the deletion contract.
+	threshold, how the replacement is built, and the deletion contract.
 </ApiSignature>
 
 `REPACK_PACK_COUNT_THRESHOLD` (`= 4`) is the default `RepackOptions.threshold`.
@@ -190,7 +221,8 @@ module doesn't cover:
 
 | Export | Shape |
 | --- | --- |
-| `GitHttpResult` | `{ status: number; headers: Record<string, string>; body: Uint8Array<ArrayBuffer> }` |
+| `GitHttpResult<Body>` | `{ status: number; headers: Record<string, string>; body: Body }`; `Body` defaults to `Uint8Array<ArrayBuffer>`. |
+| `StreamedGitHttpResult` | A `GitHttpResult` whose body is bytes or a readable byte stream. |
 | `HttpHooks` | `{ step?, onWarn? }` — see [the overview](/docs/libraries/git-fs-s3/http/overview#httphooks). |
 | `RawFsPromises` | The `.promises` surface `applyReceivePack`/`repackRepository` need beyond isomorphic-git's own plumbing. |
-| `rawFs` | `(repo: Repo) => RawFsPromises` — duck-types the `.promises` surface off a repo's `fs`. |
+| `rawFs` | `(repo: Repo) => RawFsPromises` — uses `repo.raw` when set, otherwise `repo.fs.promises`. |

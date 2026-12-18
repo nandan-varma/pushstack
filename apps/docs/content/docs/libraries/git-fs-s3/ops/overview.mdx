@@ -43,10 +43,7 @@ interface OpsHooks {
   step?<T>(label: string, fn: () => Promise<T>): Promise<T>;
   /** Diagnostic sink for cache hit/miss and walk summaries. */
   onNote?(message: string): void;
-  /**
-   * Warm every pack (e.g. GitFs.prefetchPacks) before a cache-miss read, so
-   * a sequential walk doesn't discover packs one round trip at a time.
-   */
+  /** Optionally warm storage metadata before a cache-miss read. */
   prefetch?(): Promise<void>;
 }
 ```
@@ -58,9 +55,10 @@ const hooks: OpsHooks = {
   resultCache: myAppResultCache, // see ResultCache below
   step: perfStep,
   onNote: (msg) => console.debug(msg),
-  prefetch: () => (repo.fs as GitFs).prefetchPacks(repo.gitdir),
 };
 ```
+
+PushStack leaves `prefetch` unset and uses the range-backed repository adapter.
 
 ## `ResultCache`
 
@@ -105,10 +103,11 @@ Every function takes a `Repo` as its first argument — the same shape
 interface Repo {
   fs: IsoGitFs;
   gitdir: string;
+  raw?: RawFsPromisesLike; // underlying pack storage when fs is adapted
   cache?: object; // isomorphic-git's own shared parse cache — recommended per repo
 }
 ```
 
 Create one per request and reuse it across every `/ops` call in that
-request — sharing `cache` is what lets isomorphic-git reuse parsed pack
-indexes instead of re-parsing them on every call.
+request. `createPackedObjectsRepo` shares the indexed pack reader across
+operations on that handle.

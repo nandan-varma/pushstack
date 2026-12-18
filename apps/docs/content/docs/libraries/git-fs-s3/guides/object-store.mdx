@@ -1,26 +1,29 @@
 ---
 title: The ObjectStore interface
-description: The five-method contract every storage backend implements, and how to write your own.
+description: The required storage methods and optional range and streaming operations.
 ---
 
 
 Everything in git-fs-s3 is built on one small interface. `createGitFs` doesn't
 know or care whether the bytes underneath come from R2, S3, memory, or
-something else entirely — it only calls these five methods.
+something else entirely. The base filesystem uses five required methods.
 
 ```typescript
 interface ObjectStore {
   get(key: string): Promise<Uint8Array | null>;
   getRange?(key: string, start: number, end: number): Promise<Uint8Array | null>;
+  getStream?(key: string, range?: { start: number; end: number }): Promise<ReadableStream<Uint8Array> | null>;
   put(key: string, data: Uint8Array): Promise<void>;
+  putStream?(key: string, body: ReadableStream<Uint8Array>): Promise<{ size: number }>;
+  copy?(from: string, to: string): Promise<void>;
   delete(key: string): Promise<void>;
   head(key: string): Promise<ObjectStat | null>;
   list(prefix: string, options?: ListOptions): Promise<ListResult>;
 }
 ```
 
-The five methods above are required. `getRange` is optional — implement it if
-your backend can read a byte range without fetching the whole object.
+`get`, `put`, `delete`, `head` and `list` are required. The other methods
+are optional at the interface level; packed reads require range support.
 
 <Callout type="info">
 	A missing key is `null`, never a thrown error. Every layer in the stack —
@@ -114,11 +117,19 @@ your backend can read a byte range without fetching the whole object.
 	against storage that has no real directories.
 </ApiSignature>
 
+## Optional stream and copy methods
+
+- `getStream(key, range?)` opens the entire object or the inclusive byte range.
+  It returns `null` for a missing key. Upload-pack uses it for a stored pack.
+- `putStream(key, body)` consumes a one-shot body and returns the number of bytes
+  written as `{ size }`. The R2 binding store uses multipart uploads.
+- `copy(from, to)` copies a key without loading the full object in the caller.
+  Streaming pack ingest needs this along with `getRange` and `putStream`.
+
 ## Writing your own store
 
 Implement the interface above for any backend and pass it straight to
-`createGitFs` — every other piece (caching, retry, the git-aware layer,
-`/http`, `/ops`) works unmodified on top of it.
+`createGitFs`. Implement the optional methods needed by the pack operations you use.
 
 `MemoryObjectStore` (exported from the root package) is the reference
 implementation — read it first. It's also the store used throughout this
@@ -140,7 +151,7 @@ const fs = createGitFs(new MemoryObjectStore());
 
 ## `S3ObjectStore`
 
-The one storage backend shipped out of the box, over `@aws-sdk/client-s3`
+The SDK-backed S3 adapter, over `@aws-sdk/client-s3`
 (an optional peer dependency, loaded only via the `/s3` subpath so
 consumers who don't need it don't pay for it).
 
