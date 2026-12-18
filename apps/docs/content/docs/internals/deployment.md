@@ -10,7 +10,8 @@ through `@cloudflare/vite-plugin` and served on `git.nandan.fyi`; staging uses
 the `pushstack-staging` R2 bucket and no custom domain. Cloudflare also provides
 Hyperdrive (Neon Postgres), Workers Rate Limiting bindings, R2 and Workers Logs.
 The deployment stays on the Workers Paid plan only: no Containers, always-on
-processes, Workers Cache or Sentry.
+processes, Workers Cache or Sentry. Browser release uploads stay on the app
+origin (`connect-src 'self'`) and use the same `STORAGE` binding.
 
 The Worker runs on workerd with compatibility date `2026-12-17` (Node
 compatibility and `process.env` population are on by default, so there is no

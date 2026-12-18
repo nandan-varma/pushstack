@@ -151,9 +151,9 @@ export async function deleteRelease(
 	repo: ReleaseRepo,
 	releaseId: number,
 ): Promise<boolean> {
-	const assetIds = await deleteReleaseRow(repo.id, releaseId);
-	if (!assetIds) return false;
-	await deleteReleaseAssetObjects(repo, assetIds);
+	const assets = await deleteReleaseRow(repo.id, releaseId);
+	if (!assets) return false;
+	await deleteReleaseAssetObjects(repo, assets);
 	return true;
 }
 

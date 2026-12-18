@@ -1,20 +1,19 @@
 /**
  * GitHub's releases at `/api/v3`: a repository's releases (list, get, latest,
  * by tag, create, update, delete, generated notes) and their assets. Drafts
- * are visible to writers only. Uploads: `POST …/assets?name=` takes the raw
- * bytes (up to 4,000,000: a function body is capped at 4.5 MB); larger files
- * use the presigned flow (`…/assets/uploads`, then `…/assets/{id}/finish`).
+ * are visible to writers only.
  */
-import { MAX_RELEASE_ASSET_DIRECT_BYTES } from "#/lib/limits";
+import { RELEASE_ASSET_PART_BYTES } from "@pushstack/api-contract";
 import {
 	AssetInputError,
+	assetPartUrl,
 	assetResponse,
 	deleteAsset,
 	finishAssetUpload,
-	PresignUnavailableError,
 	reapStaleUploads,
 	startAssetUpload,
-	uploadAssetBytes,
+	streamAssetUpload,
+	uploadAssetPart,
 } from "../release-assets";
 import {
 	createRelease,
@@ -272,7 +271,8 @@ async function assetFor(
 		| "repos/get-release-asset"
 		| "repos/update-release-asset"
 		| "repos/delete-release-asset"
-		| "repos/finish-release-asset-upload",
+		| "repos/finish-release-asset-upload"
+		| "repos/upload-release-asset-part",
 	repoId: number,
 	canWrite: boolean,
 ) {
@@ -357,35 +357,6 @@ export async function deleteReleaseAssetHandler(ctx: ApiContext) {
 	return noContent();
 }
 
-/** The request body's bytes, 413 once they pass `max`. */
-async function readBytes(request: Request, max: number): Promise<Uint8Array> {
-	const tooLarge = () => new ApiError(413, "Request body too large");
-	const declared = request.headers.get("content-length");
-	if (declared !== null && Number(declared) > max) throw tooLarge();
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	if (request.body) {
-		const reader = request.body.getReader();
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) break;
-			total += value.byteLength;
-			if (total > max) {
-				await reader.cancel();
-				throw tooLarge();
-			}
-			chunks.push(value);
-		}
-	}
-	const bytes = new Uint8Array(total);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return bytes;
-}
-
 const contentTypeOf = (request: Request) =>
 	(request.headers.get("content-type") ?? "").trim().slice(0, 255) ||
 	"application/octet-stream";
@@ -396,16 +367,18 @@ export async function uploadReleaseAssetHandler(ctx: ApiContext) {
 	const row = await findRelease(repo.id, release_id);
 	if (!row) throw notFoundError();
 	const query = queryParams(ctx, "repos/upload-release-asset", "ReleaseAsset");
-	const bytes = await readBytes(ctx.request, MAX_RELEASE_ASSET_DIRECT_BYTES);
 	const id = await guarded("ReleaseAsset", () =>
-		uploadAssetBytes(repo, {
-			releaseId: row.id,
-			uploaderId: caller.userId,
-			name: query.name,
-			label: query.label ?? null,
-			contentType: contentTypeOf(ctx.request),
-			bytes,
-		}),
+		streamAssetUpload(
+			repo,
+			{
+				releaseId: row.id,
+				uploaderId: caller.userId,
+				name: query.name,
+				label: query.label ?? null,
+				contentType: contentTypeOf(ctx.request),
+			},
+			ctx.request,
+		),
 	);
 	const asset = await findAsset(repo.id, id);
 	if (!asset) throw new Error("Asset missing after upload");
@@ -429,25 +402,17 @@ export async function createReleaseAssetUploadHandler(ctx: ApiContext) {
 		"repos/create-release-asset-upload",
 		"ReleaseAsset",
 	);
-	let started: Awaited<ReturnType<typeof startAssetUpload>>;
-	try {
-		started = await guarded("ReleaseAsset", () =>
-			startAssetUpload(repo, {
-				releaseId: row.id,
-				uploaderId: caller.userId,
-				name: data.name,
-				label: data.label ?? null,
-				contentType: data.content_type,
-				size: data.size,
-			}),
-		);
-	} catch (error) {
-		if (error instanceof PresignUnavailableError) {
-			throw new ApiError(501, error.message);
-		}
-		throw error;
-	}
-	const asset = await findAsset(repo.id, started.id);
+	const id = await guarded("ReleaseAsset", () =>
+		startAssetUpload(repo, {
+			releaseId: row.id,
+			uploaderId: caller.userId,
+			name: data.name,
+			label: data.label ?? null,
+			contentType: data.content_type,
+			size: data.size,
+		}),
+	);
+	const asset = await findAsset(repo.id, id);
 	if (!asset) throw new Error("Asset missing after insert");
 	return json(
 		{
@@ -456,9 +421,26 @@ export async function createReleaseAssetUploadHandler(ctx: ApiContext) {
 				row.tagName,
 				asset,
 			),
-			upload_url: started.uploadUrl,
+			upload_url: assetPartUrl(repo, id),
+			part_size: RELEASE_ASSET_PART_BYTES,
 		},
 		201,
+	);
+}
+
+export async function uploadReleaseAssetPartHandler(ctx: ApiContext) {
+	const { repo } = await writableRepository(ctx);
+	const asset = await assetFor(
+		ctx,
+		"repos/upload-release-asset-part",
+		repo.id,
+		true,
+	);
+	const { part_number } = pathParams(ctx, "repos/upload-release-asset-part");
+	return json(
+		await guarded("ReleaseAsset", () =>
+			uploadAssetPart(repo, asset, part_number, ctx.request),
+		),
 	);
 }
 
@@ -470,7 +452,12 @@ export async function finishReleaseAssetUploadHandler(ctx: ApiContext) {
 		repo.id,
 		true,
 	);
-	await guarded("ReleaseAsset", () => finishAssetUpload(repo, asset));
+	const { parts } = await requestBody(
+		ctx,
+		"repos/finish-release-asset-upload",
+		"ReleaseAsset",
+	);
+	await guarded("ReleaseAsset", () => finishAssetUpload(repo, asset, parts));
 	const updated = await findAsset(repo.id, asset.id);
 	if (!updated) throw notFoundError();
 	return json(

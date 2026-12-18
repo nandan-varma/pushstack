@@ -5,6 +5,9 @@ import dotenv from "dotenv";
 // direct DB access to verify test-user emails) see the same env as `pnpm dev`.
 dotenv.config({ path: ".env.local" });
 
+const remoteBaseURL = process.env.E2E_BASE_URL;
+const baseURL = remoteBaseURL ?? "http://localhost:3000";
+
 export default defineConfig({
 	testDir: "./e2e",
 
@@ -23,7 +26,7 @@ export default defineConfig({
 	reporter: "html",
 
 	use: {
-		baseURL: "http://localhost:3000",
+		baseURL,
 
 		trace: "on-first-retry",
 
@@ -37,10 +40,12 @@ export default defineConfig({
 		},
 	],
 
-	webServer: {
-		command: "pnpm dev",
-		url: "http://localhost:3000",
-		reuseExistingServer: !process.env.CI,
-		timeout: 120 * 1000,
-	},
+	webServer: remoteBaseURL
+		? undefined
+		: {
+				command: "pnpm dev",
+				url: baseURL,
+				reuseExistingServer: !process.env.CI,
+				timeout: 120 * 1000,
+			},
 });

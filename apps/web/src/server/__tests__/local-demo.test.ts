@@ -14,18 +14,12 @@ const localEnv = {
 	PUSHSTACK_LOCAL_DIR: localDir,
 	BETTER_AUTH_URL: "http://localhost:3000",
 	DATABASE_URL: "",
-	R2_ENDPOINT: "",
-	R2_BUCKET_NAME: "",
-	R2_ACCESS_KEY_ID: "",
-	R2_SECRET_ACCESS_KEY: "",
 };
 
 test.each([
 	{ NODE_ENV: "production" },
 	{ PUSHSTACK_LOCAL_DIR: "" },
 	{ DATABASE_URL: "postgres://example.invalid/production" },
-	{ R2_BUCKET_NAME: "production" },
-	{ R2_SECRET_ACCESS_KEY: "configured" },
 	{ BETTER_AUTH_URL: "https://git.example.invalid" },
 	{ BETTER_AUTH_URL: "http://localhost.example.invalid" },
 ])(

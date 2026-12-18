@@ -6,7 +6,7 @@
  * virtual filesystem is per-request memory, so pglite/disk git cannot live
  * inside workerd. Emails print to the terminal (src/lib/email.ts).
  *
- * Variables from `.env.local` that would reach real services — R2, Resend —
+ * Variables from `.env.local` that would reach real services — Postgres and Resend —
  * are blanked here, and email is forced to log mode, so this never touches
  * production even when `.env.local` points at it. Delete `.pushstack-local/`
  * to start over.
@@ -20,14 +20,7 @@ const localDir = path.resolve(
 );
 mkdirSync(localDir, { recursive: true });
 
-const blank = [
-	"DATABASE_URL",
-	"R2_BUCKET_NAME",
-	"R2_ENDPOINT",
-	"R2_ACCESS_KEY_ID",
-	"R2_SECRET_ACCESS_KEY",
-	"RESEND_API_KEY",
-];
+const blank = ["DATABASE_URL", "RESEND_API_KEY"];
 // `PORT` lets several worktrees run their own local server side by side.
 const port = process.env.PORT || "3000";
 const env: NodeJS.ProcessEnv = {

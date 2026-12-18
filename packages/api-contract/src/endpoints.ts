@@ -276,6 +276,23 @@ const reactionBody = z.object({ content: reactionContent });
 const milestoneParams = repoParams.extend({ milestone_number: positiveInt });
 const labelParams = repoParams.extend({ name: z.string().min(1) });
 const releaseParams = repoParams.extend({ release_id: positiveInt });
+export const RELEASE_ASSET_PART_BYTES = 8 * 1024 * 1024;
+const maxReleaseAssetParts = Math.ceil(
+	MAX_RELEASE_ASSET_BYTES / RELEASE_ASSET_PART_BYTES,
+);
+const releaseAssetPartNumber = z
+	.number()
+	.int()
+	.min(1)
+	.max(maxReleaseAssetParts);
+const releaseAssetPart = z.object({
+	partNumber: releaseAssetPartNumber,
+	etag: z.string().min(1).max(128),
+});
+export const releaseAssetParts = z
+	.array(releaseAssetPart)
+	.min(1)
+	.max(maxReleaseAssetParts);
 const assetParams = repoParams.extend({ asset_id: positiveInt });
 const releaseTagName = z.string().min(1).max(MAX_RELEASE_TAG_CHARS);
 const releaseFields = {
@@ -1237,8 +1254,15 @@ export const endpoints = defineEndpoints({
 		response: releaseAsset,
 	},
 	"repos/delete-release-asset": { params: assetParams, response: noContent },
+	"repos/upload-release-asset-part": {
+		params: assetParams.extend({
+			part_number: positiveInt.pipe(releaseAssetPartNumber),
+		}),
+		response: releaseAssetPart,
+	},
 	"repos/finish-release-asset-upload": {
 		params: assetParams,
+		body: z.object({ parts: releaseAssetParts }),
 		response: releaseAsset,
 	},
 	"repos/get-release": { params: releaseParams, response: release },
@@ -1271,7 +1295,10 @@ export const endpoints = defineEndpoints({
 				.default("application/octet-stream"),
 			size: z.number().int().positive().max(MAX_RELEASE_ASSET_BYTES),
 		}),
-		response: releaseAsset.extend({ upload_url: z.string() }),
+		response: releaseAsset.extend({
+			upload_url: z.string(),
+			part_size: z.number().int().positive(),
+		}),
 	},
 
 	"repos/get-content": {

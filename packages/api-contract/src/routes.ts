@@ -802,6 +802,11 @@ export const routes = {
 		docs: `${DOCS}/releases/assets#delete-a-release-asset`,
 		status: 204,
 	},
+	"repos/upload-release-asset-part": {
+		method: "PUT",
+		path: "/repos/{owner}/{repo}/releases/assets/{asset_id}/parts/{part_number}",
+		docs: `${DOCS}/releases/assets`,
+	},
 	"repos/finish-release-asset-upload": {
 		method: "POST",
 		path: "/repos/{owner}/{repo}/releases/assets/{asset_id}/finish",

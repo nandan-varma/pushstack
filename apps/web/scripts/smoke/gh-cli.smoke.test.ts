@@ -41,31 +41,6 @@ vi.hoisted(() => {
 	process.env.BETTER_AUTH_SECRET ??=
 		"test-better-auth-secret-with-32-plus-characters";
 	process.env.BETTER_AUTH_URL ??= "https://pushstack.test";
-	process.env.R2_BUCKET_NAME = "smoke-bucket";
-	process.env.R2_ENDPOINT = "https://smoke.r2.cloudflarestorage.com";
-	process.env.R2_ACCESS_KEY_ID = "smoke-key";
-	process.env.R2_SECRET_ACCESS_KEY = "smoke-secret";
-});
-
-vi.mock("#/lib/r2", async (importOriginal) => {
-	const actual = await importOriginal<typeof import("#/lib/r2")>();
-	const { createFetchS3Store } = await import("git-fs-s3/fetch-s3");
-	const { createFakeS3 } = await import("git-fs-s3/testing");
-	const s3 = createFakeS3({ bucket: "smoke-bucket" });
-	return {
-		...actual,
-		createR2ObjectStoreFromEnv: (
-			contentType?: (key: string) => string | undefined,
-		) =>
-			createFetchS3Store({
-				endpoint: "https://smoke.r2.cloudflarestorage.com",
-				bucket: "smoke-bucket",
-				accessKeyId: "smoke-key",
-				secretAccessKey: "smoke-secret",
-				contentType,
-				fetch: s3.fetch,
-			}),
-	};
 });
 
 vi.mock("#/db", async () => ({
@@ -75,6 +50,9 @@ vi.mock("#/lib/auth", () => ({
 	auth: { api: { getSession: vi.fn(async () => null) } },
 }));
 vi.mock("@tanstack/react-start", () => import("@/test/server-test-utils"));
+
+const { installTestR2 } = await import("../../src/test/cloudflare-workers");
+await installTestR2();
 
 const USER = {
 	id: "gh_smoke_user",

@@ -1,22 +1,24 @@
+import {
+	RELEASE_ASSET_PART_BYTES,
+	releaseAssetParts,
+} from "@pushstack/api-contract";
 import { notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import {
 	MAX_BODY_CHARS,
-	MAX_RELEASE_ASSET_INLINE_BYTES,
+	MAX_RELEASE_ASSET_BYTES,
 	MAX_RELEASE_ASSET_NAME_CHARS,
 	MAX_RELEASE_NAME_CHARS,
 	MAX_RELEASE_TAG_CHARS,
-	maxBase64CharsForBytes,
 } from "#/lib/limits";
 import { safeRefNameSchema } from "./git-ref-name";
 import {
 	AssetInputError,
+	assetPartUrl,
 	deleteAsset,
 	finishAssetUpload,
-	PresignUnavailableError,
 	startAssetUpload,
-	uploadAssetBytes,
 } from "./release-assets";
 import {
 	createRelease,
@@ -67,7 +69,6 @@ async function plainErrors<T>(run: () => Promise<T>): Promise<T> {
 					: error.message,
 			);
 		}
-		if (error instanceof PresignUnavailableError) throw error;
 		throw error;
 	}
 }
@@ -222,39 +223,17 @@ const assetFields = {
 	contentType: z.string().max(255),
 };
 
-/** A small file, sent as base64 in the request (≤ `MAX_RELEASE_ASSET_INLINE_BYTES`). */
-export const uploadReleaseAssetFn = createServerFn({ method: "POST" })
+export const startReleaseAssetUploadFn = createServerFn({ method: "POST" })
 	.validator(
 		z.object({
 			...assetFields,
-			content: z
-				.string()
-				.max(maxBase64CharsForBytes(MAX_RELEASE_ASSET_INLINE_BYTES)),
+			size: z.number().int().positive().max(MAX_RELEASE_ASSET_BYTES),
 		}),
 	)
 	.handler(({ data }) =>
 		writeWithAccess(data.repoId, async (repo, user) => {
 			if (!(await findRelease(repo.id, data.releaseId))) throw notFound();
-			await plainErrors(() =>
-				uploadAssetBytes(repo, {
-					releaseId: data.releaseId,
-					uploaderId: user.id,
-					name: data.name,
-					label: null,
-					contentType: data.contentType || "application/octet-stream",
-					bytes: new Uint8Array(Buffer.from(data.content, "base64")),
-				}),
-			);
-		}),
-	);
-
-/** A large file: the asset row and the presigned URL to PUT it to. */
-export const startReleaseAssetUploadFn = createServerFn({ method: "POST" })
-	.validator(z.object({ ...assetFields, size: z.number().int().positive() }))
-	.handler(({ data }) =>
-		writeWithAccess(data.repoId, async (repo, user) => {
-			if (!(await findRelease(repo.id, data.releaseId))) throw notFound();
-			const { id, uploadUrl } = await plainErrors(() =>
+			const id = await plainErrors(() =>
 				startAssetUpload(repo, {
 					releaseId: data.releaseId,
 					uploaderId: user.id,
@@ -264,17 +243,27 @@ export const startReleaseAssetUploadFn = createServerFn({ method: "POST" })
 					size: data.size,
 				}),
 			);
-			return { assetId: id, uploadUrl };
+			return {
+				assetId: id,
+				partUrl: assetPartUrl(repo, id),
+				partSize: RELEASE_ASSET_PART_BYTES,
+			};
 		}),
 	);
 
 export const finishReleaseAssetUploadFn = createServerFn({ method: "POST" })
-	.validator(z.object({ repoId: z.number(), assetId: z.number() }))
+	.validator(
+		z.object({
+			repoId: z.number(),
+			assetId: z.number(),
+			parts: releaseAssetParts,
+		}),
+	)
 	.handler(({ data }) =>
 		writeWithAccess(data.repoId, async (repo) => {
 			const asset = await findAsset(repo.id, data.assetId);
 			if (!asset) throw notFound();
-			await plainErrors(() => finishAssetUpload(repo, asset));
+			await plainErrors(() => finishAssetUpload(repo, asset, data.parts));
 		}),
 	);
 

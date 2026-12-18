@@ -1,19 +1,28 @@
 /**
  * @vitest-environment node
  *
- * One webhook delivery: signing, the SSRF gate before a socket exists, the
+ * One webhook delivery: signing, the SSRF gate before the request is sent, the
  * one retry that applies only when no response arrived, the response cap, and
  * the delivery row every outcome leaves behind.
  */
-import { Readable } from "node:stream";
 import { eq } from "drizzle-orm";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
 	WebhookAttempt,
 	WebhookDelivery,
 	WebhookTransport,
 	WebhookTransportRequest,
 } from "../webhook-deliver";
+
+const { lookup } = vi.hoisted(() => ({
+	lookup: vi.fn(async () => [{ address: "8.8.8.8", family: 4 }]),
+}));
+vi.mock("node:dns/promises", () => ({ lookup }));
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
 
 vi.mock("#/db", async () => ({
 	db: await (await import("../../test/pglite-db")).createTestDb(),
@@ -30,9 +39,7 @@ const { repositories, webhookDeliveries, webhooks } = await import(
 	"#/db/app-schema"
 );
 const { createWebhook } = await import("../webhook-store");
-const { deliverWebhook, readResponseBody, webhookSignature } = await import(
-	"../webhook-deliver"
-);
+const { deliverWebhook, webhookSignature } = await import("../webhook-deliver");
 
 const users = await createUsers("alice");
 let repoId: number;
@@ -191,17 +198,21 @@ describe("the SSRF gate", () => {
 		}
 	});
 
-	it("rejects a host whose DNS answer is private", async () => {
-		const hook = await hookAt("https://attacker.example/hook");
-		const transport = vi.fn<WebhookTransport>();
-		const resolve = vi.fn(async () => [
-			{ address: "10.0.0.1", family: 4 },
-			{ address: "8.8.8.8", family: 4 },
-		]);
-		await deliverWebhook(deliveryFor(hook), { transport, resolve });
-		expect(resolve).toHaveBeenCalledTimes(1);
-		expect(transport).not.toHaveBeenCalled();
-	});
+	it.each(["10.0.0.1", "127.0.0.1", "169.254.169.254"])(
+		"rejects DNS answers that contain %s before calling fetch",
+		async (address) => {
+			const hook = await hookAt("https://example.com/hook");
+			const fetchMock = vi.fn();
+			vi.stubGlobal("fetch", fetchMock);
+			lookup.mockResolvedValueOnce([
+				{ address: "8.8.8.8", family: 4 },
+				{ address, family: 4 },
+			]);
+			await deliverWebhook(deliveryFor(hook));
+			expect(lookup).toHaveBeenCalledWith("example.com", { all: true });
+			expect(fetchMock).not.toHaveBeenCalled();
+		},
+	);
 });
 
 describe("attempts and the delivery row", () => {
@@ -279,26 +290,84 @@ describe("attempts and the delivery row", () => {
 	});
 });
 
-describe("bounded response bodies", () => {
-	it("truncates a 1 MiB response body at 64 KiB", async () => {
-		const body = await readResponseBody(
-			Readable.from([Buffer.alloc(1024 * 1024, "a")]),
-			64 * 1024,
+describe("fetch transport", () => {
+	it("sends the signature and records a redirect without following it", async () => {
+		const hook = await hookAt("https://example.com/redirect", {
+			secret: "s3cret",
+		});
+		const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+			new Response("moved", {
+				status: 307,
+				headers: { Location: "https://example.org/other" },
+			}),
 		);
-		expect(body).toHaveLength(64 * 1024);
+		vi.stubGlobal("fetch", fetchMock);
+		await deliverWebhook(deliveryFor(hook));
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+			new URL(hook.url),
+			expect.objectContaining({
+				redirect: "manual",
+				method: "POST",
+				headers: expect.objectContaining({
+					"X-Hub-Signature-256": `sha256=${webhookSignature("s3cret", '{"zen":"hello"}')}`,
+				}),
+			}),
+		);
+		expect((await rowsFor(hook.id))[0]).toMatchObject({
+			statusCode: 307,
+			status: "failure",
+		});
 	});
 
-	it("records a body the transport capped", async () => {
+	it("truncates the recorded body at 64 KiB and cancels the stream", async () => {
 		const hook = await hookAt("https://example.com/big");
-		const { transport } = recordingTransport({
-			response: {
-				statusCode: 200,
-				headers: {},
-				body: "a".repeat(64 * 1024),
-			},
+		const cancel = vi.fn();
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue(
+				new Response(
+					new ReadableStream({
+						start(controller) {
+							controller.enqueue(new Uint8Array(128 * 1024).fill(97));
+						},
+						cancel,
+					}),
+				),
+			),
+		);
+		await deliverWebhook(deliveryFor(hook));
+		expect(cancel).toHaveBeenCalledTimes(1);
+		expect((await rowsFor(hook.id))[0]?.responsePayload).toBe(
+			"a".repeat(64 * 1024),
+		);
+	});
+
+	it("sets a fresh 10-second timeout on each of two attempts", async () => {
+		const hook = await hookAt("https://example.com/timeout");
+		const timeout = vi.spyOn(AbortSignal, "timeout");
+		const fetchMock = vi.fn<typeof fetch>(async (_, init) => {
+			await new Promise<void>((_, reject) => {
+				init?.signal?.addEventListener("abort", () =>
+					reject(init.signal?.reason),
+				);
+			});
+			throw new Error("Unreachable");
 		});
-		await deliverWebhook(deliveryFor(hook), { transport });
-		const [row] = await rowsFor(hook.id);
-		expect(row?.responsePayload).toHaveLength(64 * 1024);
+		const signals = [new AbortController(), new AbortController()];
+		for (const controller of signals) {
+			timeout.mockImplementationOnce(() => {
+				queueMicrotask(() => controller.abort());
+				return controller.signal;
+			});
+		}
+		vi.stubGlobal("fetch", fetchMock);
+		const sleep = vi.fn(async () => {});
+		await deliverWebhook(deliveryFor(hook), { sleep });
+		expect(timeout.mock.calls).toEqual([[10_000], [10_000]]);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(sleep).toHaveBeenCalledExactlyOnceWith(2_000);
+		expect((await rowsFor(hook.id))[0]?.responsePayload).toBe(
+			"Webhook delivery timed out",
+		);
 	});
 });

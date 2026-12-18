@@ -858,8 +858,8 @@ export const releases = pgTable(
 
 /**
  * A file attached to a release. The bytes live in R2 at
- * `getReleaseAssetKey(owner, repo, id)`; `state` is `open` while a presigned
- * upload is pending and `uploaded` once the bytes are verified.
+ * `getReleaseAssetKey(owner, repo, id)`; incomplete uploads are private until
+ * R2 verifies the stored size.
  */
 export const releaseAssets = pgTable(
 	"release_assets",
@@ -872,7 +872,8 @@ export const releaseAssets = pgTable(
 		label: text("label"),
 		contentType: text("content_type").notNull(),
 		size: bigint("size", { mode: "number" }).notNull(),
-		state: text("state").$type<"open" | "uploaded">().notNull(),
+		state: text("state").$type<"open" | "finishing" | "uploaded">().notNull(),
+		multipart: jsonb("multipart").$type<{ key: string; uploadId: string }>(),
 		downloadCount: integer("download_count").notNull().default(0),
 		uploaderId: text("uploader_id")
 			.notNull()

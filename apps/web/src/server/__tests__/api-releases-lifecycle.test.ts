@@ -4,7 +4,7 @@
  * Release assets across a repository's lifecycle: a transfer moves their
  * storage with the git data, deleting the repository removes it, and an
  * archived repository refuses every release and asset write (including the
- * presigned upload routes) while still serving reads.
+ * multipart upload routes) while still serving reads.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -95,23 +95,12 @@ describe("delete", () => {
 describe("archived repositories", () => {
 	it("refuse release and asset writes but keep serving reads", async () => {
 		const { releaseId, assetId } = await seed("frozen");
-		// A presigned upload started before the archive.
-		const presign = vi
-			.spyOn(releaseAssetStorage, "presignPut")
-			.mockResolvedValue("https://r2.example/u");
+		// A multipart upload started before the archive.
 		const pending = await call(
 			`/repos/alice/frozen/releases/${releaseId}/assets/uploads`,
 			post(alice, { name: "big.bin", size: 3 }),
 		);
 		expect(pending.status).toBe(201);
-		await releaseAssetStorage.put(
-			(await import("../git-storage-naming")).getReleaseAssetUploadKey(
-				"alice",
-				"frozen",
-				pending.body.id,
-			),
-			new Uint8Array(3),
-		);
 		expect(
 			(await call("/repos/alice/frozen", patch(alice, { archived: true })))
 				.status,
@@ -128,11 +117,15 @@ describe("archived repositories", () => {
 				`${base}/${releaseId}/assets/uploads`,
 				post(alice, { name: "c.bin", size: 4 }),
 			),
+			await call(`${base}/assets/${pending.body.id}/parts/1`, {
+				...asToken(alice),
+				method: "PUT",
+				body: new Uint8Array(3),
+			}),
 			await call(`${base}/assets/${pending.body.id}/finish`, post(alice, {})),
 			await call(`${base}/assets/${assetId}`, patch(alice, { name: "z" })),
 			await call(`${base}/assets/${assetId}`, del(alice)),
 		];
-		presign.mockRestore();
 		expect(refused.map((r) => r.status)).toEqual(refused.map(() => 403));
 		expect(refused[0]?.body.message).toBe(
 			"Repository was archived so is read-only.",
@@ -156,9 +149,15 @@ describe("archived repositories", () => {
 
 		// Unarchiving restores writes, and the pending upload can finish.
 		await call("/repos/alice/frozen", patch(alice, { archived: false }));
+		const part = await call(`${base}/assets/${pending.body.id}/parts/1`, {
+			...asToken(alice),
+			method: "PUT",
+			body: new Uint8Array(3),
+		});
+		expect(part.status).toBe(200);
 		const finished = await call(
 			`${base}/assets/${pending.body.id}/finish`,
-			post(alice, {}),
+			post(alice, { parts: [part.body] }),
 		);
 		expect(finished.status).toBe(200);
 	});

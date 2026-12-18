@@ -4,7 +4,7 @@
  * GitHub's releases at `/api/v3` and the web download URL: CRUD with
  * GitHub's permissions and status codes, tags created at `target_commitish`,
  * drafts visible to writers only, "latest", asset upload (direct and
- * presigned), streamed downloads with ranges and counts, and a deleted tag
+ * multipart), streamed downloads with ranges and counts, and a deleted tag
  * leaving its release behind as a draft.
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ vi.mock(
 	async () => (await import("../../test/app-harness")).sessionModule,
 );
 
-const { createUsers, signOut } = await import("../../test/app-harness");
+const { createUsers, signIn, signOut } = await import("../../test/app-harness");
 const users = await createUsers("alice", "bob");
 const { asToken, call, mintToken, patch, post } = await import(
 	"../../test/api-client"
@@ -26,9 +26,10 @@ const { asToken, call, mintToken, patch, post } = await import(
 const { handleApiRequest } = await import("../api");
 const { serveReleaseDownload } = await import("../release-assets");
 const { releaseAssetStorage } = await import("../git-fs");
-const { getReleaseAssetKey, getReleaseAssetUploadKey } = await import(
-	"../git-storage-naming"
-);
+const { getReleaseAssetKey } = await import("../git-storage-naming");
+const { releaseMultipartBucket } = await import("../release-multipart");
+const { findAsset } = await import("../release-store");
+const { RELEASE_ASSET_PART_BYTES } = await import("@pushstack/api-contract");
 
 const del = (token: string) => ({ ...asToken(token), method: "DELETE" });
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -370,10 +371,17 @@ describe("release assets", () => {
 		expect(missingName.status).toBe(422);
 	});
 
-	it("refuses a body over the direct-upload cap with 413", async () => {
-		const { MAX_RELEASE_ASSET_DIRECT_BYTES } = await import("#/lib/limits");
-		const big = new Uint8Array(MAX_RELEASE_ASSET_DIRECT_BYTES + 1);
-		expect((await upload(alice, releaseId, "big.bin", big)).status).toBe(413);
+	it("rejects a declared REST body above 2 GiB with the standard error", async () => {
+		const result = await call(
+			`/repos/alice/proj/releases/${releaseId}/assets?name=big.bin`,
+			{
+				...asToken(alice),
+				method: "POST",
+				headers: { "content-length": String(2 ** 31 + 1) },
+			},
+		);
+		expect(result.status).toBe(413);
+		expect(result.body.message).toBe("Request body too large");
 	});
 
 	it("lists, gets and embeds the assets in the release", async () => {
@@ -565,129 +573,169 @@ describe("release assets", () => {
 	});
 });
 
-describe("presigned asset uploads", () => {
+describe("multipart asset uploads", () => {
 	let releaseId: number;
+	const base = "/repos/alice/proj/releases";
+	const start = (name: string, size: number) =>
+		call(`${base}/${releaseId}/assets/uploads`, post(alice, { name, size }));
+	const part = (id: number, n: number) => `${base}/assets/${id}/parts/${n}`;
+	const put = (id: number, n: number, body: Uint8Array, token = alice) =>
+		call(part(id, n), { ...asToken(token), method: "PUT", body });
+	const finish = (id: number, parts: unknown[]) =>
+		call(`${base}/assets/${id}/finish`, post(alice, { parts }));
 
 	beforeAll(async () => {
-		releaseId = (
-			await call(
-				"/repos/alice/proj/releases",
-				post(alice, { tag_name: "big-1" }),
-			)
-		).body.id;
+		releaseId = (await call(base, post(alice, { tag_name: "big-1" }))).body.id;
 	});
 
-	it("answers 501 where the deployment has no R2", async () => {
-		const { status } = await call(
-			`/repos/alice/proj/releases/${releaseId}/assets/uploads`,
-			post(alice, { name: "big.bin", size: 5_000_000 }),
-		);
-		expect(status).toBe(501);
-		expect(
-			(await call(`/repos/alice/proj/releases/${releaseId}/assets`)).body,
-		).toEqual([]);
-	});
-
-	it("opens the asset, then finishes it once the bytes are in storage", async () => {
-		const presign = vi
-			.spyOn(releaseAssetStorage, "presignPut")
-			.mockResolvedValue("https://r2.example/upload?signature=x");
-		const started = await call(
-			`/repos/alice/proj/releases/${releaseId}/assets/uploads`,
-			post(alice, {
-				name: "big.bin",
-				size: 5,
-				content_type: "application/zip",
-			}),
-		);
-		presign.mockRestore();
+	it("uploads two bounded parts and permits only one concurrent completion", async () => {
+		const started = await start("big.bin", RELEASE_ASSET_PART_BYTES + 3);
 		expect(started.status).toBe(201);
+		const { id } = started.body;
 		expect(started.body).toMatchObject({
 			state: "open",
-			upload_url: "https://r2.example/upload?signature=x",
-			content_type: "application/zip",
+			part_size: RELEASE_ASSET_PART_BYTES,
+			upload_url: `/api/v3${base}/assets/${id}/parts/{part_number}`,
 		});
-		const id = started.body.id;
-		// Not listed (and not downloadable) until finished.
-		expect(
-			(await call(`/repos/alice/proj/releases/${releaseId}/assets`)).body,
-		).toEqual([]);
-		const finishPath = `/repos/alice/proj/releases/assets/${id}/finish`;
-		// Nothing uploaded yet.
-		expect((await call(finishPath, post(alice, {}))).status).toBe(422);
-		const key = getReleaseAssetKey("alice", "proj", id);
-		const uploadKey = getReleaseAssetUploadKey("alice", "proj", id);
-		await releaseAssetStorage.put(uploadKey, bytes("12345"));
-		const finished = await call(finishPath, post(alice, {}));
-		expect(finished.status).toBe(200);
-		// The bytes now live at the final key; the upload object is gone, so a
-		// replayed PUT to the presigned URL cannot change the asset.
-		expect(await releaseAssetStorage.head(uploadKey)).toBeNull();
-		expect((await releaseAssetStorage.head(key))?.size).toBe(5);
-		await releaseAssetStorage.put(uploadKey, bytes("tampered!!"));
-		expect((await releaseAssetStorage.head(key))?.size).toBe(5);
-		expect(finished.body).toMatchObject({ state: "uploaded", size: 5 });
-		expect(
-			(await call(`/repos/alice/proj/releases/${releaseId}/assets`)).body,
-		).toHaveLength(1);
+		expect((await call(`${base}/${releaseId}/assets`)).body).toEqual([]);
+		const first = await put(
+			id,
+			1,
+			new Uint8Array(RELEASE_ASSET_PART_BYTES).fill(42),
+		);
+		const second = await put(id, 2, bytes("end"));
+		expect([first.status, second.status]).toEqual([200, 200]);
+		expect((await finish(id, [first.body, first.body])).status).toBe(422);
+		const parts = [first.body, second.body];
+		const results = await Promise.all([finish(id, parts), finish(id, parts)]);
+		expect(results.map(({ status }) => status).sort()).toEqual([200, 422]);
+		expect((await put(id, 2, bytes("bad"))).status).toBe(422);
+		const response = await download(
+			"/alice/proj/releases/download/big-1/big.bin",
+			{
+				headers: { Range: `bytes=${RELEASE_ASSET_PART_BYTES - 1}-` },
+			},
+		);
+		expect(response.status).toBe(206);
+		expect(await response.text()).toBe("*end");
 	});
 
-	it("discards an upload whose size differs from the declaration", async () => {
-		const presign = vi
-			.spyOn(releaseAssetStorage, "presignPut")
-			.mockResolvedValue("https://r2.example/upload");
-		const started = await call(
-			`/repos/alice/proj/releases/${releaseId}/assets/uploads`,
-			post(alice, { name: "short.bin", size: 10 }),
-		);
-		presign.mockRestore();
-		const id = started.body.id;
-		const key = getReleaseAssetUploadKey("alice", "proj", id);
-		await releaseAssetStorage.put(key, bytes("123"));
-		const finished = await call(
-			`/repos/alice/proj/releases/assets/${id}/finish`,
-			post(alice, {}),
-		);
-		expect(finished.status).toBe(422);
-		expect(await releaseAssetStorage.head(key)).toBeNull();
-		expect(
-			(await call(`/repos/alice/proj/releases/assets/${id}`, asToken(alice)))
-				.status,
-		).toBe(404);
-	});
-
-	it("reaps open uploads whose URL has expired when assets are listed", async () => {
-		const presign = vi
-			.spyOn(releaseAssetStorage, "presignPut")
-			.mockResolvedValue("https://r2.example/u");
-		const started = await call(
-			`/repos/alice/proj/releases/${releaseId}/assets/uploads`,
-			post(alice, { name: "stale.bin", size: 3 }),
-		);
-		presign.mockRestore();
-		const id = started.body.id;
-		const uploadKey = getReleaseAssetUploadKey("alice", "proj", id);
-		await releaseAssetStorage.put(uploadKey, bytes("abc"));
-		vi.useFakeTimers({ toFake: ["Date"] });
-		vi.setSystemTime(Date.now() + 16 * 60 * 1000);
+	it("requires write access, validates part sizes and rejects cross-origin cookie auth", async () => {
+		const {
+			body: { id },
+		} = await start("cookie.bin", 3);
+		expect((await put(id, 0, bytes("abc"))).status).toBe(404);
+		expect((await put(id, 2, bytes("abc"))).status).toBe(422);
+		expect((await put(id, 1, bytes("oversized"))).status).toBe(413);
+		expect((await put(id, 1, bytes("a"))).status).toBe(422);
+		expect((await put(id, 1, bytes("abc"), aliceRead)).status).toBe(403);
+		expect((await put(id, 1, bytes("abc"), bob)).status).toBe(403);
+		signIn(users.alice);
 		try {
-			await call(`/repos/alice/proj/releases/${releaseId}/assets`);
+			const send = (origin: string) =>
+				call(part(id, 1), {
+					method: "PUT",
+					body: bytes("abc"),
+					headers: { Origin: origin },
+				});
+			expect((await send("https://example.org")).status).toBe(401);
+			const uploaded = await send("http://localhost:3000");
+			expect(uploaded.status).toBe(200);
+			expect((await finish(id, [uploaded.body])).status).toBe(200);
+		} finally {
+			signOut();
+		}
+	});
+
+	async function pending(name: string) {
+		const {
+			body: { id, url },
+		} = await start(name, 3);
+		const repoId = Number((await call("/repos/alice/proj")).body.id);
+		const asset = await findAsset(repoId, id);
+		if (!asset?.multipart)
+			throw new Error(`Missing multipart upload for ${url}`);
+		const { key, uploadId } = asset.multipart;
+		return {
+			id,
+			key,
+			upload: releaseMultipartBucket().resumeMultipartUpload(key, uploadId),
+		};
+	}
+
+	it("deletes the object and row when the completed size differs from the declaration", async () => {
+		const { id, key, upload } = await pending("wrong-size.bin");
+		const wrongSize = await upload.uploadPart(1, bytes("too many bytes"));
+		expect((await finish(id, [wrongSize])).status).toBe(422);
+		expect(await releaseAssetStorage.head(key)).toBeNull();
+		expect((await call(`${base}/assets/${id}`, asToken(alice))).status).toBe(
+			404,
+		);
+	});
+
+	it("aborts expired uploads when assets are listed and frees the name", async () => {
+		const { id, upload } = await pending("stale.bin");
+		await upload.uploadPart(1, bytes("abc"));
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+		try {
+			expect((await call(`${base}/${releaseId}/assets`)).status).toBe(200);
 		} finally {
 			vi.useRealTimers();
 		}
-		expect(await releaseAssetStorage.head(uploadKey)).toBeNull();
+		await expect(upload.uploadPart(1, bytes("abc"))).rejects.toThrow();
+		expect((await call(`${base}/assets/${id}`, asToken(alice))).status).toBe(
+			404,
+		);
+		expect((await start("stale.bin", 3)).status).toBe(201);
+	});
+
+	it("streams a raw gh upload across part boundaries without requiring a Content-Length", async () => {
+		const first = new Uint8Array(RELEASE_ASSET_PART_BYTES - 2).fill(42);
+		const body = new ReadableStream({
+			start(controller) {
+				controller.enqueue(first);
+				controller.enqueue(bytes("tail"));
+				controller.close();
+			},
+		});
+		const request = new Request(
+			`http://localhost:3000/api/v3${base}/${releaseId}/assets?name=gh.bin`,
+			{
+				method: "POST",
+				headers: { Authorization: `token ${alice}` },
+				body,
+				duplex: "half",
+			} as RequestInit,
+		);
+		const result = await handleApiRequest(request);
+		expect(result.status).toBe(201);
+		expect(await result.json()).toMatchObject({ size: first.byteLength + 4 });
+		const response = await download(
+			"/alice/proj/releases/download/big-1/gh.bin",
+			{
+				headers: { Range: `bytes=${first.byteLength - 1}-` },
+			},
+		);
+		expect(await response.text()).toBe("*tail");
+	});
+
+	it("checks raw bytes against Content-Length and cleans up a failed POST", async () => {
+		const path = `${base}/${releaseId}/assets?name=bad-length.bin`;
+		const failed = await call(path, {
+			...asToken(alice),
+			method: "POST",
+			body: bytes("longer than declared"),
+			headers: { "content-length": "3" },
+		});
+		expect(failed.status).toBe(413);
+		expect(failed.body.message).toBe("Request body too large");
 		expect(
-			(await call(`/repos/alice/proj/releases/assets/${id}`, asToken(alice)))
-				.status,
-		).toBe(404);
+			(await upload(alice, releaseId, "bad-length.bin", bytes("ok"))).status,
+		).toBe(201);
 	});
 
 	it("rejects a declared size over the cap", async () => {
-		const { MAX_RELEASE_ASSET_BYTES } = await import("#/lib/limits");
-		const { status } = await call(
-			`/repos/alice/proj/releases/${releaseId}/assets/uploads`,
-			post(alice, { name: "huge.bin", size: MAX_RELEASE_ASSET_BYTES + 1 }),
-		);
-		expect(status).toBe(422);
+		expect((await start("huge.bin", 2 ** 31 + 1)).status).toBe(422);
 	});
 });

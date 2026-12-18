@@ -1,16 +1,13 @@
 /**
  * One outbound webhook delivery: the exact bytes (signed and stored), a
- * DNS-pinned HTTPS POST that cannot be rebound to a private address, the
+ * public-only HTTPS POST, the
  * attempt record, and GitHub's single immediate retry when no response
  * arrived at all. A received status is final.
  */
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { STATUS_CODES } from "node:http";
-import { request as httpsRequest } from "node:https";
-import type { LookupFunction } from "node:net";
 import { isIP } from "node:net";
-import type { Readable } from "node:stream";
 import ipaddr from "ipaddr.js";
 import {
 	MAX_WEBHOOK_DELIVERY_MS,
@@ -45,7 +42,6 @@ export type WebhookAttempt =
 
 export interface WebhookTransportRequest {
 	url: URL;
-	address: WebhookAddress;
 	headers: Record<string, string>;
 	body: string;
 	timeoutMs: number;
@@ -88,142 +84,90 @@ function isGlobalUnicast(address: string): boolean {
 	return parsed.range() === "unicast";
 }
 
-function unpinHostname(url: URL): string {
+function bareHostname(url: URL): string {
 	return url.hostname.replace(/^\[|\]$/g, "");
-}
-
-interface WebhookTarget {
-	url: URL;
-	address: WebhookAddress;
 }
 
 async function resolveTarget(
 	rawUrl: string,
 	resolve: WebhookResolver,
-): Promise<WebhookTarget> {
+): Promise<URL> {
 	const url = new URL(rawUrl);
 	if (url.protocol !== "https:") {
 		throw new Error("Webhook URLs must use https");
 	}
-	const hostname = unpinHostname(url);
+	if (url.username || url.password) {
+		throw new Error("Webhook URLs must not contain credentials");
+	}
+	const hostname = bareHostname(url);
 	const literal = isIP(hostname);
 	const addresses = literal
 		? [{ address: hostname, family: literal }]
 		: await resolve(hostname);
-	const [first] = addresses;
-	if (!first) throw new Error("Webhook URL resolved to no address");
+	if (addresses.length === 0)
+		throw new Error("Webhook URL resolved to no address");
 	for (const address of addresses) {
 		if (!isGlobalUnicast(address.address)) {
 			throw new Error("Webhook URL resolves to a non-public address");
 		}
 	}
-	return { url, address: first };
+	return url;
 }
 
-function responseHeaders(
-	headers: Record<string, string | string[] | undefined>,
-): Record<string, string> {
-	const record: Record<string, string> = {};
-	for (const [name, value] of Object.entries(headers)) {
-		if (value !== undefined) {
-			record[name] = Array.isArray(value) ? value.join(", ") : value;
-		}
-	}
-	return record;
-}
-
-/** Read at most `maxBytes` from a response, then drop the socket. */
-export async function readResponseBody(
-	stream: Readable,
+async function readResponseBody(
+	stream: ReadableStream<Uint8Array> | null,
 	maxBytes: number,
 ): Promise<string> {
-	const chunks: Buffer[] = [];
+	if (!stream) return "";
+	const reader = stream.getReader();
+	const bytes = new Uint8Array(maxBytes);
 	let size = 0;
 	try {
-		for await (const chunk of stream) {
-			const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-			const remaining = maxBytes - size;
-			if (bytes.length < remaining) {
-				chunks.push(bytes);
-				size += bytes.length;
-				continue;
-			}
-			if (remaining > 0) chunks.push(bytes.subarray(0, remaining));
-			stream.destroy();
-			break;
+		while (size < maxBytes) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			const chunk = value.subarray(0, maxBytes - size);
+			bytes.set(chunk, size);
+			size += chunk.byteLength;
 		}
+		if (size === maxBytes) await reader.cancel();
 	} catch {
-		// A socket destroyed at the cap or by the receiver still has a status,
-		// so the bytes read so far are the attempt's body.
+		// Once headers arrive the status is final, even if the body times out.
+	} finally {
+		reader.releaseLock();
 	}
-	return Buffer.concat(chunks).toString("utf8");
+	return new TextDecoder().decode(bytes.subarray(0, size));
 }
 
-/** The default transport: HTTPS only, pinned to the resolved address. */
-export const postWebhook: WebhookTransport = (request) =>
-	new Promise((resolve) => {
-		const hostname = unpinHostname(request.url);
-		const lookup: LookupFunction = (_host, options, callback) => {
-			if (options.all) callback(null, [request.address]);
-			else callback(null, request.address.address, request.address.family);
-		};
-		let done = false;
-		let received: {
-			statusCode: number;
-			headers: Record<string, string>;
-		} | null = null;
-		const finish = (attempt: WebhookAttempt) => {
-			if (done) return;
-			done = true;
-			clearTimeout(timer);
-			resolve(attempt);
-		};
-		const timer = setTimeout(() => {
-			req.destroy();
-			const answered = received;
-			finish(
-				answered
-					? {
-							response: {
-								statusCode: answered.statusCode,
-								headers: answered.headers,
-								body: "",
-							},
-						}
-					: { failure: "Webhook delivery timed out", retryable: true },
-			);
-		}, request.timeoutMs);
-		const req = httpsRequest(
-			{
-				method: "POST",
-				host: hostname,
-				port: request.url.port || 443,
-				path: `${request.url.pathname}${request.url.search}`,
-				headers: { ...request.headers, Host: request.url.host },
-				agent: false,
-				lookup,
-				...(isIP(hostname) ? {} : { servername: hostname }),
-			},
-			(res) => {
-				const answered = {
-					statusCode: res.statusCode ?? 0,
-					headers: responseHeaders(res.headers),
-				};
-				received = answered;
-				void readResponseBody(res, request.maxResponseBytes).then((body) =>
-					finish({ response: { ...answered, body } }),
-				);
-			},
-		);
-		req.on("error", (error) => {
-			if (received) return;
-			finish({
-				failure: error instanceof Error ? error.message : String(error),
-				retryable: true,
-			});
+const postWebhook: WebhookTransport = async (request) => {
+	const signal = AbortSignal.timeout(request.timeoutMs);
+	let response: Response;
+	try {
+		response = await fetch(request.url, {
+			method: "POST",
+			headers: request.headers,
+			body: request.body,
+			redirect: "manual",
+			signal,
 		});
-		req.end(request.body);
-	});
+	} catch (error) {
+		return {
+			failure: signal.aborted
+				? "Webhook delivery timed out"
+				: error instanceof Error
+					? error.message
+					: String(error),
+			retryable: true,
+		};
+	}
+	return {
+		response: {
+			statusCode: response.status,
+			headers: Object.fromEntries(response.headers),
+			body: await readResponseBody(response.body, request.maxResponseBytes),
+		},
+	};
+};
 
 const sleep = (ms: number) =>
 	new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -283,15 +227,13 @@ export async function deliverWebhook(
 	const started = Date.now();
 	let attempt: WebhookAttempt;
 	try {
-		const target = await resolveTarget(
+		const url = await resolveTarget(
 			hook.url,
-			deps.resolve ??
-				((hostname) =>
-					dnsLookup(hostname, { all: true }) as Promise<WebhookAddress[]>),
+			deps.resolve ?? ((hostname) => dnsLookup(hostname, { all: true })),
 		);
 		for (let count = 1; ; count += 1) {
 			attempt = await transport({
-				...target,
+				url,
 				headers,
 				body,
 				timeoutMs: MAX_WEBHOOK_DELIVERY_MS,
