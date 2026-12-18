@@ -77,9 +77,11 @@ describe("contentSecurityPolicy", () => {
 	});
 
 	it("only allows same-origin connections", async () => {
-		expect(
-			directives(await contentSecurityPolicy("n")).get("connect-src"),
-		).toBe("'self'");
+		for (const nonce of ["n", null]) {
+			expect(
+				directives(await contentSecurityPolicy(nonce)).get("connect-src"),
+			).toBe("'self'");
+		}
 	});
 });
 
