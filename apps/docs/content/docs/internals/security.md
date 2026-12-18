@@ -32,7 +32,15 @@ Any new place that renders a user-controlled href/src as an attribute uses those
 
 ## Webhook delivery is the one outbound fetch of a repo-config URL
 
-A webhook URL is repository configuration, so `webhook-deliver.ts` is the only place that fetches one and the only place that needs SSRF defence. It is HTTPS only, resolves the host once, rejects every non-global address (loopback, private, link-local and the metadata IP included, IPv4-mapped IPv6 un-mapped first), follows no redirects, uses no proxy, holds each attempt to 10 s, reads at most 64 KiB of response, and signs the exact bytes it sends. The same function is the sole writer of delivery rows, so a blocked address is a recorded failure rather than an unlogged request. The legacy Node transport pinned the checked socket with `https.request({ lookup })`; Workers have no socket pinning, so the migration's webhook stage replaces it with global `fetch`, `redirect: "manual"`, `global_fetch_strictly_public` and the edge's private-IP block (DNS validation still runs before the fetch; no redirect target is fetched).
+Webhook deliveries use HTTPS-only Worker `fetch` in `waitUntil`. Before fetching,
+they reject non-global literals and DNS answers, including IPv4-mapped private
+addresses. The exact payload bytes are HMAC-signed. Each attempt has a 10-second
+timeout and records at most 64 KiB of the response. A redirect records the status
+without fetching its target.
+
+Worker `fetch` cannot pin its socket to an address checked by the DNS lookup.
+The edge's private-IP block and `global_fetch_strictly_public` protect the actual
+connection if DNS changes between lookup and fetch; redirects remain disabled.
 
 ## Relative links resolve against the containing file
 
