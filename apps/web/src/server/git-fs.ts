@@ -24,7 +24,6 @@ import {
 	type R2BucketBinding,
 } from "git-fs-s3";
 import { FileObjectStore } from "git-fs-s3/node";
-import { isR2Configured, presignR2Put } from "#/lib/r2";
 import { GIT_CACHE_MAX_BYTES, GIT_CACHE_TTL_MS } from "./config";
 import { gistRefStore } from "./git-ref-store";
 import {
@@ -393,7 +392,4 @@ export const releaseAssetStorage = {
 	},
 	getRange: (key: string, start: number, end: number) =>
 		networkStore.getRange?.(key, start, end) ?? Promise.resolve(null),
-	/** Legacy S3 presign URL for release uploads until PR4; git objects use the R2 binding. */
-	presignPut: (key: string, ttlSeconds: number) =>
-		isR2Configured() ? presignR2Put(key, ttlSeconds) : Promise.resolve(null),
 };
