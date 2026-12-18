@@ -6,8 +6,8 @@ description: "Postgres via Drizzle: schema rules, migrations and multi-step writ
 Neon Postgres through Drizzle (`pg` + `drizzle-orm/node-postgres`). In the
 Worker each request gets its own pool from the `HYPERDRIVE` binding
 (`src/db/index.ts`); local dev/tests use pglite, and local scripts may use
-`DATABASE_URL`. It holds metadata only: commits, trees, blobs and refs live in
-R2 (see [git-storage.md](/docs/internals/git-storage)).
+`DATABASE_URL`. Postgres holds application metadata; Git objects live in R2,
+and refs and HEAD live in RepoStore (see [git-storage.md](/docs/internals/git-storage)).
 
 ## Schema rules
 
@@ -52,9 +52,8 @@ confirmation.
 
 ## Multi-step writes
 
-A write spanning steps picks a rule by where a failure lands (the current
-compensating-write patterns predate the `pg` driver; refactor to transactions
-deliberately rather than by accident):
+A write that uses compensating operations handles failures according to when
+they occur:
 
 - **Before it commits**: persist the root row and delete it in a `catch`, which
   cascades. Cleanup is best-effort — log its failure at error level and rethrow

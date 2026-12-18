@@ -217,10 +217,9 @@ export const MAX_API_BODY_BYTES = 1024 * 1024;
 
 /**
  * A diff or patch the REST API renders (commit, compare and pull request media
- * types). Below Vercel's 4.5 MB buffered-response cap with room for the framing,
- * so an oversized diff is a 406 and never a response the platform cuts off.
- * git-fs-s3's own budget (10 MiB of blob input) is larger on purpose: it bounds
- * the work, this bounds the bytes sent.
+ * types). The app returns 406 above this cap to bound the body held in the
+ * Worker before streaming. The larger git-fs-s3 budget (10 MiB of blob input)
+ * bounds the diff computation.
  */
 export const MAX_API_DIFF_BYTES = 4_000_000;
 
@@ -336,15 +335,12 @@ export const MAX_GISTS_PER_USER = 1000;
 /** GitHub's per-file API truncation threshold: a larger blob is sent partially. */
 export const MAX_GIST_INLINE_CONTENT_BYTES = 1024 * 1024;
 /**
- * Inline content one gist response may carry, below Vercel's 4.5 MB buffered
- * cap with room for the framing: the files past it are marked `truncated` and
- * remain downloadable from their raw URLs.
+ * Aggregate inline content budget for one gist response, leaving room for
+ * metadata and JSON encoding. Content past the budget is marked `truncated`
+ * and remains downloadable from its raw URL.
  */
 export const MAX_GIST_INLINE_RESPONSE_BYTES = 4_000_000;
-/**
- * What one function response may carry: Vercel's buffered-response cap is
- * 4.5 MB; this leaves headroom for the rest of the payload and the framing.
- */
+/** Target serialized size for a page of thread comments. */
 const RESPONSE_BUDGET_BYTES = 4_000_000;
 
 /**
@@ -359,8 +355,7 @@ const MAX_COMMENT_RESPONSE_BYTES = MAX_BODY_CHARS * 6 + 1_000;
 /**
  * The most items a thread read (comments or timeline events) may ask for:
  * `floor(4,000,000 / (65,536 * 6 + 1,000))` = 10 comments of 394,216 bytes
- * each, so a page of worst-case comments stays under the 4.5 MB cap that an
- * unbounded read of such a thread broke. `limits.test.ts` serializes one.
+ * each, bounding the page's serialized size in the Worker.
  */
 export const MAX_THREAD_PAGE_SIZE = Math.floor(
 	RESPONSE_BUDGET_BYTES / MAX_COMMENT_RESPONSE_BYTES,

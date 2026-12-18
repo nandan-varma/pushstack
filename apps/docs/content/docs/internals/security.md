@@ -89,7 +89,7 @@ The raw-content endpoint reads the size from the pack entry and uses the 32 MiB 
 
 ## Database caps are checked in a transaction
 
-Per-repository caps (labels, milestones, releases, collaborators) are a count followed by an insert, so concurrent creates could all read the same count and overshoot. Each create runs in a Postgres transaction holding `pg_advisory_xact_lock(hashtext('caps/<repoId>/lock'))`, so the check and insert serialize and the lock releases on commit/rollback; no cross-request lease row is involved.
+Per-repository caps (labels, milestones, releases, collaborators) are a count followed by an insert, so concurrent creates could all read the same count and overshoot. Each create runs in a Postgres transaction holding `pg_advisory_xact_lock(hashtext('caps/<repoId>/lock'))`, so the check and insert serialize and the lock releases on commit or rollback.
 
 ## Revoking access takes effect immediately
 
@@ -109,4 +109,4 @@ Build scripts need an explicit `allowBuilds` entry, bundled agent skills are den
 
 ## Aggregate diff work
 
-Diff computation uses git-fs-s3's default budgets (3,000 changed paths, 10 MiB blob input and UTF-8 patch output), 16 concurrent operations, and stops queued work after a budget failure. `DiffLimitError` propagates to Files views; REST and plain-text diff/patch endpoints return `406` rather than an empty diff. Where a whole response is buffered the app is stricter: REST diff/patch media types refuse a rendered body over `MAX_API_DIFF_BYTES` (the current buffered-response budget), while the web origin's own `.diff`/`.patch` URLs keep the library's budget because they stream.
+Diff computation uses git-fs-s3's default budgets (3,000 changed paths, 10 MiB blob input and UTF-8 patch output), 16 concurrent operations, and stops queued work after a budget failure. `DiffLimitError` propagates to Files views; REST and plain-text diff/patch endpoints return `406` rather than an empty diff. Both paths stream responses after rendering a bounded body in the Worker. REST diff/patch media types cap the rendered body at `MAX_API_DIFF_BYTES`; web `.diff`/`.patch` URLs use `webPatchCaps.maxBytes`.

@@ -2,8 +2,8 @@
  * RepoStore's SQLite-backed state machine, separated from the Durable Object
  * binding so Node tests can run the same SQL over node:sqlite.
  *
- * One DO instance holds refs/HEAD for both a repository and its wiki (and a
- * gist), keyed by `kind`; the DO id names the repository/gist.
+ * A repository and its wiki share one instance, with refs/HEAD keyed by
+ * `kind`. Each gist has a separate instance.
  */
 import type {
 	CommitPublishInput,
@@ -140,7 +140,7 @@ export class RepoStoreCore {
 	/**
 	 * Whether starting a publish for kind must wait: either its own fence or a
 	 * repo-wide wildcard lock (withRepositoryLock) is active. A wildcard request
-	 * waits on any active kind, since it spans the repository, wiki and gists.
+	 * waits on any active kind within this Durable Object.
 	 */
 	private activePublishConflict(kind: string, now: number): boolean {
 		if (kind === "*") {

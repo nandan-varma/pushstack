@@ -1,7 +1,7 @@
 /**
  * The REST API's response-size caps, in one object so behavior tests can
- * lower them (and restore them) instead of building huge fixtures. Responses
- * are buffered, and Vercel caps a buffered response at 4.5 MB.
+ * lower them (and restore them) instead of building huge fixtures. The caps
+ * bound payload size and help limit allocations in the 128 MiB Worker isolate.
  */
 import { MAX_API_DIFF_BYTES } from "#/lib/limits";
 

@@ -25,8 +25,6 @@ The signed bytes are what Git signed: a commit object with its `gpgsig`/`gpgsig-
 
 Verdicts are memoized in-process per object oid for five minutes (`ttl-cache.ts`), unsigned commits included, so a repeat look costs no object read or query. A key create or delete calls `clearVerificationCache()`, so the instance that handled the write reflects it immediately while other instances converge within the TTL.
 
-## Deploy order
+## Scope
 
-The schema change is additive — two new tables, no altered columns — so push the schema (`pnpm db:push`), then deploy the code: before it, unsigned commits short-circuit and the key routes return `404`. No backfill is needed, since verification is computed from the Git object on read.
-
-Not verified: S/MIME and X.509 signatures (`unknown_signature_type`). Verification is a property of the object and the key registry, not of repository access. The web UI has no key settings page; REST and GraphQL are the surface.
+Verification is computed from the Git object on read. Not verified: S/MIME and X.509 signatures (`unknown_signature_type`). Verification is a property of the object and the key registry, not of repository access. The web UI has no key settings page; REST and GraphQL are the surface.

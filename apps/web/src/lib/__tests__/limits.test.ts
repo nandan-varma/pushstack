@@ -68,7 +68,7 @@ describe("text bounds", () => {
 });
 
 describe("thread page bound", () => {
-	it("keeps a page of worst-case comments under Vercel's 4.5 MB cap", () => {
+	it("keeps a serialized page of worst-case comments below 4,500,000 bytes", () => {
 		// Control characters are JSON's most expensive escape: 6 bytes each.
 		const page = Array.from({ length: MAX_THREAD_PAGE_SIZE }, (_, id) => ({
 			id,
@@ -83,7 +83,7 @@ describe("thread page bound", () => {
 });
 
 describe("API diff media cap", () => {
-	it("stays under Vercel's 4.5 MB buffered-response cap, with headroom", () => {
+	it("keeps the rendered diff budget positive and below 4,500,000 bytes", () => {
 		expect(MAX_API_DIFF_BYTES).toBeLessThan(4_500_000);
 		expect(MAX_API_DIFF_BYTES).toBeGreaterThan(0);
 	});
@@ -95,7 +95,7 @@ describe("API diff media cap", () => {
 });
 
 describe("gist response budget", () => {
-	it("stays below Vercel's buffered-response cap", () => {
+	it("keeps the aggregate inline budget below 4,500,000 bytes", () => {
 		expect(MAX_GIST_INLINE_RESPONSE_BYTES).toBeLessThan(4_500_000);
 	});
 

@@ -16,8 +16,8 @@ URLs, and GraphQL `User.gists` with `gh gist`.
   lock keyed `gists/{id}`, the same string as its storage prefix.
 - Bytes use the same `git-fs-s3` ops, `git-storage-naming.ts` stays the only
   key builder, and GitHub's names, URLs, status codes and shapes are followed
-  exactly. Limits live in `limits.ts`; a `Gist` response stays under the buffered
-  response cap by truncating inline content, and creation is refused past 300
+  exactly. Limits live in `limits.ts`; a `Gist` response caps aggregate inline
+  content at `MAX_GIST_INLINE_RESPONSE_BYTES`, and creation is refused past 300
   files instead of truncating the files map. Tokens need the `gist` scope.
 
 Anything more belongs in the issue, not here.

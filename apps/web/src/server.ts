@@ -28,8 +28,8 @@ const baseFetch = (request: Request): Promise<Response> => {
 };
 
 /**
- * Headers previously supplied by Nitro route rules and vercel.json, applied to
- * every Worker response (including gist git routes that bypass TanStack Start).
+ * The Worker entry applies these security headers to all responses it returns,
+ * including gist git responses that bypass TanStack Start.
  * CSP itself is per-request middleware (src/server/csp.ts).
  */
 const SECURITY_HEADERS: Record<string, string> = {

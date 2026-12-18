@@ -1,7 +1,8 @@
 /**
  * @vitest-environment node
  *
- * A fork is a server-side copy of its parent's git prefix on R2 (the fake binding here, so the R2 copy path runs). These tests pin what the copy means:
+ * A fork streams a copy of its parent's git prefix through R2. The fake
+ * binding exercises that path. These tests pin what the copy means:
  * the fork clones with the parent's refs and history, moves independently of
  * it, and survives the parent's deletion.
  */

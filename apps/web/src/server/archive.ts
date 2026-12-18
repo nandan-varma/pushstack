@@ -2,12 +2,10 @@
  * Source archives, GitHub's zipball and tarball:
  * `/{owner}/{repo}/archive/refs/heads/{branch}.zip`, `…/refs/tags/{tag}.tar.gz`,
  * `…/archive/{sha}.zip` (or a bare branch or tag name). The REST routes
- * `GET /repos/{o}/{r}/zipball/{ref}` and `/tarball/{ref}` answer `302` to these
- * URLs, as GitHub's answer `302` to codeload. They are served on this origin
- * and stream while the archive is built, so nothing larger than one file is
- * ever held in memory (a buffered Vercel response is capped at 4.5 MB). Every
- * entry sits under `{repo}-{ref}/`, with the commit sha as the zip comment or
- * tar `comment`, and the archive is bounded (`limits.ts`).
+ * `GET /repos/{o}/{r}/zipball/{ref}` and `/tarball/{ref}` redirect to codeload-
+ * style URLs on this origin. Archives stream as they are built, keeping file
+ * contents to one entry at a time in the Worker. Entry and size limits live
+ * in `limits.ts`; the commit sha is the zip comment or tar `comment`.
  */
 
 import { isFullSha, isNotFoundError, isSafeRefName } from "git-fs-s3";

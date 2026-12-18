@@ -1,20 +1,20 @@
 ---
 title: "Git storage"
-description: "Git data in Cloudflare R2, written and served with no native git binary."
+description: "Git objects in Cloudflare R2 and refs in SQLite Durable Objects."
 ---
 
 Serverless Worker isolates have no persistent disk and cannot bundle a native
 `git` binary, so the git object model runs in JS (isomorphic-git) against an `fs`
 backed by the `env.STORAGE` R2 binding (`git-fs-s3`). There is no `/tmp` working
 copy and no hydrate step: immutable objects and packs hit R2 through the binding.
-Refs and HEAD are not R2 objects: each repository (and its wiki) has a SQLite
-Durable Object `RepoStore` (`repo-store.ts`) and every ref/HEAD read or write
-goes through its RPC boundary. Without a STORAGE binding (tests, local runs) the
-object stack uses an in-memory/on-disk store; production refuses that.
+Each repository shares one SQLite Durable Object, `RepoStore` (`repo-store.ts`),
+with its wiki. Gists have separate instances. All ref and HEAD reads and writes
+use RepoStore RPC. `pnpm dev:local` uses on-disk object storage; tests can use
+an in-memory store. The production Worker uses `env.STORAGE`.
 
 ## Keys and names
 
-All git data lives at `repos/{ownerKey}/{repoName}/git/…`.
+A repository's Git objects live at `repos/{ownerKey}/{repoName}/git/…`.
 `apps/web/src/server/git-storage-naming.ts` is the **only** place that builds
 these keys. Every segment is checked against `STORAGE_NAME_RE` and throws
 instead of building a key: a segment becomes a gitFs path, which normalizes
@@ -74,17 +74,20 @@ Writes build objects and move refs directly. Objects always land before a ref
 names them, so a killed function at worst leaves unreachable objects for the
 next repack.
 
-Smart HTTP pushes acquire a RepoStore `beginPublish` fence for the repository or
-wiki and publish refs with `commitPublish` compare-and-swap. `withRepositoryLock`
-(`git-repo-lock.ts`) takes the repository-wide fence for web writes and lifecycle
-operations, serializing them with pushes. A RepoStore alarm expires an abandoned
-fence. The lock is not reentrant.
+Smart HTTP pushes acquire a kind-specific lease with `beginPublish` and publish
+refs with `commitPublish`, which checks the lease token, snapshot generation and
+expected ref values. `withRepositoryLock` (`git-repo-lock.ts`) takes the wildcard
+lease (`*`) for web writes and lifecycle operations. It excludes other wildcard
+leases and pushes to either the repository or its wiki while held. The wrapper
+releases the lease in `finally` via `abortPublish`; the RepoStore alarm clears
+expired holders. The lock is not reentrant.
 
-Storage keys derive from the repository's current name as read from its row, so
-renaming moves storage: `updateRepository` wraps the streamed storage copy, the old
-keys' deletion and the row update in one lock span, and reverts the copy if the
-row update fails. Deleting a repository deletes the row first, then the prefix
-under the lock; `createRepository` inserts its row first and clears the prefix
+Storage keys and RepoStore names derive from the owner and repository name.
+A rename holds the source lock while it moves the R2 objects and RepoStore
+state and updates the row. A transfer locks both names. If the row update
+fails, the operation moves storage back.
+
+Deleting a repository deletes the row first, then the prefix under the lock; `createRepository` inserts its row first and clears the prefix
 before `initBareRepo`, so leftovers cannot leak into a new repository of the
 same name.
 

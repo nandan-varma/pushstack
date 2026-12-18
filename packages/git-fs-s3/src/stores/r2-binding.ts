@@ -187,11 +187,7 @@ export class R2BindingObjectStore implements ObjectStore {
 		return { objects, prefixes: [...prefixes] };
 	}
 
-	/**
-	 * Server-side-streamed copy using the binding's body stream (the Workers
-	 * R2 binding has no CopyObject API); replaces S3 CopyObject for forks,
-	 * renames and transfers.
-	 */
+	/** Pipes the source object's body stream into the destination write. */
 	async copy(from: string, to: string): Promise<void> {
 		const object = await this.bucket.get(from);
 		if (!object) throw new Error(`Cannot copy missing object ${from}`);
