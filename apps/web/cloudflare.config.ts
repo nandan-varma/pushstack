@@ -30,6 +30,11 @@ function requiredEnv(name: string, mode: string | undefined): string {
 
 export default defineConfig(({ mode }) => {
 	const production = mode === undefined || mode === "production";
+	if (!production && mode !== "development" && mode !== "test") {
+		throw new Error(
+			`Unsupported mode "${mode}": pushstack has no staging environment`,
+		);
+	}
 	const betterAuthUrl = production
 		? "https://git.nandan.fyi"
 		: requiredEnv("BETTER_AUTH_URL", mode);
@@ -38,24 +43,20 @@ export default defineConfig(({ mode }) => {
 		: requiredEnv("RESEND_EMAIL_FROM", mode);
 	return {
 		worker: {
-			name: production ? "pushstack" : "pushstack-staging",
+			name: "pushstack",
 			compatibilityDate: "2026-12-17",
 			compatibilityFlags: ["global_fetch_strictly_public"],
 			entrypoint,
-			domains: [production ? "git.nandan.fyi" : "pushstack-staging.nandan.fyi"],
+			domains: ["git.nandan.fyi"],
 			observability: { enabled: true },
 			limits: { cpuMs: 30_000 },
 			exports: { RepoStore: exports.durableObject({ storage: "sqlite" }) },
 			env: {
 				DB: bindings.d1({
-					name: production ? "pushstack" : "pushstack-staging",
-					id: production
-						? "42df7822-931d-4144-a968-5884e0144967"
-						: "4962a073-74f5-43b8-a5dd-f90dfbaf9995",
+					name: "pushstack",
+					id: "42df7822-931d-4144-a968-5884e0144967",
 				}),
-				STORAGE: bindings.r2({
-					name: production ? "pushstack" : "pushstack-staging",
-				}),
+				STORAGE: bindings.r2({ name: "pushstack" }),
 				BETTER_AUTH_SECRET: bindings.secret(),
 				RESEND_API_KEY: bindings.secret(),
 				BETTER_AUTH_URL: bindings.text(betterAuthUrl),

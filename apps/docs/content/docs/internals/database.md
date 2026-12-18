@@ -54,7 +54,7 @@ From `apps/web`, generate with `pnpm db:generate`, review the SQL in
 `drizzle/<timestamp>_<name>/migration.sql`, and run `pnpm db:migrate:local`
 to apply it to the local Workers simulation. The orchestrator applies
 remote migrations with `pnpm db:migrate <database-id>` before deploying code
-that depends on them. Apply to staging before production.
+that depends on them.
 
 ## Multi-step writes
 
