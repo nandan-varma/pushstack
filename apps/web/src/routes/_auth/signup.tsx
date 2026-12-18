@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { AlternativeSignIn } from "@/components/auth/AlternativeSignIn";
 import { AuthFormShell } from "@/components/auth-form-shell";
 import { ErrorAlert } from "@/components/ui/error-alert";
 import { FormField } from "@/components/ui/form-field";
@@ -136,7 +137,8 @@ function RegisterPage() {
 				</>
 			}
 		>
-			<form onSubmit={handleSubmit} className="space-y-3">
+			<AlternativeSignIn callbackURL="/dashboard" onError={setError} />
+			<form onSubmit={handleSubmit} className="mt-3 space-y-3">
 				<div className="grid grid-cols-2 gap-3">
 					<FormField label="Name" htmlFor="name">
 						<Input

@@ -1,6 +1,8 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { AlternativeSignIn } from "@/components/auth/AlternativeSignIn";
+import { TwoFactorChallenge } from "@/components/auth/TwoFactorChallenge";
 import { AuthFormShell } from "@/components/auth-form-shell";
 import { ErrorAlert } from "@/components/ui/error-alert";
 import { FormField } from "@/components/ui/form-field";
@@ -13,18 +15,28 @@ import { safeInternalPath } from "@/lib/safe-redirect";
 export const Route = createFileRoute("/_auth/login")({
 	// Where to return after signing in (a consent page, say). Only a path on
 	// this site is followed; see lib/safe-redirect.ts.
-	validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
-		typeof search.redirect === "string" ? { redirect: search.redirect } : {},
+	// `error` is set by Better Auth when a GitHub sign-in fails and returns here.
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { redirect?: string; error?: string } => ({
+		...(typeof search.redirect === "string"
+			? { redirect: search.redirect }
+			: {}),
+		...(typeof search.error === "string" ? { error: search.error } : {}),
+	}),
 	component: LoginPage,
 });
 
 function LoginPage() {
 	const navigate = useNavigate();
-	const { redirect } = Route.useSearch();
+	const { redirect, error: callbackError } = Route.useSearch();
 	const queryClient = useQueryClient();
 	const [identifier, setIdentifier] = useState("");
 	const [password, setPassword] = useState("");
-	const [error, setError] = useState("");
+	const [error, setError] = useState(
+		callbackError ? `Sign-in with GitHub failed (${callbackError})` : "",
+	);
+	const [twoFactor, setTwoFactor] = useState(false);
 	const [errorCode, setErrorCode] = useState("");
 	const [loading, setLoading] = useState(false);
 	const [resendStatus, setResendStatus] = useState<"idle" | "sending" | "sent">(
@@ -53,6 +65,25 @@ function LoginPage() {
 		}
 	};
 
+	// Offer saved passkeys in the username field's autofill, where supported.
+	// Runs once: the autofill request lives as long as the page.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: see above
+	useEffect(() => {
+		let cancelled = false;
+		void (async () => {
+			if (
+				typeof PublicKeyCredential === "undefined" ||
+				!(await PublicKeyCredential.isConditionalMediationAvailable?.())
+			)
+				return;
+			const { data } = await authClient.signIn.passkey({ autoFill: true });
+			if (data && !cancelled) await handleSuccess();
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+
 	const handleSuccess = async () => {
 		await queryClient.invalidateQueries({ queryKey: queryKeys.authSession });
 		const target = safeInternalPath(redirect);
@@ -76,18 +107,28 @@ function LoginPage() {
 			setLoading(false);
 		};
 
+		const onSuccess = async (ctx: { data: unknown }) => {
+			const data = ctx.data as { twoFactorRedirect?: boolean } | null;
+			if (data?.twoFactorRedirect) {
+				setLoading(false);
+				setTwoFactor(true);
+				return;
+			}
+			await handleSuccess();
+		};
+
 		try {
 			const isEmail = identifier.includes("@");
 
 			if (isEmail) {
 				await authClient.signIn.email(
 					{ email: identifier, password },
-					{ onSuccess: handleSuccess, onError },
+					{ onSuccess, onError },
 				);
 			} else {
 				await authClient.signIn.username(
 					{ username: identifier, password },
-					{ onSuccess: handleSuccess, onError },
+					{ onSuccess, onError },
 				);
 			}
 		} catch {
@@ -95,6 +136,10 @@ function LoginPage() {
 			setLoading(false);
 		}
 	};
+
+	if (twoFactor) {
+		return <TwoFactorChallenge onSuccess={handleSuccess} />;
+	}
 
 	return (
 		<AuthFormShell
@@ -112,7 +157,12 @@ function LoginPage() {
 				</>
 			}
 		>
-			<form onSubmit={handleSubmit} className="space-y-3">
+			<AlternativeSignIn
+				callbackURL={safeInternalPath(redirect) ?? "/dashboard"}
+				onPasskey={handleSuccess}
+				onError={setError}
+			/>
+			<form onSubmit={handleSubmit} className="mt-3 space-y-3">
 				<FormField label="Email or username" htmlFor="identifier">
 					<Input
 						id="identifier"
@@ -121,7 +171,7 @@ function LoginPage() {
 						value={identifier}
 						onChange={(e) => setIdentifier(e.target.value)}
 						required
-						autoComplete="username"
+						autoComplete="username webauthn"
 					/>
 				</FormField>
 

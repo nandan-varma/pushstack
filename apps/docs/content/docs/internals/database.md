@@ -13,7 +13,7 @@ binding; Git objects live in R2, and refs and HEAD live in
   changes to auth. From `apps/web`:
 
   ```bash
-  pnpm dlx auth@1.7.15 generate --config scripts/auth-cli.config.ts --adapter drizzle --dialect sqlite --output src/db/schema.ts --yes
+  pnpm dlx auth@1.7.30 generate --config scripts/auth-cli.config.ts --adapter drizzle --dialect sqlite --output src/db/schema.ts --yes
   ```
 
   Keep the generated table definitions and drop the CLI's generated relation

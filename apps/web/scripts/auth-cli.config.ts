@@ -9,6 +9,7 @@ function unavailable(): never {
 export const auth = createAuth({
 	secret: "pushstack-schema-generation-only",
 	baseURL: "http://localhost:3000",
+	github: { clientId: "schema-generation", clientSecret: "schema-generation" },
 	sendEmail: unavailable,
 	loginTaken: unavailable,
 	addLogin: unavailable,

@@ -62,6 +62,8 @@ export default defineConfig(({ mode }) => {
 				STORAGE: bindings.r2({ name: "pushstack" }),
 				BETTER_AUTH_SECRET: bindings.secret(),
 				RESEND_API_KEY: bindings.secret(),
+				GITHUB_CLIENT_ID: bindings.secret(),
+				GITHUB_CLIENT_SECRET: bindings.secret(),
 				BETTER_AUTH_URL: bindings.text(betterAuthUrl),
 				RESEND_EMAIL_FROM: bindings.text(resendEmailFrom),
 				EMAIL_MODE: bindings.text(production ? "send" : "log"),

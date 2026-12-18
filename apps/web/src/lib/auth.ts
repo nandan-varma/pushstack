@@ -11,6 +11,12 @@ const secret = process.env.BETTER_AUTH_SECRET;
 if (!secret)
 	throw new Error("BETTER_AUTH_SECRET environment variable is required");
 
+const githubClientId = process.env.GITHUB_CLIENT_ID;
+const githubClientSecret = process.env.GITHUB_CLIENT_SECRET;
+export const githubSignInEnabled = Boolean(
+	githubClientId && githubClientSecret,
+);
+
 export const auth = createAuth({
 	database: drizzleAdapter(db, { schema: authSchema, provider: "sqlite" }),
 	secret,
@@ -20,4 +26,8 @@ export const auth = createAuth({
 	addLogin,
 	logError,
 	rateLimitStorage,
+	github:
+		githubClientId && githubClientSecret
+			? { clientId: githubClientId, clientSecret: githubClientSecret }
+			: null,
 });

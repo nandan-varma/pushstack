@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { Brand } from "@/components/shell/AppShell";
 import { getSession } from "@/lib/auth-session";
+import { authProvidersQueryOptions } from "@/lib/query-options";
 
 export const Route = createFileRoute("/_auth")({
 	component: AuthLayout,
@@ -11,6 +12,8 @@ export const Route = createFileRoute("/_auth")({
 			throw redirect({ to: "/dashboard" });
 		}
 	},
+	loader: ({ context: { queryClient } }) =>
+		queryClient.ensureQueryData(authProvidersQueryOptions()),
 });
 
 const points = [

@@ -4,9 +4,11 @@ import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { AccessTokensSection } from "@/components/settings/AccessTokensSection";
 import { DeveloperSection } from "@/components/settings/DeveloperSection";
 import { EmailSection } from "@/components/settings/EmailSection";
+import { PasskeysSection } from "@/components/settings/PasskeysSection";
 import { PasswordSection } from "@/components/settings/PasswordSection";
 import { ProfileSection } from "@/components/settings/ProfileSection";
 import { SessionsSection } from "@/components/settings/SessionsSection";
+import { TwoFactorSection } from "@/components/settings/TwoFactorSection";
 import { authSessionQueryOptions } from "@/lib/query-options";
 
 export const Route = createFileRoute("/settings")({
@@ -44,6 +46,14 @@ function SettingsPage() {
 						content: <EmailSection currentEmail={user.email} />,
 					},
 					{ id: "password", label: "Password", content: <PasswordSection /> },
+					{
+						id: "two-factor",
+						label: "Two-factor authentication",
+						content: (
+							<TwoFactorSection enabled={user.twoFactorEnabled === true} />
+						),
+					},
+					{ id: "passkeys", label: "Passkeys", content: <PasskeysSection /> },
 					{
 						id: "sessions",
 						label: "Sessions",
