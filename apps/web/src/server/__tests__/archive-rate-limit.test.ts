@@ -6,6 +6,16 @@
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("#/server/rate-limit-config", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../rate-limit-config")>();
+	return {
+		...actual,
+		RATE_LIMIT_POLICIES: {
+			...actual.RATE_LIMIT_POLICIES,
+			apiAnonymous: { ...actual.RATE_LIMIT_POLICIES.apiAnonymous, limit: 2 },
+		},
+	};
+});
 vi.mock("#/db", async () => ({
 	db: await (await import("../../test/d1-db")).createTestDb(),
 }));

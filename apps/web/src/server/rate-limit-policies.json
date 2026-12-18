@@ -2,37 +2,37 @@
 	"apiAuthenticated": {
 		"binding": "RL_API_AUTHENTICATED",
 		"namespace": "4101",
-		"limit": 84,
+		"limit": 600,
 		"period": 60
 	},
 	"apiAnonymous": {
 		"binding": "RL_API_ANONYMOUS",
 		"namespace": "4102",
-		"limit": 2,
+		"limit": 30,
 		"period": 60
 	},
 	"apiWrite": {
 		"binding": "RL_API_WRITE",
 		"namespace": "4103",
-		"limit": 20,
+		"limit": 300,
 		"period": 60
 	},
 	"gitAuthenticated": {
 		"binding": "RL_GIT_AUTHENTICATED",
 		"namespace": "4104",
-		"limit": 34,
+		"limit": 300,
 		"period": 60
 	},
 	"gitAnonymous": {
 		"binding": "RL_GIT_ANONYMOUS",
 		"namespace": "4105",
-		"limit": 2,
+		"limit": 20,
 		"period": 60
 	},
 	"gitWrite": {
 		"binding": "RL_GIT_WRITE",
 		"namespace": "4106",
-		"limit": 9,
+		"limit": 120,
 		"period": 60
 	},
 	"authFailure": {
