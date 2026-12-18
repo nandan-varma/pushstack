@@ -6,9 +6,8 @@ description: "Cloudflare Workers runtime constraints that are easy to break."
 ## Target: one Cloudflare Worker
 
 The `pushstack` Worker (`apps/web/cloudflare.config.ts`) builds through
-`@cloudflare/vite-plugin`. Its production configuration names `git.nandan.fyi`;
-staging has its own domain, R2 bucket and D1 database. Cloudflare also provides
-Workers Rate Limiting bindings and Workers Logs.
+`@cloudflare/vite-plugin`. Its configuration names `git.nandan.fyi`; Cloudflare
+also provides Workers Rate Limiting bindings and Workers Logs.
 The deployment stays on the Workers Paid plan only: no Containers, always-on
 processes, Workers Cache or Sentry. Browser release uploads stay on the app
 origin (`connect-src 'self'`) and use the same `STORAGE` binding, in 8 MiB parts.
@@ -63,10 +62,6 @@ Worker's existing secrets (`BETTER_AUTH_SECRET`, `RESEND_API_KEY`), so only
 the first deploy or a rotation passes `--secrets-file`. Apply D1 migrations
 (`pnpm db:migrate <database-id>`) before merging a change that needs them:
 Workers Builds does not run migrations.
-
-Staging is the `pushstack-staging` Worker at pushstack-staging.nandan.fyi with
-its own D1 database and R2 bucket; build with `vite build --mode staging` and
-deploy with `cf deploy --prebuilt --mode staging`.
 
 ## Crawler traffic
 

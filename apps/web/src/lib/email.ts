@@ -3,7 +3,7 @@ import { Resend } from "resend";
 /**
  * Sends a transactional email through Resend. The explicit EMAIL_MODE text
  * binding chooses the behavior: "send" requires RESEND_API_KEY, "log" prints
- * the message's links to the server log (local/staging). Anything else is a
+ * the message's links to the server log (local). Anything else is a
  * configuration error, never a silent fallback.
  */
 export async function sendEmail({
