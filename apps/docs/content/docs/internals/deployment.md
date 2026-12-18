@@ -53,6 +53,21 @@ before use and supply the bindings documented in `apps/web/.env.example`.
 `.pushstack-local/`, and logs email. Both use the same Worker entry and D1
 driver. See [database migrations](/docs/internals/database) for deployment order.
 
+### Production deploys
+
+Cloudflare Workers Builds deploys the `pushstack` Worker on every push to
+`main`, as it does for `pushstack-docs`: it builds from the repository root
+with `pnpm exec turbo run build --filter=@pushstack/web` and deploys with
+`pnpm --filter @pushstack/web exec cf deploy --prebuilt`. A deploy keeps the
+Worker's existing secrets (`BETTER_AUTH_SECRET`, `RESEND_API_KEY`), so only
+the first deploy or a rotation passes `--secrets-file`. Apply D1 migrations
+(`pnpm db:migrate <database-id>`) before merging a change that needs them:
+Workers Builds does not run migrations.
+
+Staging is the `pushstack-staging` Worker at pushstack-staging.nandan.fyi with
+its own D1 database and R2 bucket; build with `vite build --mode staging` and
+deploy with `cf deploy --prebuilt --mode staging`.
+
 ## Crawler traffic
 
 Repo views render in the Worker per request (per-request CSP nonce,
