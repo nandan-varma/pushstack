@@ -571,6 +571,7 @@ class PackWindow {
 class DeltaResolver {
 	private readonly cache = new Map<Entry | string, PackedObject>();
 	private readonly externalTried = new Set<string>();
+	private readonly externalAvailable = new Set<string>();
 	private cacheBytes = 0;
 	private reader?: PackReader;
 	private readonly window: PackWindow;
@@ -649,7 +650,7 @@ class DeltaResolver {
 				await this.resolveEntry(entry, base, byOid);
 				return true;
 			}
-			if (this.cached(entry.base)) {
+			if (this.cached(entry.base) || this.externalAvailable.has(entry.base)) {
 				await this.resolveEntry(entry, entry.base, byOid);
 				return true;
 			}
@@ -684,7 +685,7 @@ class DeltaResolver {
 		const source = entry.source;
 		const base =
 			typeof source === "string"
-				? this.cached(source)
+				? await this.externalObject(source)
 				: source && (await this.load(source));
 		if (source && !base)
 			throw new IngestFormatError(`delta base ${source} is missing`);
@@ -745,7 +746,28 @@ class DeltaResolver {
 			if (object.content.length > this.limits.maxObjectBytes) {
 				throw new IngestLimitError("object-bytes", this.limits.maxObjectBytes);
 			}
+			this.externalAvailable.add(oid);
 			this.remember(oid, object);
+		}
+	}
+
+	private async externalObject(oid: string): Promise<PackedObject | null> {
+		const hit = this.cached(oid);
+		if (hit) return hit;
+		if (!this.externalAvailable.has(oid)) return null;
+		this.reader ??= new PackReader(this.repo, {
+			maxObjectBytes: this.limits.maxObjectBytes,
+		});
+		try {
+			const object = await this.reader.readObject(oid);
+			if (!object) return null;
+			if (object.content.length > this.limits.maxObjectBytes) {
+				throw new IngestLimitError("object-bytes", this.limits.maxObjectBytes);
+			}
+			this.remember(oid, object);
+			return object;
+		} catch (error) {
+			throw this.deltaError(error);
 		}
 	}
 
