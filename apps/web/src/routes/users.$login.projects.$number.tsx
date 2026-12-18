@@ -3,6 +3,7 @@ import {
 	createFileRoute,
 	Link,
 	notFound,
+	redirect,
 	useNavigate,
 } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
@@ -26,6 +27,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
 	MAX_PROJECT_FIELD_NAME_CHARS,
 	MAX_PROJECT_FILTER_CHARS,
+	MAX_PROJECT_ITEM_PAGE,
 } from "@/lib/limits";
 import { queryKeys, userProjectQueryOptions } from "@/lib/query-options";
 import type {
@@ -57,7 +59,7 @@ export const Route = createFileRoute("/users/$login/projects/$number")({
 				: undefined,
 		page:
 			typeof search.page === "number" && search.page > 1
-				? Math.floor(search.page)
+				? Math.min(Math.floor(search.page), MAX_PROJECT_ITEM_PAGE)
 				: undefined,
 		view: search.view === "board" ? "board" : undefined,
 		group:
@@ -80,10 +82,10 @@ export const Route = createFileRoute("/users/$login/projects/$number")({
 		sort: search.sort ?? "title",
 		dir: search.dir ?? "asc",
 	}),
-	loader: ({ params, deps, context: { queryClient } }) => {
+	loader: async ({ params, deps, context: { queryClient } }) => {
 		const number = Number(params.number);
 		if (!Number.isInteger(number) || number < 1) throw notFound();
-		return queryClient.ensureQueryData(
+		const data = await queryClient.ensureQueryData(
 			userProjectQueryOptions(
 				params.login,
 				number,
@@ -93,6 +95,23 @@ export const Route = createFileRoute("/users/$login/projects/$number")({
 				deps.dir,
 			),
 		);
+		// A stale or hand-edited URL lands on what was served: the last page,
+		// and the sort actually applied (creation order for one it can't do).
+		const page = Math.min(deps.page, data.pageCount);
+		const sort = data.sort?.toLowerCase() ?? null;
+		if (page !== deps.page || sort !== deps.sort.toLowerCase()) {
+			throw redirect({
+				to: "/users/$login/projects/$number",
+				params,
+				search: (prev) => ({
+					...prev,
+					page: page > 1 ? page : undefined,
+					sort: sort === null || sort === "title" ? undefined : sort,
+				}),
+				replace: true,
+			});
+		}
+		return data;
 	},
 	component: ProjectPage,
 	notFoundComponent: ProjectNotFound,

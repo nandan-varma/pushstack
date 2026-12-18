@@ -125,9 +125,9 @@ does not resolve through `node(id:)`.
 `defaultBranchRef`, `owner`, `stargazerCount`, `viewerHasStarred`,
 `viewerPermission`, `viewerCanAdminister`, merge-method flags and the
 `isArchived`, `isTemplate`, `homepageUrl`, `hasIssuesEnabled`, `hasWikiEnabled`,
-`hasProjectsEnabled` (the repository's settings; wikis and projects default off
-because none exist) and the always-false/null facts PushStack has no notion of
-(forks, mirrors, `parent`, `repositoryTopics`). `pushedAt` is `null` (not tracked yet;
+`hasProjectsEnabled` (the repository's settings; a new repository has a wiki,
+as on GitHub, and projects once enabled), `isFork` and `parent`, and the always-false/null
+facts PushStack has no notion of (mirrors, `repositoryTopics`). `pushedAt` is `null` (not tracked yet;
 `PUSHED_AT` ordering uses `updatedAt`, as the REST API's `pushed` sort does).
 `sshUrl` follows GitHub's format, but PushStack serves git over HTTPS only.
 
@@ -248,8 +248,9 @@ authorized session or PAT, just like other archive URLs.
 
 `createRepository` refuses what PushStack cannot do (`teamId`, `template`,
 `homepageUrl`, `INTERNAL`, disabling issues) with `UNPROCESSABLE`; it accepts
-`hasWikiEnabled`, which gh always sends, and the repository reports
-the default (`hasWikiEnabled: false`).
+`hasWikiEnabled`, which gh always sends; `updateRepository(hasWikiEnabled:)`
+turns the wiki on or off. Wiki pages themselves have no API, as on GitHub: they
+are a git repository at `{owner}/{repo}.wiki.git`.
 
 `Repository.issue(number:)`, `issueOrPullRequest(number:)` and `issues(first:,
 after:, last:, before:, states:, labels:, orderBy:, filterBy:)` serve `Issue`

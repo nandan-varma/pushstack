@@ -183,6 +183,61 @@ describe("project items", () => {
 		expect(await findProjectItemFieldValueByName(item.id, "Status")).toBeNull();
 	});
 
+	it("marks an item updated when one of its values changes", async () => {
+		const project = await createProjectForUser(users.alice.id, {
+			title: "Touched",
+		});
+		const notes = await createProjectField(project.id, users.alice.id, {
+			name: "Notes",
+			dataType: "TEXT",
+		});
+		const item = await addProjectItem(project.id, users.alice.id, {
+			draftTitle: "Draft",
+		});
+		await db.run(
+			sql`update project_v2_items set updated_at = 0 where id = ${item.id}`,
+		);
+		const updatedAt = async () =>
+			(await findReadableProjectItem(item.id, users.alice.id))?.updatedAt;
+		await setProjectItemFieldValue(item.id, users.alice.id, notes.id, {
+			type: "TEXT",
+			text: "hi",
+		});
+		const afterSet = await updatedAt();
+		expect(afterSet?.getTime()).toBeGreaterThan(0);
+		await db.run(
+			sql`update project_v2_items set updated_at = 0 where id = ${item.id}`,
+		);
+		await clearProjectItemFieldValue(item.id, users.alice.id, notes.id);
+		expect((await updatedAt())?.getTime()).toBeGreaterThan(0);
+	});
+
+	it("searches titles for a qualifier that names no field", async () => {
+		const project = await createProjectForUser(users.alice.id, {
+			title: "Qualifiers",
+		});
+		await addProjectItem(project.id, users.alice.id, {
+			draftTitle: "fix: crash on start",
+		});
+		await addProjectItem(project.id, users.alice.id, {
+			draftTitle: "Unrelated",
+		});
+		const titled = await listProjectItems(project.id, users.alice.id, {
+			query: "fix:",
+			offset: 0,
+			limit: 10,
+		});
+		expect(titled.items.map((item) => item.draftTitle)).toEqual([
+			"fix: crash on start",
+		]);
+		const status = await listProjectItems(project.id, users.alice.id, {
+			query: "status:done",
+			offset: 0,
+			limit: 10,
+		});
+		expect(status.items).toEqual([]);
+	});
+
 	it("hides an item from a private repository behind a public project", async () => {
 		const privateRepo = await seedRepo(users.alice.id, "hidden", "private");
 		const publicRepo = await seedRepo(users.alice.id, "shown", "public");

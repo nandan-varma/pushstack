@@ -39,6 +39,7 @@ vi.mock("@/lib/query-options", () => ({
 			itemCount: 100,
 			page,
 			pageCount: 2,
+			sort,
 		}),
 	}),
 	projectAddableItemsQueryOptions: () => ({

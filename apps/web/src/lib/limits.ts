@@ -204,6 +204,12 @@ export const MAX_LIST_SKIP = 10_000;
  */
 export const MAX_HISTORY_WALK = MAX_LIST_SKIP + 100;
 
+/** Items per page of a project's table and board. */
+export const PROJECT_ITEM_PAGE_SIZE = 50;
+/** The last project item page {@link MAX_LIST_SKIP} reaches. */
+export const MAX_PROJECT_ITEM_PAGE =
+	Math.floor(MAX_LIST_SKIP / PROJECT_ITEM_PAGE_SIZE) + 1;
+
 /**
  * The most base64 characters that can decode to `byteLength` bytes — an exact
  * ceiling for validating an encoded payload before decoding it, so an oversized

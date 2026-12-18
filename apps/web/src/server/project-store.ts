@@ -167,6 +167,14 @@ export async function countProjects(ownerId: string): Promise<number> {
 	return Number(row?.total ?? 0);
 }
 
+/** A field edit is an edit of the item, as GitHub's `updated` sort sees it. */
+function touchItem(itemId: number): Promise<unknown> {
+	return db
+		.update(projectV2Items)
+		.set({ updatedAt: new Date() })
+		.where(eq(projectV2Items.id, itemId));
+}
+
 function touchProject(projectId: number): Promise<unknown> {
 	return db
 		.update(projectV2)
@@ -852,8 +860,14 @@ function itemSearch(search: string): SQL | undefined {
 				sql`, `,
 			)})`);
 	}
+	// A qualifier that names no field of the project (`fix: crash`, a URL) is
+	// part of the title search, not a filter that matches nothing.
 	for (const { field, value } of filter.values) {
-		conditions.push(eq(sql`lower(${itemFieldDisplay(field)})`, value));
+		conditions.push(sql`(case when exists (select 1 from ${projectV2Fields}
+			where ${projectV2Fields.projectId} = ${projectV2Items.projectId}
+			and lower(${projectV2Fields.name}) = ${field})
+			then lower(${itemFieldDisplay(field)}) = ${value}
+			else ${likeContains(itemTitle(), `${field}:${value}`)} end)`);
 	}
 	for (const field of filter.empty)
 		conditions.push(eq(itemFieldDisplay(field), ""));
@@ -1204,7 +1218,7 @@ export async function setProjectItemFieldValue(
 		})
 		.returning();
 	if (!value) throw new Error("Field value insert returned no row");
-	await touchProject(item.projectId);
+	await Promise.all([touchItem(itemId), touchProject(item.projectId)]);
 	return { value, field };
 }
 
@@ -1224,7 +1238,9 @@ export async function clearProjectItemFieldValue(
 			),
 		)
 		.returning({ id: projectV2ItemFieldValues.id });
-	if (deleted.length > 0) await touchProject(item.projectId);
+	if (deleted.length > 0) {
+		await Promise.all([touchItem(itemId), touchProject(item.projectId)]);
+	}
 	return deleted.length > 0;
 }
 
@@ -1250,7 +1266,13 @@ export async function listProjectBoardItems(
 		sort?: string;
 		dir?: "asc" | "desc";
 	},
-): Promise<{ items: ProjectBoardItem[]; total: number; itemCount: number }> {
+): Promise<{
+	items: ProjectBoardItem[];
+	total: number;
+	itemCount: number;
+	/** The sort applied: `title`, `updated`, a NUMBER or DATE field's name, or null (creation order). */
+	sort: string | null;
+}> {
 	const where = itemsWhere(projectId, viewerId, {
 		offset: page.offset,
 		limit: page.limit,
@@ -1265,11 +1287,20 @@ export async function listProjectBoardItems(
 		| SQL
 		| typeof projectV2Items.updatedAt
 		| typeof projectV2Items.createdAt = projectV2Items.createdAt;
-	if (page.sort === "title") sortColumn = itemTitle();
-	else if (page.sort === "updated") sortColumn = projectV2Items.updatedAt;
-	else if (page.sort) {
+	let sort: string | null = null;
+	if (page.sort === "title") {
+		sortColumn = itemTitle();
+		sort = "title";
+	} else if (page.sort === "updated") {
+		sortColumn = projectV2Items.updatedAt;
+		sort = "updated";
+	} else if (page.sort) {
 		const [field] = await db
-			.select({ id: projectV2Fields.id, dataType: projectV2Fields.dataType })
+			.select({
+				id: projectV2Fields.id,
+				name: projectV2Fields.name,
+				dataType: projectV2Fields.dataType,
+			})
 			.from(projectV2Fields)
 			.where(
 				and(
@@ -1284,6 +1315,7 @@ export async function listProjectBoardItems(
 					? projectV2ItemFieldValues.valueNumber
 					: projectV2ItemFieldValues.valueDate;
 			sortColumn = sql`(select ${value} from ${projectV2ItemFieldValues} where ${projectV2ItemFieldValues.itemId} = ${projectV2Items.id} and ${projectV2ItemFieldValues.fieldId} = ${field.id} limit 1)`;
+			sort = field.name;
 		}
 	}
 	const selection = {
@@ -1336,6 +1368,7 @@ export async function listProjectBoardItems(
 		items,
 		total: Number(held?.total ?? 0),
 		itemCount: Number(all?.total ?? 0),
+		sort,
 	};
 }
 
