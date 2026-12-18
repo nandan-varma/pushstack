@@ -23,7 +23,6 @@ import {
 import { getPackReader } from "../pack-reader.js";
 import type { PublishLease } from "../ref-store.js";
 import { isSafeFullRefName } from "../refs.js";
-import { findInvalidTree } from "./fsck.js";
 import {
 	FLUSH,
 	pktLine,
@@ -771,7 +770,6 @@ async function applyReceivePackAfterInit(
 		}
 	}
 	const incomingPackPaths = stored ? [stored.packKey, stored.idxKey] : [];
-	const incomingOids: ReadonlySet<string> = new Set(stored?.oids ?? []);
 	// A checksum-named pack identical to one already stored must survive the
 	// cleanup below. Index first, so readers never see a half-removed pack.
 	const removableIncoming = incomingPackPaths
@@ -835,8 +833,8 @@ async function applyReceivePackAfterInit(
 	let refNames: string[] | undefined;
 	// Every tree the pack holds is name-checked, reachable or not: otherwise an
 	// unreferenced bad tree could be stored by one push and referenced by the
-	// next, which only checks its own pack.
-	const badTree = await findInvalidTree(repo, incomingOids);
+	// next, which only checks its own pack. Ingest checks them in memory.
+	const badTree = stored?.graph.invalidTreeEntry?.message;
 	if (badTree) {
 		await discardIncoming();
 		return {
@@ -859,26 +857,13 @@ async function applyReceivePackAfterInit(
 		for (const update of updates) {
 			if (update.oldOid !== ZERO_OID) haveOids.add(update.oldOid);
 		}
-		const { complete, invalidTreeEntry } = await collectReachableOids(
+		const { complete } = await collectReachableOids(
 			repo,
 			newTips,
 			hooks,
 			haveOids,
-			// Only the trees this push stored are checked: older trees the walk
-			// passes through were accepted by earlier pushes.
-			{ checkTreeNames: incomingOids },
+			{ incoming: stored?.graph },
 		);
-		if (invalidTreeEntry) {
-			// What `receive.fsckObjects` refuses: names that become path
-			// traversal or a nested `.git` in an archive or a checkout.
-			await discardIncoming();
-			return {
-				results: failed(
-					`fsck error in packed object: ${invalidTreeEntry.message}`,
-				),
-				stalePackPaths: [],
-			};
-		}
 		if (!complete) {
 			await discardIncoming();
 			return {

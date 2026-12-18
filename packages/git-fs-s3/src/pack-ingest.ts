@@ -1,7 +1,9 @@
 import pako from "pako";
 import { crc32 } from "./crc32.js";
 import { encodeUtf8, sha1, toHex } from "./edge-utils.js";
+import { treeEntryNameProblem } from "./http/fsck.js";
 import { type HttpHooks, rawFs, runStep } from "./http/types.js";
+import { parseCommitLinks, parseTagTarget, parseTree } from "./object-parse.js";
 import type { Repo } from "./ops/types.js";
 import {
 	OBJ_BLOB,
@@ -51,6 +53,25 @@ export class IngestFormatError extends Error {
 	}
 }
 
+export type IngestedObjectLinks =
+	| { type: "commit"; tree: string; parents: string[] }
+	| { type: "tag"; target: string }
+	| {
+			type: "tree";
+			entries: Array<{ oid: string; kind: "tree" | "blob" }>;
+	  };
+
+/**
+ * What ingest learned about the objects it stored, so receive-pack can
+ * validate the pushed graph without reading the new pack back from storage.
+ */
+export interface IngestedGraph {
+	types: Map<string, GitObjectType>;
+	/** Parsed children per non-blob object, or null when over the memory budget. */
+	links: Map<string, IngestedObjectLinks> | null;
+	invalidTreeEntry?: { tree: string; message: string };
+}
+
 export interface IngestedPack {
 	base: string;
 	size: number;
@@ -60,12 +81,17 @@ export interface IngestedPack {
 	entries: PackIdxEntry[];
 	packKey: string;
 	idxKey: string;
+	graph: IngestedGraph;
 }
 
 const HEADER_BYTES = 12;
 const MAX_DELTA_DEPTH = 64;
 const BASE_CACHE_BYTES = 8 * 1024 * 1024;
-const RANGE_BYTES = 1024 * 1024;
+const PACK_WINDOW_BYTES = 4 * 1024 * 1024;
+/** Cached compressed pack windows while resolving: bounds memory at 16 MiB. */
+const MAX_PACK_WINDOWS = 4;
+/** Link references kept in memory for push validation; beyond this, reads fall back to storage. */
+const MAX_GRAPH_LINKS = 100_000;
 const WHOLE_TYPES: Readonly<Record<number, GitObjectType>> = {
 	[OBJ_COMMIT]: "commit",
 	[OBJ_TREE]: "tree",
@@ -124,6 +150,74 @@ class EntryInflate {
 	}
 }
 
+class PackAnalysis {
+	readonly types = new Map<string, GitObjectType>();
+	links: Map<string, IngestedObjectLinks> | null = new Map();
+	invalidTreeEntry?: { tree: string; message: string };
+	private linkCount = 0;
+
+	add(oid: string, type: GitObjectType, content: Uint8Array): void {
+		if (this.types.has(oid)) return;
+		this.types.set(oid, type);
+		if (type === "tree") {
+			let entries: ReturnType<typeof parseTree>;
+			try {
+				entries = parseTree(content);
+			} catch {
+				this.invalidTreeEntry ??= {
+					tree: oid,
+					message: `object ${oid}: unreadable tree`,
+				};
+				return;
+			}
+			if (!this.invalidTreeEntry) {
+				for (const entry of entries) {
+					const problem = treeEntryNameProblem(entry.path);
+					if (problem) {
+						this.invalidTreeEntry = {
+							tree: oid,
+							message: `object ${oid}: ${problem.id}: ${problem.message}`,
+						};
+						break;
+					}
+				}
+			}
+			if (this.links) {
+				if (this.linkCount + entries.length > MAX_GRAPH_LINKS) {
+					this.links = null;
+				} else {
+					const children: Array<{ oid: string; kind: "tree" | "blob" }> = [];
+					for (const entry of entries) {
+						// Gitlinks point at a commit in another repository.
+						if (entry.mode === "160000") continue;
+						children.push({
+							oid: entry.oid,
+							kind: entry.mode === "40000" ? "tree" : "blob",
+						});
+					}
+					this.links.set(oid, { type: "tree", entries: children });
+					this.linkCount += entries.length;
+				}
+			}
+		} else if (type === "commit") {
+			if (!this.links) return;
+			try {
+				const { tree, parents } = parseCommitLinks(content);
+				this.links.set(oid, { type: "commit", tree, parents });
+			} catch {
+				// Unparseable commit: leave it unlinked so validation reads it and fails there.
+			}
+		} else if (type === "tag") {
+			if (!this.links) return;
+			try {
+				this.links.set(oid, { type: "tag", target: parseTagTarget(content) });
+			} catch {
+				// Same fallback as an unparseable commit.
+			}
+		}
+	}
+}
+
 class PackScanner {
 	readonly header = new Uint8Array(HEADER_BYTES);
 	readonly checksum = new Uint8Array(OID_BYTES);
@@ -141,8 +235,12 @@ class PackScanner {
 	private bits?: number;
 	private inflater?: EntryInflate;
 	private wrapped?: Uint8Array<ArrayBuffer>;
+	private wrappedHeaderBytes = 0;
 
-	constructor(private readonly limits: IngestLimits) {}
+	constructor(
+		private readonly limits: IngestLimits,
+		private readonly analysis: PackAnalysis,
+	) {}
 
 	async push(bytes: Uint8Array): Promise<void> {
 		const start = this.size;
@@ -193,7 +291,16 @@ class PackScanner {
 			at += used;
 			if (inflater.ended) {
 				entry.end = start + at;
-				if (this.wrapped) entry.oid = await sha1(this.wrapped);
+				if (this.wrapped) {
+					entry.oid = await sha1(this.wrapped);
+					if (entry.oid && entry.type) {
+						this.analysis.add(
+							entry.oid,
+							entry.type,
+							this.wrapped.subarray(this.wrappedHeaderBytes),
+						);
+					}
+				}
 				this.entries.push(entry);
 				this.wrapped = undefined;
 				this.pending = undefined;
@@ -282,6 +389,7 @@ class PackScanner {
 		const wrapped = header
 			? new Uint8Array(header.length + entry.size)
 			: undefined;
+		this.wrappedHeaderBytes = header?.length ?? 0;
 		if (header && wrapped) wrapped.set(header);
 		this.wrapped = wrapped;
 		this.inflater = new EntryInflate(entry.size, (chunk, offset) => {
@@ -404,90 +512,171 @@ class DeltaApply {
 
 type RangeRead = NonNullable<GitFsClient["promises"]["getRange"]>;
 
+class PackWindow {
+	private readonly blocks = new Map<number, Uint8Array>();
+
+	constructor(
+		private readonly read: RangeRead,
+		private readonly key: string,
+		private readonly packSize: number,
+	) {}
+
+	private async block(index: number): Promise<Uint8Array> {
+		const cached = this.blocks.get(index);
+		if (cached) {
+			this.blocks.delete(index);
+			this.blocks.set(index, cached);
+			return cached;
+		}
+		const start = index * PACK_WINDOW_BYTES;
+		const end = Math.min(start + PACK_WINDOW_BYTES, this.packSize);
+		const bytes = await this.read(this.key, start, end - 1);
+		if (!bytes || bytes.length !== end - start) {
+			throw new IngestFormatError("temporary pack entry vanished");
+		}
+		this.blocks.set(index, bytes);
+		if (this.blocks.size > MAX_PACK_WINDOWS) {
+			const oldest = this.blocks.keys().next().value;
+			if (oldest !== undefined) this.blocks.delete(oldest);
+		}
+		return bytes;
+	}
+
+	async slice(start: number, length: number): Promise<Uint8Array> {
+		const first = Math.floor(start / PACK_WINDOW_BYTES);
+		const last = Math.floor((start + length - 1) / PACK_WINDOW_BYTES);
+		if (first === last) {
+			const block = await this.block(first);
+			const at = start - first * PACK_WINDOW_BYTES;
+			return block.subarray(at, at + length);
+		}
+		const out = new Uint8Array(length);
+		let written = 0;
+		for (let index = first; index <= last; index++) {
+			const block = await this.block(index);
+			const blockStart = index * PACK_WINDOW_BYTES;
+			const from = Math.max(start, blockStart) - blockStart;
+			const to =
+				Math.min(start + length, blockStart + block.length) - blockStart;
+			out.set(block.subarray(from, to), written);
+			written += to - from;
+		}
+		if (written !== length) {
+			throw new IngestFormatError("temporary pack entry vanished");
+		}
+		return out;
+	}
+}
+
 class DeltaResolver {
-	private readonly waitOffsets = new Map<number, Entry[]>();
-	private readonly waitOids = new Map<string, Entry[]>();
-	private readonly ready: { entry: Entry; source: Entry | string }[] = [];
 	private readonly cache = new Map<Entry | string, PackedObject>();
+	private readonly externalTried = new Set<string>();
+	private readonly externalAvailable = new Set<string>();
 	private cacheBytes = 0;
 	private reader?: PackReader;
+	private readonly window: PackWindow;
 
 	constructor(
 		private readonly repo: Repo,
-		private readonly key: string,
-		private readonly read: RangeRead,
+		key: string,
+		read: RangeRead,
 		private readonly scanner: PackScanner,
 		private readonly limits: IngestLimits,
-	) {}
+		private readonly analysis: PackAnalysis,
+	) {
+		this.window = new PackWindow(read, key, scanner.size);
+	}
 
 	async resolve(): Promise<void> {
-		for (const entry of this.scanner.entries) {
-			if (typeof entry.base === "number") {
-				this.wait(this.waitOffsets, entry.base, entry);
-			} else if (typeof entry.base === "string") {
-				this.wait(this.waitOids, entry.base, entry);
+		const entries = this.scanner.entries;
+		const byOffset = new Map<number, Entry>();
+		const byOid = new Map<string, Entry>();
+		for (const entry of entries) {
+			byOffset.set(entry.offset, entry);
+			if (entry.oid) byOid.set(entry.oid, entry);
+		}
+		let pending = entries.filter((entry) => entry.base !== undefined);
+		while (pending.length > 0) {
+			let progressed = false;
+			const next: Entry[] = [];
+			for (const entry of pending) {
+				if (await this.tryResolve(entry, byOffset, byOid)) {
+					progressed = true;
+				} else {
+					next.push(entry);
+				}
 			}
-		}
-		for (const entry of this.scanner.entries) {
-			if (entry.oid) this.wake(entry);
-		}
-		await this.drain();
-		for (const oid of this.waitOids.keys()) {
-			const object = await this.external(oid);
-			if (!object) continue;
-			this.schedule(this.waitOids, oid, oid);
-			await this.drain();
-		}
-		if (this.waitOids.size > 0) {
-			throw new IngestFormatError(
-				`delta base ${this.waitOids.keys().next().value} is missing`,
-			);
-		}
-		if (this.waitOffsets.size > 0) {
-			throw new IngestFormatError("OFS_DELTA does not point to an entry");
+			if (next.length === 0) break;
+			if (!progressed) {
+				const wanted = [
+					...new Set(
+						next
+							.filter((entry) => typeof entry.base === "string")
+							.map((entry) => entry.base as string),
+					),
+				].filter((oid) => !this.cached(oid) && !this.externalTried.has(oid));
+				if (wanted.length === 0) {
+					const stuck = next[0] as Entry;
+					throw new IngestFormatError(
+						typeof stuck.base === "string"
+							? `delta base ${stuck.base} is missing`
+							: "OFS_DELTA does not point to an entry",
+					);
+				}
+				for (const oid of wanted) this.externalTried.add(oid);
+				await this.externalBatch(wanted);
+			}
+			pending = next;
 		}
 	}
 
-	private wait<K>(map: Map<K, Entry[]>, key: K, entry: Entry): void {
-		const waiting = map.get(key);
-		if (waiting) waiting.push(entry);
-		else map.set(key, [entry]);
+	private async tryResolve(
+		entry: Entry,
+		byOffset: Map<number, Entry>,
+		byOid: Map<string, Entry>,
+	): Promise<boolean> {
+		if (typeof entry.base === "number") {
+			const base = byOffset.get(entry.base);
+			if (!base) {
+				throw new IngestFormatError("OFS_DELTA does not point to an entry");
+			}
+			if (!base.oid) return false;
+			await this.resolveEntry(entry, base, byOid);
+			return true;
+		}
+		if (typeof entry.base === "string") {
+			const base = byOid.get(entry.base);
+			if (base) {
+				await this.resolveEntry(entry, base, byOid);
+				return true;
+			}
+			if (this.cached(entry.base) || this.externalAvailable.has(entry.base)) {
+				await this.resolveEntry(entry, entry.base, byOid);
+				return true;
+			}
+			return false;
+		}
+		throw new IngestFormatError("pack entry has no resolved base");
 	}
 
-	private schedule<K>(
-		map: Map<K, Entry[]>,
-		key: K,
+	private async resolveEntry(
+		entry: Entry,
 		source: Entry | string,
-	): void {
-		const waiting = map.get(key);
-		if (!waiting) return;
-		map.delete(key);
-		for (const entry of waiting) {
-			entry.source = source;
-			this.ready.push({ entry, source });
+		byOid: Map<string, Entry>,
+	): Promise<void> {
+		entry.source = source;
+		entry.depth = (typeof source === "string" ? 0 : source.depth) + 1;
+		if (entry.depth > MAX_DELTA_DEPTH) {
+			throw new IngestFormatError("delta chain is too deep");
 		}
-	}
-
-	private wake(entry: Entry): void {
-		this.schedule(this.waitOffsets, entry.offset, entry);
-		if (entry.oid) this.schedule(this.waitOids, entry.oid, entry);
-	}
-
-	private async drain(): Promise<void> {
-		// A chain schedules only metadata. No ancestor buffers are held while
-		// waiting for a base to resolve or be reloaded from storage.
-		for (let task = this.ready.pop(); task; task = this.ready.pop()) {
-			const { entry, source } = task;
-			entry.depth = (typeof source === "string" ? 0 : source.depth) + 1;
-			if (entry.depth > MAX_DELTA_DEPTH)
-				throw new IngestFormatError("delta chain is too deep");
-			const object = await this.load(entry, true);
-			const header = encodeUtf8(`${object.type} ${object.content.length}\0`);
-			entry.oid = toHex(
-				new Sha1().update(header).update(object.content).digest(),
-			);
-			this.wake(entry);
-		}
+		const object = await this.load(entry, true);
+		const header = encodeUtf8(`${object.type} ${object.content.length}\0`);
+		entry.oid = toHex(
+			new Sha1().update(header).update(object.content).digest(),
+		);
+		entry.type = object.type;
+		byOid.set(entry.oid, entry);
+		this.analysis.add(entry.oid, object.type, object.content);
 	}
 
 	private async load(entry: Entry, account = false): Promise<PackedObject> {
@@ -496,7 +685,7 @@ class DeltaResolver {
 		const source = entry.source;
 		const base =
 			typeof source === "string"
-				? await this.external(source)
+				? await this.externalObject(source)
 				: source && (await this.load(source));
 		if (source && !base)
 			throw new IngestFormatError(`delta base ${source} is missing`);
@@ -535,36 +724,47 @@ class DeltaResolver {
 		entry: Entry,
 		onData: (data: Uint8Array, offset: number) => void,
 	): Promise<void> {
+		const bytes = await this.window.slice(entry.start, entry.end - entry.start);
 		const inflater = new EntryInflate(entry.size, onData);
-		for (let at = entry.start; at < entry.end; ) {
-			const end = Math.min(at + RANGE_BYTES, entry.end);
-			const bytes = await this.read(this.key, at, end - 1);
-			if (!bytes || bytes.length !== end - at)
-				throw new IngestFormatError("temporary pack entry vanished");
-			if (
-				inflater.push(bytes) !== bytes.length ||
-				(inflater.ended && end !== entry.end)
-			) {
-				throw new IngestFormatError("invalid stored zlib entry boundary");
-			}
-			at = end;
-		}
-		if (!inflater.ended)
+		if (inflater.push(bytes) !== bytes.length || !inflater.ended) {
 			throw new IngestFormatError("truncated stored pack entry");
+		}
 	}
 
-	private async external(oid: string): Promise<PackedObject | null> {
+	private async externalBatch(oids: string[]): Promise<void> {
+		if (oids.length === 0) return;
+		this.reader ??= new PackReader(this.repo, {
+			maxObjectBytes: this.limits.maxObjectBytes,
+		});
+		let objects: Map<string, PackedObject>;
+		try {
+			objects = await this.reader.readObjects(oids);
+		} catch (error) {
+			throw this.deltaError(error);
+		}
+		for (const [oid, object] of objects) {
+			if (object.content.length > this.limits.maxObjectBytes) {
+				throw new IngestLimitError("object-bytes", this.limits.maxObjectBytes);
+			}
+			this.externalAvailable.add(oid);
+			this.remember(oid, object);
+		}
+	}
+
+	private async externalObject(oid: string): Promise<PackedObject | null> {
 		const hit = this.cached(oid);
 		if (hit) return hit;
+		if (!this.externalAvailable.has(oid)) return null;
 		this.reader ??= new PackReader(this.repo, {
 			maxObjectBytes: this.limits.maxObjectBytes,
 		});
 		try {
 			const object = await this.reader.readObject(oid);
-			if (object && object.content.length > this.limits.maxObjectBytes) {
+			if (!object) return null;
+			if (object.content.length > this.limits.maxObjectBytes) {
 				throw new IngestLimitError("object-bytes", this.limits.maxObjectBytes);
 			}
-			if (object) this.remember(oid, object);
+			this.remember(oid, object);
 			return object;
 		} catch (error) {
 			throw this.deltaError(error);
@@ -622,7 +822,8 @@ export async function ingestPack(
 	const getRange = fs.getRange.bind(fs);
 	const packDir = `${repo.gitdir}/objects/pack`;
 	const tempKey = `${repo.gitdir}/incoming/${crypto.randomUUID()}.pack`;
-	const scanner = new PackScanner(limits);
+	const analysis = new PackAnalysis();
+	const scanner = new PackScanner(limits, analysis);
 	const reader = body
 		.pipeThrough(
 			new TransformStream<Uint8Array, Uint8Array>({
@@ -688,7 +889,14 @@ export async function ingestPack(
 
 		if (scanner.entries.some((entry) => entry.base !== undefined)) {
 			await runStep(hooks, "resolve incoming pack deltas", () =>
-				new DeltaResolver(repo, tempKey, getRange, scanner, limits).resolve(),
+				new DeltaResolver(
+					repo,
+					tempKey,
+					getRange,
+					scanner,
+					limits,
+					analysis,
+				).resolve(),
 			);
 		}
 		const entries: PackIdxEntry[] = [];
@@ -731,6 +939,11 @@ export async function ingestPack(
 			entries,
 			packKey,
 			idxKey,
+			graph: {
+				types: analysis.types,
+				links: analysis.links,
+				invalidTreeEntry: analysis.invalidTreeEntry,
+			},
 		};
 	} catch (error) {
 		for (const key of cleanup.reverse()) {

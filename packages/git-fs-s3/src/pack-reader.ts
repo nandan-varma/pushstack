@@ -75,6 +75,13 @@ const BATCH_GAP_BYTES = 64 * 1024;
 const BATCH_SPAN_BYTES = 4 * 1024 * 1024;
 /** Range reads one batch keeps in flight at once. */
 const BATCH_IN_FLIGHT = 8;
+/**
+ * A single object read (outside a batched prefetch) fetches the whole aligned
+ * block around the entry, so walks over nearby objects and delta-base chains
+ * hit memory instead of issuing one range request per object.
+ */
+const READ_BLOCK_BYTES = 1024 * 1024;
+const MAX_READ_BLOCKS = 8;
 /** Resolved objects kept for delta bases and repeated reads (per repository). */
 const RESOLVED_CACHE_BYTES = 8 * 1024 * 1024;
 /** Only objects up to this size are worth keeping resolved. */
@@ -268,6 +275,7 @@ export class PackReader {
 		string,
 		Array<{ start: number; bytes: Uint8Array }>
 	>();
+	private readonly blocks = new Map<string, Uint8Array>();
 
 	constructor(
 		private readonly repo: Repo,
@@ -492,8 +500,67 @@ export class PackReader {
 				return window.bytes.subarray(start - window.start, end - window.start);
 			}
 		}
+		const length = end - start;
+		if (length > READ_BLOCK_BYTES) {
+			const bytes = await this.read(pack.key, start, end - 1);
+			if (!bytes || bytes.length < length) {
+				throw new PackVanishedError(pack.key);
+			}
+			return bytes.subarray(0, length);
+		}
+		const blockBytes = this.blockBytes(pack);
+		const firstBlock = Math.floor(start / blockBytes);
+		const lastBlock = Math.floor((end - 1) / blockBytes);
+		if (firstBlock === lastBlock) {
+			const block = await this.readBlock(pack, blockBytes, firstBlock);
+			const at = start - firstBlock * blockBytes;
+			if (at + length > block.length) throw new PackVanishedError(pack.key);
+			return block.subarray(at, at + length);
+		}
+		const out = new Uint8Array(length);
+		let written = 0;
+		for (let index = firstBlock; index <= lastBlock; index++) {
+			const block = await this.readBlock(pack, blockBytes, index);
+			const blockStart = index * blockBytes;
+			const from = Math.max(start, blockStart) - blockStart;
+			const to = Math.min(end, blockStart + block.length) - blockStart;
+			out.set(block.subarray(from, to), written);
+			written += to - from;
+		}
+		if (written !== length) throw new PackVanishedError(pack.key);
+		return out;
+	}
+
+	private blockBytes(pack: PackInfo): number {
+		return Math.min(
+			READ_BLOCK_BYTES,
+			Math.max(16 * 1024, Math.floor((pack.size - PACK_TRAILER_BYTES) / 4)),
+		);
+	}
+
+	private async readBlock(
+		pack: PackInfo,
+		blockBytes: number,
+		index: number,
+	): Promise<Uint8Array> {
+		const key = `${pack.key}:${blockBytes}:${index}`;
+		const cached = this.blocks.get(key);
+		if (cached) {
+			this.blocks.delete(key);
+			this.blocks.set(key, cached);
+			return cached;
+		}
+		const start = index * blockBytes;
+		const end = Math.min(start + blockBytes, pack.size - PACK_TRAILER_BYTES);
 		const bytes = await this.read(pack.key, start, end - 1);
-		if (!bytes) throw new PackVanishedError(pack.key);
+		if (!bytes || bytes.length !== end - start) {
+			throw new PackVanishedError(pack.key);
+		}
+		this.blocks.set(key, bytes);
+		if (this.blocks.size > MAX_READ_BLOCKS) {
+			const oldest = this.blocks.keys().next().value;
+			if (oldest !== undefined) this.blocks.delete(oldest);
+		}
 		return bytes;
 	}
 
