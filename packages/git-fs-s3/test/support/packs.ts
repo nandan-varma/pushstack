@@ -45,25 +45,29 @@ function varint(value: number): number[] {
 	return out;
 }
 
-/** A delta that copies all of `base` and inserts the rest of `target`. */
+/**
+ * A delta that copies all of `base` and inserts the rest of `target`; when
+ * `target` does not extend `base`, it inserts `target` whole. The latter lets
+ * fixtures give any two objects deltas against each other.
+ */
 function prefixDelta(base: Uint8Array, target: Uint8Array): Uint8Array {
-	for (let i = 0; i < base.length; i++) {
-		if (base[i] !== target[i])
-			throw new Error("fixture: target must extend base");
-	}
 	const out: number[] = [...varint(base.length), ...varint(target.length)];
-	// Copy opcode, offset 0; size bytes present only where nonzero.
-	let op = 0x80;
-	const sizeBytes: number[] = [];
-	for (let i = 0; i < 3; i++) {
-		const byte = (base.length >>> (8 * i)) & 0xff;
-		if (byte !== 0) {
-			op |= 0x10 << i;
-			sizeBytes.push(byte);
+	const extendsBase =
+		target.length >= base.length && base.every((byte, i) => target[i] === byte);
+	if (extendsBase) {
+		// Copy opcode, offset 0; size bytes present only where nonzero.
+		let op = 0x80;
+		const sizeBytes: number[] = [];
+		for (let i = 0; i < 3; i++) {
+			const byte = (base.length >>> (8 * i)) & 0xff;
+			if (byte !== 0) {
+				op |= 0x10 << i;
+				sizeBytes.push(byte);
+			}
 		}
+		out.push(op, ...sizeBytes);
 	}
-	out.push(op, ...sizeBytes);
-	const rest = target.subarray(base.length);
+	const rest = extendsBase ? target.subarray(base.length) : target;
 	for (let i = 0; i < rest.length; i += 127) {
 		const chunk = rest.subarray(i, i + 127);
 		out.push(chunk.length, ...chunk);
