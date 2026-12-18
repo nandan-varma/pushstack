@@ -3,6 +3,38 @@
 Releases of `git-fs-s3`, derived from this repository's release history. The
 format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.21.0] - 2026-12-17
+
+### Added
+
+- `createR2BindingStore` (`git-fs-s3/r2`): an `ObjectStore` over a Workers R2
+  binding with range reads, multipart stream writes and key copies.
+- A pluggable ref store, so refs and HEAD can live outside object storage
+  (PushStack keeps them in a Durable Object).
+- `CacheOptions.coalesceScope` / `createGitFs({ coalesceScope })`: in-flight
+  reads are shared only within the scope it returns (one request on Workers,
+  where I/O cannot cross requests).
+
+### Changed
+
+- Smart HTTP streams packs with bounded memory and enforced limits.
+- Repacking is geometric (as `git repack --geometric=2`); a full reachability
+  repack runs only when the rollup covers every pack or on request.
+- Pack reads prefetch shared fixed-size blocks: a clone makes tens of storage
+  reads instead of thousands.
+- Incremental pushes resolve duplicate and cross-pack delta bases correctly
+  and validate a new ref without re-walking history.
+- `git-fs-s3/s3` is the one S3 store: `createS3Store` over `fetch`, signed
+  with `aws4fetch` (formerly `createFetchS3Store` at `git-fs-s3/fetch-s3`).
+
+### Removed
+
+- The AWS-SDK `S3ObjectStore` class and the `@aws-sdk/client-s3` peer
+  dependency; `S3ObjectStore` is now the interface `createS3Store` returns.
+- The `git-fs-s3/fetch-s3` subpath (use `git-fs-s3/s3`).
+- `analyzeMerge`, `fastForwardMerge` and `MergeAnalysis` from `/ops`: merges
+  are `git-edge`'s.
+
 ## [0.20.0] - 2026-11-18
 
 ### Changed
