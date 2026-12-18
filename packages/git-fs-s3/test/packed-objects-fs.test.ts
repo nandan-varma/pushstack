@@ -220,8 +220,13 @@ describe("packed objects filesystem", () => {
 		expect(Buffer.from(blob.blob)).toEqual(
 			cli(["cat-file", "blob", deepestBlob]),
 		);
-		expect(range.mock.calls.length).toBeGreaterThanOrEqual(3);
+		expect(range.mock.calls.length).toBeGreaterThanOrEqual(1);
 		expect(range.mock.calls.length).toBeLessThanOrEqual(12);
+		const packSize =
+			packedFiles.find(([key]) => key.endsWith(".pack"))?.[1].byteLength ?? 0;
+		for (const [, start, end] of range.mock.calls) {
+			expect((end as number) - (start as number) + 1).toBeLessThan(packSize);
+		}
 
 		const log = await git.log({ ...adapted, ref: "main" });
 		expect(log).toEqual(await git.log({ ...raw, ref: "main" }));

@@ -210,6 +210,12 @@ async function runPooled(
 
 /** The most one batched read fetches. */
 const BATCH_MAX_SPAN_BYTES = 1024 * 1024;
+/** Header probes within this gap share one read; a window spans at most this much. */
+const TYPE_PROBE_GAP_BYTES = 1024 * 1024;
+const TYPE_PROBE_SPAN_BYTES = 4 * 1024 * 1024;
+/** Pack blocks cached while following delta header chains for types. */
+const PROBE_BLOCK_BYTES = 4 * 1024 * 1024;
+const MAX_PROBE_BLOCKS = 4;
 
 async function packIndexes(
 	repo: Repo,
@@ -376,51 +382,88 @@ export async function getObjectTypes(
 	const read = rangeReader(repo);
 	// Without range reads, each pack is read whole at most once.
 	const wholePacks = new Map<string, Promise<Uint8Array>>();
-	const slice = async (packName: string, start: number, end: number) => {
-		const key = `${packDir}/${packName}`;
-		if (read) return read(key, start, end);
-		let pack = wholePacks.get(packName);
-		if (!pack) {
-			pack = fsp.readFile(key) as Promise<Uint8Array>;
-			wholePacks.set(packName, pack);
+	const blocks = new Map<string, Uint8Array | null>();
+	const readBlock = async (
+		packName: string,
+		index: number,
+	): Promise<Uint8Array | null> => {
+		const key = `${packName}:${index}`;
+		const cached = blocks.get(key);
+		if (cached !== undefined) {
+			blocks.delete(key);
+			blocks.set(key, cached);
+			return cached;
 		}
-		return (await pack).subarray(start, end + 1);
+		const start = index * PROBE_BLOCK_BYTES;
+		const bytes = await read?.(
+			`${packDir}/${packName}`,
+			start,
+			start + PROBE_BLOCK_BYTES - 1,
+		);
+		const value = bytes ?? null;
+		blocks.set(key, value);
+		if (blocks.size > MAX_PROBE_BLOCKS) {
+			const oldest = blocks.keys().next().value;
+			if (oldest !== undefined) blocks.delete(oldest);
+		}
+		return value;
 	};
+	const range = async (
+		packName: string,
+		start: number,
+		end: number,
+	): Promise<Uint8Array | null> => {
+		const key = `${packDir}/${packName}`;
+		if (!read) {
+			let pack = wholePacks.get(packName);
+			if (!pack) {
+				pack = fsp.readFile(key) as Promise<Uint8Array>;
+				wholePacks.set(packName, pack);
+			}
+			return (await pack).subarray(start, end + 1);
+		}
+		const first = Math.floor(start / PROBE_BLOCK_BYTES);
+		const last = Math.floor(end / PROBE_BLOCK_BYTES);
+		if (first === last) {
+			const block = await readBlock(packName, first);
+			if (!block) return null;
+			const at = start - first * PROBE_BLOCK_BYTES;
+			return block.subarray(at, Math.min(at + end - start + 1, block.length));
+		}
+		const out = new Uint8Array(end - start + 1);
+		let written = 0;
+		for (let index = first; index <= last; index++) {
+			const block = await readBlock(packName, index);
+			if (!block) return null;
+			const blockStart = index * PROBE_BLOCK_BYTES;
+			const from = Math.max(start, blockStart) - blockStart;
+			const to = Math.min(end + 1, blockStart + block.length) - blockStart;
+			if (to > from) {
+				out.set(block.subarray(from, to), written);
+				written += to - from;
+			}
+		}
+		return out.subarray(0, written);
+	};
+	const located = new Map<
+		string,
+		{ packName: string; offset: number } | null
+	>();
 	const locate = (oid: string) => {
+		const cached = located.get(oid);
+		if (cached !== undefined) return cached;
+		let found: { packName: string; offset: number } | null = null;
 		for (const { packName, idx } of indexes) {
 			const offset = findPackIndexOffset(idx, oid);
-			if (offset !== null) return { packName, offset };
+			if (offset !== null) {
+				found = { packName, offset };
+				break;
+			}
 		}
-		return null;
+		located.set(oid, found);
+		return found;
 	};
-	const typeAt = async (
-		packName: string,
-		offset: number,
-		depth: number,
-	): Promise<GitObjectType | null> => {
-		if (depth > MAX_DELTA_CHAIN) return null;
-		const probe = await slice(packName, offset, offset + ENTRY_PROBE_BYTES - 1);
-		if (!probe || probe.byteLength === 0) return null;
-		const header = readEntryHeader(probe, 0);
-		if (header.length > probe.byteLength) return null;
-		const named = OBJECT_TYPE_NAMES[header.type];
-		if (named) return named;
-		if (header.type === OBJ_OFS_DELTA) {
-			const base = readOfsDeltaOffset(probe, header.length);
-			if (header.length + base.length > probe.byteLength) return null;
-			return typeAt(packName, offset - base.distance, depth + 1);
-		}
-		if (header.type === OBJ_REF_DELTA) {
-			const end = header.length + OID_BYTES;
-			if (end > probe.byteLength) return null;
-			const baseOid = [...probe.subarray(header.length, end)]
-				.map((byte) => byte.toString(16).padStart(2, "0"))
-				.join("");
-			const base = locate(baseOid);
-			return base ? typeAt(base.packName, base.offset, depth + 1) : null;
-		}
-		return null;
-	};
+
 	const looseType = async (oid: string): Promise<GitObjectType | null> => {
 		const raw = await fsp
 			.readFile(`${repo.gitdir}/objects/${oid.slice(0, 2)}/${oid.slice(2)}`)
@@ -436,17 +479,179 @@ export async function getObjectTypes(
 			Object.values(OBJECT_TYPE_NAMES).find((type) => type === name) ?? null
 		);
 	};
+
+	const loose: string[] = [];
+	for (const oid of types.keys()) {
+		if (locate(oid) === null) loose.push(oid);
+	}
 	await runPooled(
-		[...types.keys()].map((oid) => async () => {
-			const located = locate(oid);
-			types.set(
-				oid,
-				located
-					? await typeAt(located.packName, located.offset, 0)
-					: await looseType(oid),
-			);
+		loose.map((oid) => async () => {
+			types.set(oid, await looseType(oid));
 		}),
 		BATCH_MAX_IN_FLIGHT,
 	);
+
+	interface Probe {
+		type?: GitObjectType;
+		baseOffset?: number;
+		baseOid?: string;
+	}
+	const keyOf = (packName: string, offset: number) => `${packName}:${offset}`;
+	const probes = new Map<string, Probe | null>();
+	const parseProbe = (probe: Uint8Array, offset: number): Probe | null => {
+		if (probe.byteLength === 0) return null;
+		const header = readEntryHeader(probe, 0);
+		if (header.length > probe.byteLength) return null;
+		const named = OBJECT_TYPE_NAMES[header.type];
+		if (named) return { type: named };
+		if (header.type === OBJ_OFS_DELTA) {
+			const base = readOfsDeltaOffset(probe, header.length);
+			if (header.length + base.length > probe.byteLength) return null;
+			return { baseOffset: offset - base.distance };
+		}
+		if (header.type === OBJ_REF_DELTA) {
+			const end = header.length + OID_BYTES;
+			if (end > probe.byteLength) return null;
+			const baseOid = [...probe.subarray(header.length, end)]
+				.map((byte) => byte.toString(16).padStart(2, "0"))
+				.join("");
+			return { baseOid };
+		}
+		return null;
+	};
+
+	let pending = new Map<
+		string,
+		{ packName: string; offset: number; depth: number }
+	>();
+	const addPending = (
+		target: Map<string, { packName: string; offset: number; depth: number }>,
+		packName: string,
+		offset: number,
+		depth: number,
+	) => {
+		if (depth > MAX_DELTA_CHAIN) return;
+		const key = keyOf(packName, offset);
+		if (probes.has(key)) return;
+		const existing = target.get(key);
+		if (!existing || depth < existing.depth) {
+			target.set(key, { packName, offset, depth });
+		}
+	};
+	for (const oid of types.keys()) {
+		const found = locate(oid);
+		if (found) addPending(pending, found.packName, found.offset, 0);
+	}
+
+	while (pending.size > 0) {
+		const byPack = new Map<
+			string,
+			Array<{ key: string; offset: number; depth: number }>
+		>();
+		for (const [key, meta] of pending) {
+			const list = byPack.get(meta.packName) ?? [];
+			list.push({ key, offset: meta.offset, depth: meta.depth });
+			byPack.set(meta.packName, list);
+		}
+		const windows: Array<{
+			packName: string;
+			start: number;
+			end: number;
+			entries: Array<{ key: string; offset: number }>;
+		}> = [];
+		for (const [packName, entries] of byPack) {
+			entries.sort((a, b) => a.offset - b.offset);
+			const packWindows: typeof windows = [];
+			for (const entry of entries) {
+				const current = packWindows.at(-1);
+				const entryEnd = entry.offset + ENTRY_PROBE_BYTES;
+				const lastOffset = current?.entries.at(-1)?.offset;
+				if (
+					current &&
+					lastOffset !== undefined &&
+					entry.offset - lastOffset <= TYPE_PROBE_GAP_BYTES &&
+					entryEnd - current.start <= TYPE_PROBE_SPAN_BYTES
+				) {
+					current.end = Math.max(current.end, entryEnd);
+					current.entries.push({ key: entry.key, offset: entry.offset });
+				} else {
+					packWindows.push({
+						packName,
+						start: entry.offset,
+						end: entryEnd,
+						entries: [{ key: entry.key, offset: entry.offset }],
+					});
+				}
+			}
+			windows.push(...packWindows);
+		}
+		const results = new Map<string, Probe | null>();
+		await runPooled(
+			windows.map((window) => async () => {
+				const bytes = await range(
+					window.packName,
+					window.start,
+					window.end - 1,
+				);
+				if (!bytes || bytes.byteLength === 0) {
+					for (const entry of window.entries) results.set(entry.key, null);
+					return;
+				}
+				for (const entry of window.entries) {
+					const at = entry.offset - window.start;
+					results.set(
+						entry.key,
+						parseProbe(
+							bytes.subarray(at, at + ENTRY_PROBE_BYTES),
+							entry.offset,
+						),
+					);
+				}
+			}),
+			BATCH_MAX_IN_FLIGHT,
+		);
+		const next = new Map<
+			string,
+			{ packName: string; offset: number; depth: number }
+		>();
+		for (const meta of pending.values()) {
+			const key = keyOf(meta.packName, meta.offset);
+			const result = results.get(key) ?? null;
+			probes.set(key, result);
+			if (!result) continue;
+			if (result.baseOffset !== undefined) {
+				addPending(next, meta.packName, result.baseOffset, meta.depth + 1);
+			} else if (result.baseOid !== undefined) {
+				const base = locate(result.baseOid);
+				if (base) {
+					addPending(next, base.packName, base.offset, meta.depth + 1);
+				}
+			}
+		}
+		pending = next;
+	}
+
+	const resolve = (
+		packName: string,
+		offset: number,
+		depth: number,
+	): GitObjectType | null => {
+		if (depth > MAX_DELTA_CHAIN) return null;
+		const probe = probes.get(keyOf(packName, offset));
+		if (!probe) return null;
+		if (probe.type) return probe.type;
+		if (probe.baseOffset !== undefined) {
+			return resolve(packName, probe.baseOffset, depth + 1);
+		}
+		if (probe.baseOid !== undefined) {
+			const base = locate(probe.baseOid);
+			return base ? resolve(base.packName, base.offset, depth + 1) : null;
+		}
+		return null;
+	};
+	for (const oid of types.keys()) {
+		const found = locate(oid);
+		if (found) types.set(oid, resolve(found.packName, found.offset, 0));
+	}
 	return types;
 }

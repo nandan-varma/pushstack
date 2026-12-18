@@ -6,7 +6,9 @@ import {
 } from "../object-parse.js";
 import { getObjectTypes } from "../object-size.js";
 import type { Repo } from "../ops/types.js";
+import type { IngestedObjectLinks } from "../pack-ingest.js";
 import {
+	type GitObjectType,
 	getPackReader,
 	type PackedObject,
 	type PackReader,
@@ -119,9 +121,19 @@ export async function collectReachableOids(
 		 * not this push's fault and is skipped, not reported.
 		 */
 		checkTreeNames?: ReadonlySet<string>;
+		/**
+		 * Objects and parsed links from a pack this push just stored. Their type
+		 * and existence are already known, so walking through them costs storage
+		 * reads only for objects outside it (older packs).
+		 */
+		incoming?: {
+			types: ReadonlyMap<string, GitObjectType>;
+			links: ReadonlyMap<string, IngestedObjectLinks> | null;
+		};
 	},
 ): Promise<ReachabilityResult> {
 	const verifyBlobs = options?.verifyBlobs ?? true;
+	const incoming = options?.incoming;
 	const have = haveOids instanceof Set ? haveOids : new Set(haveOids ?? []);
 	const seen = new Set<string>();
 	const scheduled = new Set<string>();
@@ -136,12 +148,40 @@ export async function collectReachableOids(
 	]);
 	while (frontier.length > 0) {
 		const toRead: string[] = [];
+		const localNext: Array<[string, string | undefined]> = [];
 		for (const [oid, type] of frontier) {
 			if (scheduled.has(oid)) continue;
 			scheduled.add(oid);
-			if (have.has(oid) || type === "blob") {
+			if (have.has(oid)) {
+				seen.add(oid);
+				continue;
+			}
+			const incomingType = incoming?.types.get(oid);
+			if (incomingType === "blob") {
+				// Ingest hashed and resolved every incoming object's bytes.
+				seen.add(oid);
+				continue;
+			}
+			const links = incomingType ? incoming?.links?.get(oid) : undefined;
+			if (links) {
+				seen.add(oid);
+				if (links.type === "commit") {
+					localNext.push([links.tree, "tree"]);
+					for (const parent of links.parents) {
+						localNext.push([parent, "commit"]);
+					}
+				} else if (links.type === "tree") {
+					for (const entry of links.entries) {
+						localNext.push([entry.oid, entry.kind]);
+					}
+				} else {
+					localNext.push([links.target, undefined]);
+				}
+				continue;
+			}
+			if (type === "blob") {
 				// Recorded once verified: a missing blob must never count as reachable.
-				if (type === "blob" && !have.has(oid) && verifyBlobs) blobs.push(oid);
+				if (verifyBlobs) blobs.push(oid);
 				else seen.add(oid);
 				continue;
 			}
@@ -161,7 +201,7 @@ export async function collectReachableOids(
 			hooks?.onWarn?.(`missing object ${oid}`, new Error("not stored"));
 		}
 
-		const next: Array<[string, string | undefined]> = [];
+		const next: Array<[string, string | undefined]> = localNext;
 		for (const oid of toRead) {
 			const object = objects.get(oid);
 			if (!object) continue;
