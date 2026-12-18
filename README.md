@@ -3,8 +3,8 @@
 A GitHub-compatible home for your code: Git over HTTPS, repositories, issues,
 pull requests, code browsing, and GitHub's REST and GraphQL APIs. The instance
 at [git.nandan.fyi](https://git.nandan.fyi) hosts this project's own
-[issues](https://git.nandan.fyi/nandan/pushstack/issues) and
-[pull requests](https://git.nandan.fyi/nandan/pushstack/pulls).
+[issues](https://git.nandan.fyi/nandan-varma/pushstack/issues) and
+[pull requests](https://git.nandan.fyi/nandan-varma/pushstack/pulls).
 
 ## Run it locally
 

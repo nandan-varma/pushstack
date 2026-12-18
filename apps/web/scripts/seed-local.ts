@@ -282,7 +282,7 @@ async function seedDemo() {
 				{
 					path: "pushstack-gh.sh",
 					content:
-						"#!/bin/sh\n# Sign in to the hosted service first; these are real CLI commands.\ngh auth login --hostname git.nandan.fyi\ngh repo view git.nandan.fyi/nandan/pushstack\nGH_HOST=git.nandan.fyi gh issue list --repo nandan/pushstack\n",
+						"#!/bin/sh\n# Sign in to the hosted service first; these are real CLI commands.\ngh auth login --hostname git.nandan.fyi\ngh repo view git.nandan.fyi/nandan-varma/pushstack\nGH_HOST=git.nandan.fyi gh issue list --repo nandan-varma/pushstack\n",
 				},
 			],
 			author,

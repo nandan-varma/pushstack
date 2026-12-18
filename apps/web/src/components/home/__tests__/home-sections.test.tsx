@@ -61,13 +61,13 @@ test("every shipping feature links to the demo repository", async () => {
 	).toBeInTheDocument();
 
 	const links: [string, string][] = [
-		["Explore the forks", "/nandan/pushstack/forks"],
-		["Compare recent changes", "/nandan/pushstack/compare/abc123...main"],
-		["Explore the issues", "/nandan/pushstack/issues"],
-		["Review a pull request", "/nandan/pushstack/pulls"],
-		["Browse the commits", "/nandan/pushstack/commits/main"],
-		["Releases", "/nandan/pushstack/releases"],
-		["Search the issues", "/nandan/pushstack/issues"],
+		["Explore the forks", "/nandan-varma/pushstack/forks"],
+		["Compare recent changes", "/nandan-varma/pushstack/compare/abc123...main"],
+		["Explore the issues", "/nandan-varma/pushstack/issues"],
+		["Review a pull request", "/nandan-varma/pushstack/pulls"],
+		["Browse the commits", "/nandan-varma/pushstack/commits/main"],
+		["Releases", "/nandan-varma/pushstack/releases"],
+		["Search the issues", "/nandan-varma/pushstack/issues"],
 		["Your inbox", "/notifications"],
 	];
 	for (const [name, href] of links) {
@@ -85,14 +85,14 @@ test("the project links to its own issues and pull requests", async () => {
 		}),
 	).toBeInTheDocument();
 	expect(
-		screen.getByRole("link", { name: "nandan/pushstack" }),
-	).toHaveAttribute("href", "/nandan/pushstack");
+		screen.getByRole("link", { name: "nandan-varma/pushstack" }),
+	).toHaveAttribute("href", "/nandan-varma/pushstack");
 	expect(screen.getByRole("link", { name: "Issues" })).toHaveAttribute(
 		"href",
-		"/nandan/pushstack/issues",
+		"/nandan-varma/pushstack/issues",
 	);
 	expect(screen.getByRole("link", { name: "Pull requests" })).toHaveAttribute(
 		"href",
-		"/nandan/pushstack/pulls",
+		"/nandan-varma/pushstack/pulls",
 	);
 });
