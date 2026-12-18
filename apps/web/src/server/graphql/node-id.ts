@@ -35,7 +35,6 @@ const TYPE_CODES = {
 	PullRequestReview: "017",
 	Ref: "03",
 	Repository: "010",
-	Team: "04",
 	User: "04",
 } as const;
 

@@ -166,7 +166,7 @@ describe("POST /orgs/{org}/repos", () => {
 		expect(response.body.errors[0].field).toBe("name");
 	});
 
-	it("is 422 for a team_id the caller is not on", async () => {
+	it("is 422 for team_id (there are no teams)", async () => {
 		const response = await call("/orgs/acme/repos", {
 			...post(alice, { name: "with-team", team_id: 1 }),
 		});
