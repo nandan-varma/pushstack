@@ -82,7 +82,12 @@ import { getTimeline } from "@/server/timeline";
 import { listTokens } from "@/server/tokens";
 import { getUserProfile } from "@/server/users";
 import { listRepoWebhookDeliveries, listRepoWebhooks } from "@/server/webhooks";
-import { getWiki, getWikiPage } from "@/server/wiki";
+import {
+	getWiki,
+	getWikiHistory,
+	getWikiPage,
+	getWikiRevision,
+} from "@/server/wiki";
 
 export const queryKeys = {
 	assignedThreads: ["threads", "assigned", "self"] as const,
@@ -195,6 +200,10 @@ export const queryKeys = {
 	repoWiki: (repoId: number) => ["repos", repoId, "wiki"] as const,
 	repoWikiPage: (repoId: number, page: string) =>
 		["repos", repoId, "wiki", "page", page] as const,
+	repoWikiHistory: (repoId: number, page: string) =>
+		["repos", repoId, "wiki", "page", page, "history"] as const,
+	repoWikiRevision: (repoId: number, page: string, sha: string) =>
+		["repos", repoId, "wiki", "page", page, "revision", sha] as const,
 	repoMilestones: (repoId: number) => ["repos", repoId, "milestones"] as const,
 	repoMilestoneList: (repoId: number, state: string) =>
 		["repos", repoId, "milestones", "list", state] as const,
@@ -847,6 +856,30 @@ export function repositoryWikiPageQueryOptions(repoId: number, page: string) {
 		queryKey: queryKeys.repoWikiPage(repoId, page),
 		queryFn: () => getWikiPage({ data: { repoId, page } }),
 		staleTime: DEFAULT_STALE_TIME,
+	});
+}
+
+export function repositoryWikiHistoryQueryOptions(
+	repoId: number,
+	page: string,
+) {
+	return queryOptions({
+		queryKey: queryKeys.repoWikiHistory(repoId, page),
+		queryFn: () => getWikiHistory({ data: { repoId, page } }),
+		staleTime: DEFAULT_STALE_TIME,
+	});
+}
+
+export function repositoryWikiRevisionQueryOptions(
+	repoId: number,
+	page: string,
+	sha: string,
+) {
+	return queryOptions({
+		queryKey: queryKeys.repoWikiRevision(repoId, page, sha),
+		queryFn: () => getWikiRevision({ data: { repoId, page, sha } }),
+		// A revision never changes.
+		staleTime: Number.POSITIVE_INFINITY,
 	});
 }
 

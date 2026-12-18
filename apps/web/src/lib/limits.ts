@@ -249,6 +249,8 @@ export const MAX_DISCUSSION_CATEGORY_EMOJI_CHARS = 32;
 
 /** Wiki pages are a git tree: one page name is a path segment. */
 export const MAX_WIKI_PAGES = 1000;
+/** Revisions one wiki page history lists, newest first (GitHub's page size). */
+export const MAX_WIKI_HISTORY_PAGE_SIZE = 30;
 export const MAX_WIKI_PAGE_NAME_CHARS = 255;
 /**
  * A page larger than this renders a "clone it" notice instead: the bytes were

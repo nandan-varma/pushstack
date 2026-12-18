@@ -16,13 +16,19 @@ import {
 } from "git-fs-s3";
 import {
 	authorNow,
+	type CommitSummary,
 	commitFilesToBare,
 	deleteFileFromBare,
 	getBlob,
+	getFileHistory,
 	getTreeFromRef,
 	type TreeEntry,
 } from "git-fs-s3/ops";
-import { MAX_WIKI_PAGES, MAX_WIKI_RENDER_BYTES } from "#/lib/limits";
+import {
+	MAX_WIKI_HISTORY_PAGE_SIZE,
+	MAX_WIKI_PAGES,
+	MAX_WIKI_RENDER_BYTES,
+} from "#/lib/limits";
 import { safeWikiPageSchema } from "#/lib/wiki-page";
 import {
 	pageFileName,
@@ -163,6 +169,59 @@ export async function readWikiPage(
 	);
 	if (!entry) return null;
 	return { name, ...(await readBlob(ownerKey, repoName, entry)) };
+}
+
+/** The commits that changed a page, newest first; [] for a page never saved. */
+export async function wikiPageHistory(
+	ownerKey: string,
+	repoName: string,
+	page: string,
+): Promise<CommitSummary[]> {
+	const name = safeWikiPageSchema.parse(page);
+	try {
+		const { entries } = await getFileHistory(
+			wikiRepoFor(ownerKey, repoName),
+			{
+				ref: WIKI_REF,
+				filePath: pageFileName(name),
+				limit: MAX_WIKI_HISTORY_PAGE_SIZE,
+			},
+			opsHooksFor(ownerKey, repoName, "wiki"),
+		);
+		return entries;
+	} catch (error) {
+		if (isNotFoundError(error)) return [];
+		throw error;
+	}
+}
+
+/**
+ * A page as one of its own revisions left it, or null when `sha` is not in
+ * the page's history (another page's commit, or none at all).
+ */
+export async function readWikiPageAt(
+	ownerKey: string,
+	repoName: string,
+	page: string,
+	sha: string,
+): Promise<(WikiPage & { revision: CommitSummary }) | null> {
+	const name = safeWikiPageSchema.parse(page);
+	const revision = (await wikiPageHistory(ownerKey, repoName, name)).find(
+		(commit) => commit.sha === sha,
+	);
+	if (!revision) return null;
+	const filePath = pageFileName(name);
+	const entry = (
+		await getTreeFromRef(
+			wikiRepoFor(ownerKey, repoName),
+			{ ref: sha },
+			opsHooksFor(ownerKey, repoName, "wiki"),
+		)
+	).find(
+		(candidate) => candidate.type === "blob" && candidate.path === filePath,
+	);
+	if (!entry) return null;
+	return { name, revision, ...(await readBlob(ownerKey, repoName, entry)) };
 }
 
 export interface WikiChrome {
