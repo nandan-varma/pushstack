@@ -49,8 +49,8 @@
 		"node": ">=22"
 	},
 	"dependencies": {
+		"diff": "^9.0.0",
 		"lru-cache": "^11.6.0",
-		"node-diff3": "^3.2.1",
 		"p-limit": "^7.3.3"
 	},
 	"peerDependencies": {
@@ -60,7 +60,6 @@
 	"devDependencies": {
 		"@pushstack/tsconfig": "workspace:*",
 		"@types/node": "^26.6.12",
-		"diff": "^9.0.0",
 		"git-fs-s3": "workspace:*",
 		"isomorphic-git": "^1.45.13",
 		"tsdown": "^0.23.10",

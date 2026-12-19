@@ -7,8 +7,7 @@ description: What threeWayMerge does and doesn't guarantee, and where the other 
 ## Content merge is line-level
 
 `threeWayMerge`'s content merge (used only for files both sides changed from
-the merge base) is node-diff3's line-level diff3 — the same algorithm git's
-default merge driver uses, but with no rename detection and no recursive
+the merge base) is a line-level diff3 like git's default merge driver, but with no rename detection and no recursive
 merge of criss-cross histories (the first merge base `git.findMergeBase`
 returns is used). See [Three-way merge](/docs/libraries/git-edge/guides/three-way-merge)
 for the full decision tree.

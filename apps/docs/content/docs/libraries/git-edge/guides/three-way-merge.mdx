@@ -52,9 +52,8 @@ the same way.
 ## Content merge
 
 For files both sides changed to different content, `threeWayMerge` runs a
-line-level three-way merge via [`node-diff3`](https://www.npmjs.com/package/node-diff3)
-— the LCS-based diff3 algorithm GNU diffutils' `diff3` and git's default
-merge driver use. A file added independently on both sides merges against an
+line-level three-way merge (diff3 over Myers diffs, as git's default merge
+driver does). A file added independently on both sides merges against an
 empty base. Any hunk both sides changed differently is a conflict.
 
 Binary files (git's heuristic: a NUL byte in any of the three versions) are
