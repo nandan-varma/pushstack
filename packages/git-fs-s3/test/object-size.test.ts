@@ -273,12 +273,14 @@ describe("getObjectSizes bounds", () => {
 			},
 		};
 		const repo: Repo = { fs: createGitFs(counting), gitdir: "git", cache: {} };
-		// Incompressible 70 KiB blobs: every entry is more than 64 KiB from the
-		// next, so no two share a window.
-		const files = Array.from({ length: 30 }, (_, i) => {
-			const content = new Uint8Array(70 * 1024);
-			crypto.getRandomValues(content.subarray(0, 65536));
-			crypto.getRandomValues(content.subarray(65536));
+		// Incompressible blobs just over 1 MiB: every entry is more than a
+		// window's span from the next, so no two share a read.
+		const blobBytes = 1024 * 1024 + 4096;
+		const files = Array.from({ length: 12 }, (_, i) => {
+			const content = new Uint8Array(blobBytes);
+			for (let at = 0; at < blobBytes; at += 65536) {
+				crypto.getRandomValues(content.subarray(at, at + 65536));
+			}
 			return { path: `f${i}.bin`, content };
 		});
 		const commitOid = await commitFilesToBare(repo, {
@@ -295,10 +297,102 @@ describe("getObjectSizes bounds", () => {
 			repo,
 			tree.map((entry) => entry.oid),
 		);
-		for (const entry of tree) expect(sizes.get(entry.oid)).toBe(70 * 1024);
+		for (const entry of tree) expect(sizes.get(entry.oid)).toBe(blobBytes);
 		expect(ranges).toBeGreaterThanOrEqual(files.length);
 		expect(maxInFlight).toBeLessThanOrEqual(BATCH_MAX_IN_FLIGHT);
 		expect(maxInFlight).toBeGreaterThan(1);
+	});
+
+	it("reads objects spread across a window's span in one range read", async () => {
+		const store = new MemoryObjectStore();
+		let ranges = 0;
+		const counting: ObjectStore = {
+			get: (k) => store.get(k),
+			put: (k, d) => store.put(k, d),
+			delete: (k) => store.delete(k),
+			head: (k) => store.head(k),
+			list: (p, o) => store.list(p, o),
+			getRange: (k, s, e) => {
+				ranges++;
+				return store.getRange(k, s, e);
+			},
+		};
+		const repo: Repo = { fs: createGitFs(counting), gitdir: "git", cache: {} };
+		// Tiny blobs between incompressible 100 KiB ones: half the gaps are
+		// over 64 KiB, but the window averages well under its per-entry budget.
+		const files = Array.from({ length: 12 }, (_, i) => {
+			if (i % 2)
+				return {
+					path: `f${i}.txt`,
+					content: new TextEncoder().encode(`tiny ${i}`),
+				};
+			const content = new Uint8Array(100 * 1024);
+			for (let at = 0; at < content.length; at += 65536) {
+				crypto.getRandomValues(content.subarray(at, at + 65536));
+			}
+			return { path: `f${i}.bin`, content };
+		});
+		const commitOid = await commitFilesToBare(repo, {
+			branch: "main",
+			message: "spread",
+			author: authorNow("Test", "test@example.com"),
+			files,
+		});
+		const { commit } = await git.readCommit({ ...repo, oid: commitOid });
+		const { tree } = await git.readTree({ ...repo, oid: commit.tree });
+		ranges = 0;
+		const sizes = await getObjectSizes(
+			repo,
+			tree.map((entry) => entry.oid),
+		);
+		for (const file of files) {
+			const entry = tree.find((e) => e.path === file.path);
+			expect(sizes.get(entry?.oid ?? "")).toBe(file.content.length);
+		}
+		expect(ranges).toBe(1);
+	});
+
+	it("keeps lone objects far apart as separate small reads", async () => {
+		const store = new MemoryObjectStore();
+		const spans: number[] = [];
+		const counting: ObjectStore = {
+			get: (k) => store.get(k),
+			put: (k, d) => store.put(k, d),
+			delete: (k) => store.delete(k),
+			head: (k) => store.head(k),
+			list: (p, o) => store.list(p, o),
+			getRange: (k, s, e) => {
+				spans.push(e - s + 1);
+				return store.getRange(k, s, e);
+			},
+		};
+		const repo: Repo = { fs: createGitFs(counting), gitdir: "git", cache: {} };
+		// Two tiny blobs with an incompressible 900 KiB blob between them.
+		const big = new Uint8Array(900 * 1024);
+		for (let at = 0; at < big.length; at += 65536) {
+			crypto.getRandomValues(big.subarray(at, at + 65536));
+		}
+		const commitOid = await commitFilesToBare(repo, {
+			branch: "main",
+			message: "sparse",
+			author: authorNow("Test", "test@example.com"),
+			files: [
+				{ path: "a.txt", content: new TextEncoder().encode("first") },
+				{ path: "b.bin", content: big },
+				{ path: "c.txt", content: new TextEncoder().encode("last") },
+			],
+		});
+		const { commit } = await git.readCommit({ ...repo, oid: commitOid });
+		const { tree } = await git.readTree({ ...repo, oid: commit.tree });
+		const lone = tree.filter((entry) => entry.path !== "b.bin");
+		spans.length = 0;
+		const sizes = await getObjectSizes(
+			repo,
+			lone.map((entry) => entry.oid),
+		);
+		expect(sizes.get(lone[0]?.oid ?? "")).toBe(5);
+		expect(sizes.get(lone[1]?.oid ?? "")).toBe(4);
+		expect(Math.max(...spans)).toBeLessThan(64 * 1024);
 	});
 
 	it("throws when the pack directory listing fails, rather than answering null", async () => {

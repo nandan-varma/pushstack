@@ -187,8 +187,6 @@ export async function getObjectSize(
 	return deltaResultSize(read, packKey, dataStart);
 }
 
-/** Gap between two entries that one batched read still spans. */
-const BATCH_MAX_GAP_BYTES = 64 * 1024;
 /** Range reads one batch keeps in flight at once. */
 export const BATCH_MAX_IN_FLIGHT = 8;
 
@@ -210,6 +208,12 @@ async function runPooled(
 
 /** The most one batched read fetches. */
 const BATCH_MAX_SPAN_BYTES = 1024 * 1024;
+/**
+ * The most a window may average per entry. On R2 a request's latency, not its
+ * bytes, is the cost, so entries scattered through a pack still share reads;
+ * the average keeps two lone probes far apart from becoming one large read.
+ */
+const BATCH_MAX_BYTES_PER_ENTRY = 64 * 1024;
 /** Pack bytes fetched at a time while probing headers; also the cache unit. */
 const TYPE_BLOCK_BYTES = 1024 * 1024;
 /** Blocks one {@link getObjectTypes} call keeps for delta bases near its objects. */
@@ -277,8 +281,11 @@ export async function getObjectSizes(
 				current &&
 				first &&
 				last &&
-				entry.offset - last.offset <= BATCH_MAX_GAP_BYTES &&
-				entry.offset + ENTRY_PROBE_BYTES - first.offset <= BATCH_MAX_SPAN_BYTES
+				entry.offset + ENTRY_PROBE_BYTES - first.offset <=
+					Math.min(
+						BATCH_MAX_SPAN_BYTES,
+						(current.length + 1) * BATCH_MAX_BYTES_PER_ENTRY,
+					)
 			) {
 				current.push(entry);
 			} else {

@@ -376,6 +376,20 @@ describe("packed objects filesystem", () => {
 		);
 	});
 
+	it("shares fetched pack blocks between readers of one repository", async () => {
+		const { repo, range } = await loadRepo(packedFiles);
+		await git.readCommit({ ...createPackedObjectsRepo(repo), oid: head });
+		const packReads = () =>
+			range.mock.calls.filter(([key]) => key.endsWith(".pack")).length;
+		expect(packReads()).toBeGreaterThan(0);
+		range.mockClear();
+		// A new reader per call is how the app builds repositories; the parent
+		// commit sits next to its child in the pack, in the block already read.
+		const parent = text(["rev-parse", `${head}~1`]);
+		await git.readCommit({ ...createPackedObjectsRepo(repo), oid: parent });
+		expect(packReads()).toBe(0);
+	});
+
 	it("reports missing objects and preserves the size limit even with a warm cache", async () => {
 		const { repo, range } = await loadRepo(packedFiles);
 		const adapted = createPackedObjectsRepo(repo);

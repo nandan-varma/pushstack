@@ -77,9 +77,18 @@ const BATCH_IN_FLIGHT = 8;
  * hit memory instead of issuing one range request per object.
  */
 const READ_BLOCK_BYTES = 1024 * 1024;
+/** Blocks one prefetch fetches at most. */
 const MAX_READ_BLOCKS = 12;
-/** Resolved objects kept for delta bases and repeated reads (per repository). */
+/**
+ * Pack blocks kept per isolate, across readers, requests and repositories.
+ * Pack files never change under a name, so a block is valid until evicted;
+ * `repoFor` builds a reader per call, so a per-reader cache lost every block.
+ */
+const BLOCK_CACHE_BYTES = 24 * 1024 * 1024;
+/** Resolved objects kept for delta bases and repeated reads (per isolate). */
 const RESOLVED_CACHE_BYTES = 8 * 1024 * 1024;
+/** What a cached entry is charged at least, for its key and bookkeeping. */
+const CACHE_ENTRY_OVERHEAD_BYTES = 256;
 /** Only objects up to this size are worth keeping resolved. */
 const RESOLVED_CACHE_ENTRY_BYTES = 512 * 1024;
 const PACK_TRAILER_BYTES = 20;
@@ -103,21 +112,63 @@ export interface PackInfo {
 
 /** Everything `PackReader`s of one repository share across requests. */
 interface SharedPackState {
+	/** Namespaces this repository's entries in the isolate-wide caches. */
+	id: number;
 	packs: Map<string, PackInfo>;
-	resolved: Map<string, PackedObject>;
-	resolvedBytes: number;
 }
 
 const SHARED = Symbol.for("git-fs-s3.pack-reader");
+let nextSharedId = 0;
+
+/**
+ * Isolate-wide byte-bounded LRU. Only settled values are shared: a pending
+ * read belongs to the request that started it, and a cancelled request may
+ * never settle its promise.
+ */
+class ByteLru<T> {
+	private readonly entries = new Map<string, { value: T; bytes: number }>();
+	private total = 0;
+
+	constructor(private readonly budget: number) {}
+
+	get(key: string): T | undefined {
+		const entry = this.entries.get(key);
+		if (!entry) return undefined;
+		this.entries.delete(key);
+		this.entries.set(key, entry);
+		return entry.value;
+	}
+
+	has(key: string): boolean {
+		return this.entries.has(key);
+	}
+
+	set(key: string, value: T, bytes: number): void {
+		const prior = this.entries.get(key);
+		if (prior) {
+			this.entries.delete(key);
+			this.total -= prior.bytes;
+		}
+		this.entries.set(key, { value, bytes });
+		this.total += bytes;
+		for (const [oldest, entry] of this.entries) {
+			if (this.total <= this.budget) break;
+			this.entries.delete(oldest);
+			this.total -= entry.bytes;
+		}
+	}
+}
+
+const blockCache = new ByteLru<Uint8Array>(BLOCK_CACHE_BYTES);
+const resolvedCache = new ByteLru<PackedObject>(RESOLVED_CACHE_BYTES);
 
 function sharedState(repo: Repo): SharedPackState {
 	const holder = repo.cache as { [SHARED]?: SharedPackState } | undefined;
 	const existing = holder?.[SHARED];
 	if (existing) return existing;
 	const created: SharedPackState = {
+		id: nextSharedId++,
 		packs: new Map(),
-		resolved: new Map(),
-		resolvedBytes: 0,
 	};
 	if (holder) holder[SHARED] = created;
 	return created;
@@ -172,8 +223,13 @@ function entryKey(pack: PackInfo, offset: number): string {
 	return `${pack.base}:${offset}`;
 }
 
-function blockKey(pack: PackInfo, blockBytes: number, index: number): string {
-	return `${pack.key}:${blockBytes}:${index}`;
+function blockKey(
+	shared: SharedPackState,
+	pack: PackInfo,
+	blockBytes: number,
+	index: number,
+): string {
+	return `${shared.id}:${pack.key}:${blockBytes}:${index}`;
 }
 
 export function entryEnd(pack: PackInfo, offset: number): number {
@@ -276,7 +332,8 @@ export class PackReader {
 	private readonly read: RangeRead;
 	private readonly maxObjectBytes: number;
 	private listing: Promise<PackInfo[]> | null = null;
-	private readonly blocks = new Map<string, Uint8Array>();
+	/** This reader's in-flight block reads, so its concurrent reads share one. */
+	private readonly pending = new Map<string, Promise<Uint8Array>>();
 
 	constructor(
 		private readonly repo: Repo,
@@ -454,8 +511,13 @@ export class PackReader {
 				index <= last;
 				index++
 			) {
-				const key = blockKey(pack, blockBytes, index);
-				if (!this.blocks.has(key) && missing.size < MAX_READ_BLOCKS) {
+				const key = blockKey(this.shared, pack, blockBytes, index);
+				// `get` refreshes recency, so this batch's misses can't evict its hits.
+				if (
+					blockCache.get(key) === undefined &&
+					!this.pending.has(key) &&
+					missing.size < MAX_READ_BLOCKS
+				) {
 					missing.set(key, { pack, blockBytes, index });
 				}
 			}
@@ -532,25 +594,24 @@ export class PackReader {
 		blockBytes: number,
 		index: number,
 	): Promise<Uint8Array> {
-		const key = blockKey(pack, blockBytes, index);
-		const cached = this.blocks.get(key);
-		if (cached) {
-			this.blocks.delete(key);
-			this.blocks.set(key, cached);
-			return cached;
-		}
+		const key = blockKey(this.shared, pack, blockBytes, index);
+		const cached = blockCache.get(key);
+		if (cached) return cached;
+		const inFlight = this.pending.get(key);
+		if (inFlight) return inFlight;
 		const start = index * blockBytes;
 		const end = Math.min(start + blockBytes, pack.size - PACK_TRAILER_BYTES);
-		const bytes = await this.read(pack.key, start, end - 1);
-		if (!bytes || bytes.length !== end - start) {
-			throw new PackVanishedError(pack.key);
-		}
-		this.blocks.set(key, bytes);
-		if (this.blocks.size > MAX_READ_BLOCKS) {
-			const oldest = this.blocks.keys().next().value;
-			if (oldest !== undefined) this.blocks.delete(oldest);
-		}
-		return bytes;
+		const read = this.read(pack.key, start, end - 1)
+			.then((bytes) => {
+				if (!bytes || bytes.length !== end - start) {
+					throw new PackVanishedError(pack.key);
+				}
+				blockCache.set(key, bytes, bytes.length);
+				return bytes;
+			})
+			.finally(() => this.pending.delete(key));
+		this.pending.set(key, read);
+		return read;
 	}
 
 	private async readAt(
@@ -564,7 +625,7 @@ export class PackReader {
 			throw new CorruptPackError("delta chain is too deep");
 		}
 		const key = entryKey(pack, offset);
-		const hit = this.shared.resolved.get(key);
+		const hit = resolvedCache.get(this.resolvedKey(key));
 		if (hit) return hit;
 		const next = new Set(chain);
 		next.add(key);
@@ -641,16 +702,17 @@ export class PackReader {
 		return resolved;
 	}
 
+	private resolvedKey(entry: string): string {
+		return `${this.shared.id}:${entry}`;
+	}
+
 	private remember(key: string, object: PackedObject): void {
 		if (object.content.length > RESOLVED_CACHE_ENTRY_BYTES) return;
-		const { resolved } = this.shared;
-		resolved.set(key, object);
-		this.shared.resolvedBytes += object.content.length;
-		for (const [oldest, value] of resolved) {
-			if (this.shared.resolvedBytes <= RESOLVED_CACHE_BYTES) break;
-			resolved.delete(oldest);
-			this.shared.resolvedBytes -= value.content.length;
-		}
+		resolvedCache.set(
+			this.resolvedKey(key),
+			object,
+			Math.max(object.content.length, CACHE_ENTRY_OVERHEAD_BYTES),
+		);
 	}
 }
 
