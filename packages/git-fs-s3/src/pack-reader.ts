@@ -77,7 +77,14 @@ const BATCH_IN_FLIGHT = 8;
  * hit memory instead of issuing one range request per object.
  */
 const READ_BLOCK_BYTES = 1024 * 1024;
+/** Blocks one prefetch fetches at most. */
 const MAX_READ_BLOCKS = 12;
+/**
+ * Pack blocks kept per isolate, across readers, requests and repositories.
+ * Pack files never change under a name, so a block is valid until evicted;
+ * `repoFor` builds a reader per call, so a per-reader cache lost every block.
+ */
+const BLOCK_CACHE_BYTES = 24 * 1024 * 1024;
 /** Resolved objects kept for delta bases and repeated reads (per repository). */
 const RESOLVED_CACHE_BYTES = 8 * 1024 * 1024;
 /** Only objects up to this size are worth keeping resolved. */
@@ -103,18 +110,49 @@ export interface PackInfo {
 
 /** Everything `PackReader`s of one repository share across requests. */
 interface SharedPackState {
+	/** Namespaces this repository's entries in the isolate-wide block cache. */
+	id: number;
 	packs: Map<string, PackInfo>;
 	resolved: Map<string, PackedObject>;
 	resolvedBytes: number;
 }
 
 const SHARED = Symbol.for("git-fs-s3.pack-reader");
+let nextSharedId = 0;
+
+/** Least recently used first; a pending read is shared by concurrent callers. */
+const blockCache = new Map<string, Promise<Uint8Array>>();
+const blockSizes = new Map<string, number>();
+let blockCacheBytes = 0;
+
+function rememberBlockSize(key: string, size: number): void {
+	blockSizes.set(key, size);
+	blockCacheBytes += size;
+	for (const oldest of blockCache.keys()) {
+		if (blockCacheBytes <= BLOCK_CACHE_BYTES) break;
+		const oldestSize = blockSizes.get(oldest);
+		// Still in flight: nothing counted yet, and its caller needs it.
+		if (oldestSize === undefined) continue;
+		blockCache.delete(oldest);
+		blockSizes.delete(oldest);
+		blockCacheBytes -= oldestSize;
+	}
+}
+
+function forgetBlock(key: string): void {
+	blockCache.delete(key);
+	const size = blockSizes.get(key);
+	if (size === undefined) return;
+	blockSizes.delete(key);
+	blockCacheBytes -= size;
+}
 
 function sharedState(repo: Repo): SharedPackState {
 	const holder = repo.cache as { [SHARED]?: SharedPackState } | undefined;
 	const existing = holder?.[SHARED];
 	if (existing) return existing;
 	const created: SharedPackState = {
+		id: nextSharedId++,
 		packs: new Map(),
 		resolved: new Map(),
 		resolvedBytes: 0,
@@ -172,8 +210,13 @@ function entryKey(pack: PackInfo, offset: number): string {
 	return `${pack.base}:${offset}`;
 }
 
-function blockKey(pack: PackInfo, blockBytes: number, index: number): string {
-	return `${pack.key}:${blockBytes}:${index}`;
+function blockKey(
+	shared: SharedPackState,
+	pack: PackInfo,
+	blockBytes: number,
+	index: number,
+): string {
+	return `${shared.id}:${pack.key}:${blockBytes}:${index}`;
 }
 
 export function entryEnd(pack: PackInfo, offset: number): number {
@@ -276,7 +319,6 @@ export class PackReader {
 	private readonly read: RangeRead;
 	private readonly maxObjectBytes: number;
 	private listing: Promise<PackInfo[]> | null = null;
-	private readonly blocks = new Map<string, Uint8Array>();
 
 	constructor(
 		private readonly repo: Repo,
@@ -454,8 +496,8 @@ export class PackReader {
 				index <= last;
 				index++
 			) {
-				const key = blockKey(pack, blockBytes, index);
-				if (!this.blocks.has(key) && missing.size < MAX_READ_BLOCKS) {
+				const key = blockKey(this.shared, pack, blockBytes, index);
+				if (!blockCache.has(key) && missing.size < MAX_READ_BLOCKS) {
 					missing.set(key, { pack, blockBytes, index });
 				}
 			}
@@ -532,25 +574,27 @@ export class PackReader {
 		blockBytes: number,
 		index: number,
 	): Promise<Uint8Array> {
-		const key = blockKey(pack, blockBytes, index);
-		const cached = this.blocks.get(key);
+		const key = blockKey(this.shared, pack, blockBytes, index);
+		const cached = blockCache.get(key);
 		if (cached) {
-			this.blocks.delete(key);
-			this.blocks.set(key, cached);
+			blockCache.delete(key);
+			blockCache.set(key, cached);
 			return cached;
 		}
 		const start = index * blockBytes;
 		const end = Math.min(start + blockBytes, pack.size - PACK_TRAILER_BYTES);
-		const bytes = await this.read(pack.key, start, end - 1);
-		if (!bytes || bytes.length !== end - start) {
-			throw new PackVanishedError(pack.key);
-		}
-		this.blocks.set(key, bytes);
-		if (this.blocks.size > MAX_READ_BLOCKS) {
-			const oldest = this.blocks.keys().next().value;
-			if (oldest !== undefined) this.blocks.delete(oldest);
-		}
-		return bytes;
+		const pending = this.read(pack.key, start, end - 1).then((bytes) => {
+			if (!bytes || bytes.length !== end - start) {
+				throw new PackVanishedError(pack.key);
+			}
+			if (blockCache.get(key) === pending) rememberBlockSize(key, bytes.length);
+			return bytes;
+		});
+		blockCache.set(key, pending);
+		pending.catch(() => {
+			if (blockCache.get(key) === pending) forgetBlock(key);
+		});
+		return pending;
 	}
 
 	private async readAt(
