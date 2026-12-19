@@ -1,5 +1,6 @@
 import type { SQLInputValue } from "node:sqlite";
 import type { Page } from "@playwright/test";
+import { hashToken, TOKEN_PREFIX } from "../src/lib/token-scopes";
 import { openLocalD1 } from "../src/test/d1-binding";
 
 function withDatabase<T>(
@@ -28,6 +29,21 @@ export async function verifyUserEmail(email: string) {
 			.prepare('UPDATE "user" SET email_verified = 1 WHERE email = ?')
 			.run(email),
 	);
+}
+
+/** A `repo:write` personal access token for the user: git over HTTPS takes tokens only. */
+export async function createTestToken(email: string): Promise<string> {
+	const token = `${TOKEN_PREFIX}${crypto.randomUUID().replaceAll("-", "")}`;
+	const tokenHash = await hashToken(token);
+	withDatabase((sqlite) =>
+		sqlite
+			.prepare(
+				`INSERT INTO tokens (user_id, name, token_hash, scopes)
+				 SELECT id, 'e2e', ?, '["repo:write"]' FROM "user" WHERE email = ?`,
+			)
+			.run(tokenHash, email),
+	);
+	return token;
 }
 
 export async function deleteTestUser(email: string) {

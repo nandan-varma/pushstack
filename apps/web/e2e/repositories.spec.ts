@@ -101,7 +101,10 @@ test.describe
 			await page.goto(`/${testUser.username}/${repoName}`);
 			await expect(page.getByText(repoName).first()).toBeVisible();
 			await expect(
-				page.getByRole("link", { name: "Create new file" }),
+				page.getByRole("heading", { name: "This repository is empty" }),
+			).toBeVisible();
+			await expect(
+				page.getByRole("link", { name: "upload a file" }),
 			).toBeVisible();
 		});
 
