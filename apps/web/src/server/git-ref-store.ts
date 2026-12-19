@@ -79,8 +79,12 @@ function timedStub(stub: RepoStoreStub): RepoStoreStub {
 			) {
 				return value;
 			}
+			// `Reflect.apply`, not `value.apply`: on an RPC stub every property,
+			// `apply` included, is a remote method name.
 			return (...args: unknown[]) =>
-				perfStep(`RepoStore ${property}`, () => value.apply(target, args));
+				perfStep(`RepoStore ${property}`, () =>
+					Reflect.apply(value, target, args),
+				);
 		},
 	});
 }

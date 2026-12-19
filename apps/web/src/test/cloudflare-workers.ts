@@ -204,21 +204,28 @@ function getNodeRepoStore(name: string): NodeRepoStoreStub {
 			env.STORAGE as ConstructorParameters<typeof RepoStoreCore>[1],
 		);
 	})();
+	const call = (method: string, args: unknown[]) =>
+		corePromise.then((core) => {
+			const fn = (
+				core as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+			)[method];
+			if (typeof fn !== "function") {
+				throw new TypeError(
+					`The RPC receiver does not implement the method "${method}".`,
+				);
+			}
+			return fn.apply(core, args);
+		});
+	// As on workerd, a stub method's own properties (`apply`, `call`, ...) are
+	// remote calls too: only invoking it directly reaches the method.
+	const rpcMethod = (path: string): unknown =>
+		new Proxy((...args: unknown[]) => call(path, args), {
+			get: (_target, property) =>
+				typeof property === "string" ? rpcMethod(property) : undefined,
+		});
 	const stub: NodeRepoStoreStub = new Proxy(
 		{},
-		{
-			get:
-				(_target, property: string) =>
-				(...args: unknown[]) =>
-					corePromise.then((core) =>
-						(
-							core as unknown as Record<
-								string,
-								(...a: unknown[]) => Promise<unknown>
-							>
-						)[property]?.(...args),
-					),
-		},
+		{ get: (_target, property: string) => rpcMethod(property) },
 	);
 	nodeRepoStores.set(name, stub);
 	return stub;
