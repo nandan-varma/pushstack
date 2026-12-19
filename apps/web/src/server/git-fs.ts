@@ -152,7 +152,9 @@ const networkStore = withPerfLogging(
 const cachedStore = createCachedStore(networkStore, {
 	maxBytes: GIT_CACHE_MAX_BYTES,
 	ttlMs: GIT_CACHE_TTL_MS,
-	cacheMisses: true,
+	// Every Worker isolate can write a repository, so a cached "absent" would
+	// hide another isolate's new object for the whole TTL.
+	cacheMisses: false,
 	cacheLists: false,
 	// isomorphic-git never mutates the bytes it reads, so skip the
 	// per-hit defensive copy (megabytes per read for packfiles).
@@ -164,6 +166,9 @@ const cachedStore = createCachedStore(networkStore, {
 
 export const gitFs = createGitFs(cachedStore, {
 	looseObjectHints: true,
+	// A "no loose objects" hint goes stale when another isolate writes one
+	// (a web commit or merge), so it lives as briefly as a ref read.
+	hintTtlMs: 5_000,
 	onNote: perfNote,
 	coalesceScope: requestScope,
 });
