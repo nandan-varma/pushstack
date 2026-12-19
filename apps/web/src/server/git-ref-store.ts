@@ -16,6 +16,7 @@ import {
 	getRepoGitStoragePrefix,
 	type RepoKind,
 } from "./git-storage-naming";
+import { perfStep } from "./perf-log";
 
 export interface RepoStoreStub {
 	init(kind: string, defaultBranch: string): Promise<void>;
@@ -65,15 +66,34 @@ function namespace(): { getByName(name: string): RepoStoreStub } {
 	return namespace;
 }
 
+/** Each RPC to the Durable Object as a perf step: they are round trips to another location. */
+function timedStub(stub: RepoStoreStub): RepoStoreStub {
+	return new Proxy(stub, {
+		get(target, property, receiver) {
+			const value = Reflect.get(target, property, receiver);
+			// `then` must stay absent, or awaiting the stub would call it.
+			if (
+				typeof value !== "function" ||
+				typeof property !== "string" ||
+				property === "then"
+			) {
+				return value;
+			}
+			return (...args: unknown[]) =>
+				perfStep(`RepoStore ${property}`, () => value.apply(target, args));
+		},
+	});
+}
+
 export function repoStoreStub(
 	ownerKey: string,
 	repoName: string,
 ): RepoStoreStub {
-	return namespace().getByName(`repo:${ownerKey}/${repoName}`);
+	return timedStub(namespace().getByName(`repo:${ownerKey}/${repoName}`));
 }
 
 export function gistStoreStub(id: string): RepoStoreStub {
-	return namespace().getByName(`gist:${id}`);
+	return timedStub(namespace().getByName(`gist:${id}`));
 }
 
 function refStoreForKinds(
