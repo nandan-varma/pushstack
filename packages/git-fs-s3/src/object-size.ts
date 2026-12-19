@@ -42,6 +42,7 @@ import {
 } from "./pack-entry.js";
 import { packFileName, parsePackDirectory } from "./pack-files.js";
 import { findPackIndexOffset } from "./pack-index.js";
+import { getPackReader } from "./pack-reader.js";
 
 /**
  * Bytes fetched at an entry's offset. The entry header itself is at most 10
@@ -67,34 +68,14 @@ function isBytes(value: unknown): value is Uint8Array {
 	return ArrayBuffer.isView(value) && !(value instanceof DataView);
 }
 
-/**
- * No pack directory yet means no packs; any other listing failure throws, so
- * a storage outage is never mistaken for "no packed objects".
- */
-function noPackDirectory(error: unknown): string[] {
-	if ((error as { code?: string } | null)?.code === "ENOENT") return [];
-	throw error;
-}
-
 async function locatePackedObject(
 	repo: Repo,
 	oid: string,
 ): Promise<{ packName: string; offset: number } | null> {
-	const fsp = rawFs(repo);
-	const packDir = `${repo.gitdir}/objects/pack`;
-	const indexes = parsePackDirectory(
-		await fsp.readdir(packDir).catch(noPackDirectory),
-	).filter((file) => file.kind === "idx");
-
-	for (const { base } of indexes) {
-		const idx = await fsp.readFile(`${packDir}/${packFileName(base, "idx")}`);
-		if (!isBytes(idx)) continue;
-		const offset = findPackIndexOffset(idx, oid);
-		if (offset !== null) {
-			return { packName: packFileName(base, "pack"), offset };
-		}
-	}
-	return null;
+	const found = await getPackReader(repo).locate(oid);
+	return found
+		? { packName: packFileName(found.pack.base, "pack"), offset: found.offset }
+		: null;
 }
 
 /** Compressed bytes of a loose object read for its `<type> <size>` header. */
@@ -234,24 +215,39 @@ const TYPE_BLOCK_BYTES = 1024 * 1024;
 /** Blocks one {@link getObjectTypes} call keeps for delta bases near its objects. */
 const TYPE_WINDOW_CACHE_BYTES = 16 * 1024 * 1024;
 
+/**
+ * The repository's pack indexes: from its pack reader, which shares one
+ * listing per repo handle; a store without range reads has no reader, so its
+ * indexes are read directly.
+ */
 async function packIndexes(
 	repo: Repo,
 ): Promise<Array<{ packName: string; idx: Uint8Array }>> {
-	const fsp = rawFs(repo);
-	const packDir = `${repo.gitdir}/objects/pack`;
-	const files = parsePackDirectory(
-		await fsp.readdir(packDir).catch(noPackDirectory),
-	).filter((file) => file.kind === "idx");
-	const indexes = await Promise.all(
-		files.map(async ({ base }) => ({
-			packName: packFileName(base, "pack"),
-			idx: await fsp.readFile(`${packDir}/${packFileName(base, "idx")}`),
-		})),
-	);
-	return indexes.filter(
-		(entry): entry is { packName: string; idx: Uint8Array } =>
-			isBytes(entry.idx),
-	);
+	if (!rangeReader(repo)) {
+		const fsp = rawFs(repo);
+		const packDir = `${repo.gitdir}/objects/pack`;
+		const files = parsePackDirectory(
+			await fsp.readdir(packDir).catch((error: unknown) => {
+				// No pack directory yet means no packs; any other failure throws.
+				if ((error as { code?: string } | null)?.code === "ENOENT") return [];
+				throw error;
+			}),
+		).filter((file) => file.kind === "idx");
+		const indexes = await Promise.all(
+			files.map(async ({ base }) => ({
+				packName: packFileName(base, "pack"),
+				idx: await fsp.readFile(`${packDir}/${packFileName(base, "idx")}`),
+			})),
+		);
+		return indexes.filter(
+			(entry): entry is { packName: string; idx: Uint8Array } =>
+				isBytes(entry.idx),
+		);
+	}
+	return (await getPackReader(repo).packs()).map((pack) => ({
+		packName: packFileName(pack.base, "pack"),
+		idx: pack.idx,
+	}));
 }
 
 /**

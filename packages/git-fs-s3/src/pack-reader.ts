@@ -365,6 +365,11 @@ export class PackReader {
 		return this.listing;
 	}
 
+	/** Drop the remembered listing; the next read lists the packs again. */
+	forgetListing(): void {
+		this.listing = null;
+	}
+
 	private async list(): Promise<PackInfo[]> {
 		const fsp = rawFs(this.repo);
 		const entries = await fsp.readdir(this.packDir).catch((error: unknown) => {
@@ -744,10 +749,21 @@ export function wrapObject(object: PackedObject): Uint8Array<ArrayBuffer> {
 	return concat(header, object.content);
 }
 
-/** The reader for `repo`'s packs. */
+const repoReaders = new WeakMap<Repo["fs"], PackReader>();
+
+/** Make `reader` the one {@link getPackReader} returns for repos on `fs`. */
+export function registerPackReader(fs: Repo["fs"], reader: PackReader): void {
+	repoReaders.set(fs, reader);
+}
+
+/**
+ * The reader for `repo`'s packs: a packed-objects repo's own reader, so every
+ * read through that repo shares one pack listing; otherwise a new one.
+ */
 export function getPackReader(
 	repo: Repo,
 	options?: PackReaderOptions,
 ): PackReader {
-	return new PackReader(repo, options);
+	const registered = options ? undefined : repoReaders.get(repo.fs);
+	return registered ?? new PackReader(repo, options);
 }

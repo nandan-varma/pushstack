@@ -8,6 +8,7 @@ import {
 	type PackedObject,
 	PackReader,
 	PackVanishedError,
+	registerPackReader,
 } from "./pack-reader.js";
 import { normalizePath } from "./path.js";
 import type { GitFsClient, Stat } from "./types.js";
@@ -265,6 +266,8 @@ export function createPackedObjectsRepo(
 	});
 	packInvalidators.set(fs, () => {
 		invalidated = true;
+		reader.forgetListing();
 	});
+	registerPackReader(fs, reader);
 	return { ...repo, fs, raw };
 }

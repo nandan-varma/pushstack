@@ -90,6 +90,7 @@ export {
 	type RefHead,
 	type RefSnapshot,
 	type RefStore,
+	snapshotRefStore,
 } from "./ref-store.js";
 export {
 	isFullSha,

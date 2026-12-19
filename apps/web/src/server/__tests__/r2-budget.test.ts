@@ -100,3 +100,40 @@ describe("R2 round trips", () => {
 		expect(second.hits).toBeGreaterThan(0);
 	});
 });
+
+describe("RepoStore round trips", () => {
+	const rpcs = (tree: string) =>
+		tree.split("\n").filter((line) => line.includes("· RepoStore ")).length;
+	const packLists = (tree: string) =>
+		tree.split("\n").filter((line) => /R2 LIST \S*objects\/pack\//.test(line))
+			.length;
+
+	it("reads every ref a request needs from one snapshot", async () => {
+		for (let i = 0; i < 12; i++) {
+			await files.createBranch({ data: { repoId, name: `b${i}` } });
+		}
+		await perfContext("budget", async () => {
+			const branches = await files.getBranches({ data: { repoId } });
+			expect(branches).toHaveLength(13);
+			await files.getCommits({ data: { repoId, branchName: "b3" } });
+			await files.getFile({
+				data: { repoId, branchName: "b7", path: "a.txt" },
+			});
+		});
+		const tree = recentPerfTrees()[0] ?? "";
+		expect(rpcs(tree), tree).toBe(1);
+		expect(packLists(tree), tree).toBeLessThanOrEqual(1);
+	});
+
+	it("reads back the request's own ref writes", async () => {
+		await perfContext("budget", async () => {
+			expect(
+				(await files.getBranches({ data: { repoId } })).map((b) => b.name),
+			).not.toContain("later");
+			await files.createBranch({ data: { repoId, name: "later" } });
+			expect(
+				(await files.getBranches({ data: { repoId } })).map((b) => b.name),
+			).toContain("later");
+		});
+	});
+});
