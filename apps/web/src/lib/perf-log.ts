@@ -9,6 +9,7 @@
  *   (Settings → Profile → Developer has the toggle);
  * - server: on in dev (not under test), or when PUSHSTACK_PERF_LOG=1.
  */
+import { isNotFound, isRedirect } from "@tanstack/react-router";
 
 export const PERF_LOG_STORAGE_KEY = "pushstack:perf-log";
 
@@ -36,6 +37,11 @@ export function setPerfLogEnabled(enabled: boolean): void {
 	}
 }
 
+/** A not-found or redirect thrown for the router: an answer, not a failure. */
+export function isExpectedOutcome(error: unknown): boolean {
+	return isNotFound(error) || isRedirect(error);
+}
+
 /** A duration in milliseconds, as perf logs print it ("12.3ms"). */
 export function formatMs(ms: number): string {
 	return `${ms.toFixed(1)}ms`;
@@ -52,8 +58,9 @@ export async function perfTime<T>(
 		console.log(`[perf:${side}] ${label} ${formatMs(performance.now() - t0)}`);
 		return result;
 	} catch (err) {
+		const outcome = isExpectedOutcome(err) ? "" : "FAILED after ";
 		console.log(
-			`[perf:${side}] ${label} FAILED after ${formatMs(performance.now() - t0)}`,
+			`[perf:${side}] ${label} ${outcome}${formatMs(performance.now() - t0)}`,
 		);
 		throw err;
 	}
