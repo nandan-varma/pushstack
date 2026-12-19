@@ -10,8 +10,8 @@
 
 import { type Repo, withPackedWrites } from "git-fs-s3/ops";
 import git, { type CommitObject } from "isomorphic-git";
-import { merge as diff3Merge } from "node-diff3";
 import pLimit from "p-limit";
+import { diff3Merge } from "./diff3.js";
 import { GitEdgeError, GitMergeConflictError } from "./errors.js";
 
 export type { Repo };
@@ -128,21 +128,16 @@ function dryRunIO(reads: MergeIO): MergeIO {
 	};
 }
 
-/**
- * Line-level 3-way merge, via node-diff3's LCS-based diff3 algorithm — the
- * same approach GNU diffutils' `diff3` (and git's own default merge driver)
- * use. `conflict` reports whether any hunk couldn't be merged.
- */
+/** Line-level 3-way merge; `conflict` reports whether any hunk couldn't be merged. */
 function mergeText(
 	base: Uint8Array,
 	ours: Uint8Array,
 	theirs: Uint8Array,
 ): { content: Uint8Array; conflict: boolean } {
 	const { conflict, result } = diff3Merge(
-		decodeLines(ours),
 		decodeLines(base),
+		decodeLines(ours),
 		decodeLines(theirs),
-		{ label: { a: "ours", b: "theirs" } },
 	);
 	return { content: new TextEncoder().encode(result.join("\n")), conflict };
 }
