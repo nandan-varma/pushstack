@@ -3,13 +3,15 @@ import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { AccessTokensSection } from "@/components/settings/AccessTokensSection";
 import { DeveloperSection } from "@/components/settings/DeveloperSection";
-import { EmailSection } from "@/components/settings/EmailSection";
 import { PasskeysSection } from "@/components/settings/PasskeysSection";
 import { PasswordSection } from "@/components/settings/PasswordSection";
 import { ProfileSection } from "@/components/settings/ProfileSection";
 import { SessionsSection } from "@/components/settings/SessionsSection";
 import { TwoFactorSection } from "@/components/settings/TwoFactorSection";
-import { authSessionQueryOptions } from "@/lib/query-options";
+import {
+	authAccountsQueryOptions,
+	authSessionQueryOptions,
+} from "@/lib/query-options";
 
 export const Route = createFileRoute("/settings")({
 	// Cache the session in the query client (rather than calling getSession()
@@ -21,12 +23,17 @@ export const Route = createFileRoute("/settings")({
 		);
 		if (!session?.user) throw redirect({ to: "/login" });
 	},
+	loader: ({ context: { queryClient } }) =>
+		queryClient.ensureQueryData(authAccountsQueryOptions()),
 	component: SettingsPage,
 });
 
 function SettingsPage() {
 	const { data: session } = useQuery(authSessionQueryOptions());
+	const { data: accounts } = useQuery(authAccountsQueryOptions());
 	const user = session?.user;
+	// GitHub-only accounts have no password to change.
+	const hasPassword = accounts?.includes("credential");
 
 	if (!user || !session) return null;
 
@@ -40,12 +47,15 @@ function SettingsPage() {
 						label: "Profile",
 						content: <ProfileSection name={user.name} email={user.email} />,
 					},
-					{
-						id: "email",
-						label: "Email",
-						content: <EmailSection currentEmail={user.email} />,
-					},
-					{ id: "password", label: "Password", content: <PasswordSection /> },
+					...(hasPassword
+						? [
+								{
+									id: "password",
+									label: "Password",
+									content: <PasswordSection />,
+								},
+							]
+						: []),
 					{
 						id: "two-factor",
 						label: "Two-factor authentication",

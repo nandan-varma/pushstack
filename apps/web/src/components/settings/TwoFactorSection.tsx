@@ -49,7 +49,7 @@ function RecoveryCodes({ codes }: { codes: string[] }) {
 export function TwoFactorSection({ enabled }: { enabled: boolean }) {
 	const queryClient = useQueryClient();
 	const { data: accounts } = useQuery(authAccountsQueryOptions());
-	const hasPassword = accounts?.some((a) => a.providerId === "credential");
+	const hasPassword = accounts?.includes("credential");
 	const [isEnabled, setIsEnabled] = useState(enabled);
 	const [step, setStep] = useState<Step>({ kind: "idle" });
 	const [password, setPassword] = useState("");

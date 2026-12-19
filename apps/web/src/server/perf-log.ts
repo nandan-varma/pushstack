@@ -19,7 +19,7 @@
  * and `logWarn` always log.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { formatMs, isPerfLogEnabled } from "#/lib/perf-log";
+import { formatMs, isExpectedOutcome, isPerfLogEnabled } from "#/lib/perf-log";
 import { SLOW_REQUEST_MS } from "./config";
 
 interface PerfEntry {
@@ -48,7 +48,10 @@ interface PerfScope {
 
 const als = new AsyncLocalStorage<PerfScope>();
 const enabled = isPerfLogEnabled();
-/** One JSON object per line in production, so a log drain can index the fields. */
+/**
+ * Production logs a JSON line only for a failed or slow request: Workers Logs
+ * already records every invocation and its duration.
+ */
 const structured = process.env.NODE_ENV === "production" && !enabled;
 /** Bound on recorded entries per request (a pathological loop must not grow forever). */
 const MAX_ENTRIES = 500;
@@ -98,7 +101,7 @@ function flush(request: PerfRequest, outcome: string, error?: unknown): void {
 		console.log(tree);
 	}
 	const slow = elapsed >= SLOW_REQUEST_MS;
-	if (!structured && !slow) return;
+	if (!slow && !(structured && failed)) return;
 	const record = {
 		level: failed ? "error" : slow ? "warn" : "info",
 		msg: slow ? "slow request" : "request",
@@ -149,11 +152,13 @@ export async function perfContext<T>(
 			flush(request, "done");
 			return result;
 		} catch (err) {
-			flush(
-				request,
-				`failed (${err instanceof Error ? err.message : String(err)}) after`,
-				err,
-			);
+			if (isExpectedOutcome(err)) flush(request, "done");
+			else
+				flush(
+					request,
+					`failed (${err instanceof Error ? err.message : String(err)}) after`,
+					err,
+				);
 			throw err;
 		}
 	});
@@ -193,7 +198,7 @@ async function timed<T>(
 		finish(false);
 		return result;
 	} catch (err) {
-		finish(true);
+		finish(!isExpectedOutcome(err));
 		throw err;
 	}
 }

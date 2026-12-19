@@ -54,7 +54,8 @@ so its filesystem view never loads a whole pack. Pack maintenance uses `rawFs(re
   transient failure, and coalesced callers share one retried attempt.
   `git-fs.ts` owns the app's single instance; never build a second.
 - **Cache** is a bounded in-process LRU of immutable object bytes (default
-  16 MiB raw, 4 MiB parsed results), with coalescing. Mutable refs/HEAD live in
+  16 MiB raw, 4 MiB parsed results), with coalescing. Absence is never cached:
+  any isolate may write the key next. Mutable refs/HEAD live in
   RepoStore, and object listings are not cached (see
   [performance.md](/docs/internals/performance#caching-tiers-front-to-back)).
 - **GitFs** registers each gitdir with `absentFiles: ["packed-refs",
