@@ -26,6 +26,8 @@ import { rawFs } from "../src/http/types.js";
 import {
 	createGitFs,
 	createPackedObjectsRepo,
+	getObjectSizes,
+	getPackReader,
 	MemoryObjectStore,
 	ObjectTooLargeError,
 	PackVanishedError,
@@ -388,6 +390,26 @@ describe("packed objects filesystem", () => {
 		const parent = text(["rev-parse", `${head}~1`]);
 		await git.readCommit({ ...createPackedObjectsRepo(repo), oid: parent });
 		expect(packReads()).toBe(0);
+	});
+
+	it("lists packs once per handle, and again after a failed listing", async () => {
+		const { repo, store } = await loadRepo(packedFiles);
+		const listings = vi.spyOn(store, "list");
+		const packLists = () =>
+			listings.mock.calls.filter(([key]) => key === `${packDir}/`).length;
+		const adapted = createPackedObjectsRepo(repo);
+		await git.readCommit({ ...adapted, oid: head });
+		const sizes = await getObjectSizes(adapted, [baseBlob, deepestBlob]);
+		expect(sizes.get(baseBlob)).toEqual(expect.any(Number));
+		expect(getPackReader(adapted)).toBe(getPackReader(adapted));
+		expect(packLists()).toBe(1);
+
+		listings.mockRejectedValueOnce(new Error("storage unavailable"));
+		const flaky = createPackedObjectsRepo(repo);
+		await expect(getPackReader(flaky).packs()).rejects.toThrow(
+			"storage unavailable",
+		);
+		expect(await getPackReader(flaky).packs()).not.toHaveLength(0);
 	});
 
 	it("reports missing objects and preserves the size limit even with a warm cache", async () => {

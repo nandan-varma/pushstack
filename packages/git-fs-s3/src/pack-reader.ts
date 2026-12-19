@@ -356,13 +356,27 @@ export class PackReader {
 
 	/** List the packs now, replacing the listing this reader remembered. */
 	refresh(): Promise<PackInfo[]> {
-		this.listing = this.list();
-		return this.listing;
+		const listing = this.listOnceMore();
+		this.listing = listing;
+		// A failed listing is not remembered: the next read lists again.
+		listing.catch(() => {
+			if (this.listing === listing) this.listing = null;
+		});
+		return listing;
 	}
 
 	packs(): Promise<PackInfo[]> {
-		if (!this.listing) this.listing = this.list();
-		return this.listing;
+		return this.listing ?? this.refresh();
+	}
+
+	/** A pack removed between the LIST and its reads (a repack) costs one more LIST. */
+	private async listOnceMore(): Promise<PackInfo[]> {
+		try {
+			return await this.list();
+		} catch (error) {
+			if ((error as { code?: string } | null)?.code !== "ENOENT") throw error;
+			return this.list();
+		}
 	}
 
 	/** Drop the remembered listing; the next read lists the packs again. */

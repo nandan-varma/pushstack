@@ -22,6 +22,7 @@ import { readPackIndex } from "../pack-index.js";
 import { getPackReader, type PackInfo } from "../pack-reader.js";
 import { storeStreamedPack } from "../pack-store.js";
 import { looseReader, streamPack } from "../pack-writer.js";
+import { invalidatePackedObjects } from "../packed-objects-fs.js";
 import { pullHeadRefName } from "../refs.js";
 import { collectReachableOids } from "./reachability.js";
 import { type HttpHooks, rawFs } from "./types.js";
@@ -94,6 +95,7 @@ async function unlinkPackFiles(repo: Repo, files: PackFileName[]) {
 		);
 	await unlinkAll(files.filter((file) => file.kind === "idx"));
 	await unlinkAll(files.filter((file) => file.kind !== "idx"));
+	invalidatePackedObjects(repo);
 }
 
 /**
