@@ -7,7 +7,7 @@ import { MAX_LIST_SKIP, THREAD_PAGE_SIZE } from "#/lib/limits";
 import { getSession } from "@/lib/auth-session";
 import { perfTime } from "@/lib/perf-log";
 import { getAssignableUsers, getAssignedThreads } from "@/server/assignees";
-import { getAuthProviders } from "@/server/auth-providers";
+import { getAuthProviders, getSignInMethods } from "@/server/auth-providers";
 import { getBranchProtectionRules } from "@/server/branch-protection-settings";
 import { getComments } from "@/server/comments";
 import { getCommitChecks, getCommitRollups } from "@/server/commit-checks";
@@ -332,16 +332,11 @@ export function authProvidersQueryOptions() {
 	});
 }
 
-/** The sign-in methods linked to the account (`credential` is a password). */
+/** The signed-in user's sign-in methods (`credential` is a password). */
 export function authAccountsQueryOptions() {
 	return queryOptions({
 		queryKey: queryKeys.authAccounts,
-		queryFn: async () => {
-			const { authClient } = await import("@/lib/auth-client");
-			const { data, error } = await authClient.listAccounts();
-			if (error) throw new Error(error.message || "Could not load accounts");
-			return data;
-		},
+		queryFn: () => getSignInMethods(),
 	});
 }
 
