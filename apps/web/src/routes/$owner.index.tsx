@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { format } from "date-fns";
 import { BookMarked, CalendarDays } from "lucide-react";
 import { ActivityFeed } from "@/components/dashboard/ActivityFeed";
 import { EmptyState } from "@/components/EmptyState";
@@ -22,6 +21,7 @@ import {
 } from "@/lib/query-options";
 import { SITE_URL } from "@/lib/site";
 import { getInitials } from "@/lib/utils/avatar";
+import { formatUtcDate } from "@/lib/utils/utc-date";
 
 type ProfileTab = "followers" | "following";
 
@@ -120,7 +120,7 @@ function UserProfilePage() {
 									className="size-4 text-bjork-text-soft"
 								/>
 								<dt className="sr-only">Joined</dt>
-								<dd>Joined {format(new Date(user.createdAt), "MMMM yyyy")}</dd>
+								<dd>Joined {formatUtcDate(user.createdAt, "month")}</dd>
 							</div>
 							<div className="flex items-center gap-2">
 								<BookMarked

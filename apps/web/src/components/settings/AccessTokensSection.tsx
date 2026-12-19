@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
+import { RelativeTime } from "@/components/RelativeTime";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { FieldError } from "@/components/ui/field-error";
@@ -31,10 +31,6 @@ const LIFETIMES = [
 	{ value: "never", label: "No expiration", days: null },
 ] as const;
 type Lifetime = (typeof LIFETIMES)[number]["value"];
-
-function relative(date: Date | string | null): string {
-	return date ? formatDistanceToNow(new Date(date), { addSuffix: true }) : "";
-}
 
 export function AccessTokensSection() {
 	const queryClient = useQueryClient();
@@ -126,15 +122,22 @@ export function AccessTokensSection() {
 										</p>
 										<p className="text-xs text-muted-foreground">
 											{t.scopes.join(", ")} ·{" "}
-											{t.lastUsedAt
-												? `last used ${relative(t.lastUsedAt)}`
-												: "never used"}{" "}
+											{t.lastUsedAt ? (
+												<>
+													last used <RelativeTime date={t.lastUsedAt} />
+												</>
+											) : (
+												"never used"
+											)}{" "}
 											·{" "}
-											{t.expiresAt
-												? expired
-													? `expired ${relative(t.expiresAt)}`
-													: `expires ${relative(t.expiresAt)}`
-												: "no expiration"}
+											{t.expiresAt ? (
+												<>
+													{expired ? "expired" : "expires"}{" "}
+													<RelativeTime date={t.expiresAt} />
+												</>
+											) : (
+												"no expiration"
+											)}
 										</p>
 									</div>
 									<Button

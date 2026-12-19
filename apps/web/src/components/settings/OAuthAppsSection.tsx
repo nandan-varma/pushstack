@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatDistanceToNow } from "date-fns";
 import { useState } from "react";
+import { RelativeTime } from "@/components/RelativeTime";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/ui/error-alert";
@@ -85,9 +85,7 @@ export function OAuthAppsSection() {
 									</p>
 									<p className="truncate text-xs text-muted-foreground">
 										{app.clientId} · {app.callbackUrl} · registered{" "}
-										{formatDistanceToNow(new Date(app.createdAt), {
-											addSuffix: true,
-										})}
+										<RelativeTime date={app.createdAt} />
 									</p>
 								</div>
 								<Button

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { formatDistanceToNow } from "date-fns";
+import { RelativeTime } from "@/components/RelativeTime";
 import { Section } from "@/components/Section";
 import { Button } from "@/components/ui/button";
 import { ErrorAlert } from "@/components/ui/error-alert";
@@ -41,10 +41,7 @@ export function AuthorizedAppsSection() {
 										{app.scopes
 											.map((scope) => TOKEN_SCOPE_LABELS[scope])
 											.join(", ") || "No repository access"}{" "}
-										· authorized{" "}
-										{formatDistanceToNow(new Date(app.authorizedAt), {
-											addSuffix: true,
-										})}
+										· authorized <RelativeTime date={app.authorizedAt} />
 									</p>
 								</div>
 								<Button

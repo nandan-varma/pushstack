@@ -3,6 +3,7 @@ import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { CircleDot, GitPullRequest, MessagesSquare } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
 import { PageHeader } from "@/components/PageHeader";
+import { RelativeTime } from "@/components/RelativeTime";
 import { useToast } from "@/components/toast-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -269,12 +270,10 @@ function NotificationRow({
 			<Badge variant="outline" className="shrink-0">
 				{NOTIFICATION_REASON_LABELS[item.reason]}
 			</Badge>
-			<time
+			<RelativeTime
+				date={item.updatedAt}
 				className="hidden shrink-0 text-xs text-muted-foreground sm:block"
-				dateTime={new Date(item.updatedAt).toISOString()}
-			>
-				{new Date(item.updatedAt).toLocaleDateString()}
-			</time>
+			/>
 			{item.unread && (
 				<Button
 					variant="ghost"
