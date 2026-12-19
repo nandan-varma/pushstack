@@ -206,12 +206,14 @@ async function runPooled(
 	);
 }
 
-/**
- * The most one batched read fetches. Entries are grouped whatever the gap
- * between them: a request's latency, not its bytes, is the cost on R2, and a
- * window still ends at its last entry, so a lone object stays a small read.
- */
+/** The most one batched read fetches. */
 const BATCH_MAX_SPAN_BYTES = 1024 * 1024;
+/**
+ * The most a window may average per entry. On R2 a request's latency, not its
+ * bytes, is the cost, so entries scattered through a pack still share reads;
+ * the average keeps two lone probes far apart from becoming one large read.
+ */
+const BATCH_MAX_BYTES_PER_ENTRY = 64 * 1024;
 /** Pack bytes fetched at a time while probing headers; also the cache unit. */
 const TYPE_BLOCK_BYTES = 1024 * 1024;
 /** Blocks one {@link getObjectTypes} call keeps for delta bases near its objects. */
@@ -279,7 +281,11 @@ export async function getObjectSizes(
 				current &&
 				first &&
 				last &&
-				entry.offset + ENTRY_PROBE_BYTES - first.offset <= BATCH_MAX_SPAN_BYTES
+				entry.offset + ENTRY_PROBE_BYTES - first.offset <=
+					Math.min(
+						BATCH_MAX_SPAN_BYTES,
+						(current.length + 1) * BATCH_MAX_BYTES_PER_ENTRY,
+					)
 			) {
 				current.push(entry);
 			} else {

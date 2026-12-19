@@ -87,6 +87,8 @@ const MAX_READ_BLOCKS = 12;
 const BLOCK_CACHE_BYTES = 24 * 1024 * 1024;
 /** Resolved objects kept for delta bases and repeated reads (per isolate). */
 const RESOLVED_CACHE_BYTES = 8 * 1024 * 1024;
+/** What a cached entry is charged at least, for its key and bookkeeping. */
+const CACHE_ENTRY_OVERHEAD_BYTES = 256;
 /** Only objects up to this size are worth keeping resolved. */
 const RESOLVED_CACHE_ENTRY_BYTES = 512 * 1024;
 const PACK_TRAILER_BYTES = 20;
@@ -706,7 +708,11 @@ export class PackReader {
 
 	private remember(key: string, object: PackedObject): void {
 		if (object.content.length > RESOLVED_CACHE_ENTRY_BYTES) return;
-		resolvedCache.set(this.resolvedKey(key), object, object.content.length);
+		resolvedCache.set(
+			this.resolvedKey(key),
+			object,
+			Math.max(object.content.length, CACHE_ENTRY_OVERHEAD_BYTES),
+		);
 	}
 }
 
