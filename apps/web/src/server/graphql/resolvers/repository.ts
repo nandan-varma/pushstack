@@ -338,7 +338,7 @@ export function ordering(orderBy: RepositoriesArgs["orderBy"]): SQL[] {
 						repositories.updatedAt;
 	return [
 		orderBy.direction === "ASC" ? asc(column) : desc(column),
-		asc(repositories.id),
+		orderBy.direction === "ASC" ? asc(repositories.id) : desc(repositories.id),
 	];
 }
 

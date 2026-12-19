@@ -157,7 +157,18 @@ export async function getContents(ctx: ApiContext) {
 		});
 	}
 
-	const size = await getBlobSize(ownerKey, repo.name, entry.oid);
+	return fileResponse(ownerKey, repo.name, entry, location, format);
+}
+
+/** A file or symlink entry in GitHub's contents shape, or its bytes for `raw`. */
+async function fileResponse(
+	ownerKey: string,
+	repoName: string,
+	entry: TreeEntry,
+	location: Location,
+	format: ReturnType<typeof mediaFormat>,
+) {
+	const size = await getBlobSize(ownerKey, repoName, entry.oid);
 	// `raw`: the bytes themselves (a symlink's are its target), streamed.
 	if (format === "raw") {
 		if (size > MAX_RAW_BYTES) {
@@ -166,14 +177,14 @@ export async function getContents(ctx: ApiContext) {
 				`This API returns files up to ${MAX_RAW_BYTES} bytes in size`,
 			);
 		}
-		const bytes = await getBlobByOid(ownerKey, repo.name, entry.oid);
+		const bytes = await getBlobByOid(ownerKey, repoName, entry.oid);
 		return mediaResponse(bytes, format, "application/octet-stream");
 	}
 	if (entry.mode === "120000") {
 		const target =
 			size <= apiCaps.symlinkTargetBytes
 				? new TextDecoder().decode(
-						await getBlobByOid(ownerKey, repo.name, entry.oid),
+						await getBlobByOid(ownerKey, repoName, entry.oid),
 					)
 				: null;
 		return json({ ...baseShape(entry, size, location), target });
@@ -185,12 +196,52 @@ export async function getContents(ctx: ApiContext) {
 			encoding: "none",
 		});
 	}
-	const bytes = await getBlobByOid(ownerKey, repo.name, entry.oid);
+	const bytes = await getBlobByOid(ownerKey, repoName, entry.oid);
 	return json({
 		...baseShape(entry, size, location),
 		content: wrappedBase64(bytes),
 		encoding: "base64",
 	});
+}
+
+/** Where GitHub looks for a README, in its order of preference. */
+const README_DIRECTORIES = [".github", "", "docs"] as const;
+const README_NAME = /^readme(\.[^/]*)?$/i;
+
+/** `GET /repos/{owner}/{repo}/readme`: the preferred README at `ref`. */
+export async function getReadme(ctx: ApiContext) {
+	const { repo } = await readableRepository(ctx);
+	const ref =
+		queryParams(ctx, "repos/get-readme", "Content").ref || repo.defaultBranch;
+	if (!safeCommitRevSchema.safeParse(ref).success) throw notFoundError();
+	const ownerKey = ownerKeyOf(repo);
+	const directories = await Promise.all(
+		README_DIRECTORIES.map(async (directory) => {
+			const { entry } = await getPathEntry(ownerKey, repo.name, ref, directory);
+			if (entry?.type !== "tree") return null;
+			const { entries } = await getTreeByOid(ownerKey, repo.name, entry.oid, {
+				limit: apiCaps.directoryEntries,
+			});
+			const readme = entries.find(
+				(child) => child.type === "blob" && README_NAME.test(child.path),
+			);
+			return readme
+				? {
+						...readme,
+						path: directory ? `${directory}/${readme.path}` : readme.path,
+					}
+				: null;
+		}),
+	);
+	const readme = directories.find((found) => found !== null);
+	if (!readme) throw notFoundError();
+	return fileResponse(
+		ownerKey,
+		repo.name,
+		readme,
+		{ fullName: fullNameOf(repo), ref },
+		mediaFormat(ctx.request),
+	);
 }
 
 type FileWriteOperation =
