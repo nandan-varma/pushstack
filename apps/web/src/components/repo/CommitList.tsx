@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { format } from "date-fns";
 import { GitCommitHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 import { Panel, PanelHeader } from "@/components/layout/panel";
@@ -9,6 +8,7 @@ import { type CheckState, CheckStateIcon } from "@/components/repo/Checks";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { commitRollupsQueryOptions } from "@/lib/query-options";
 import { getInitials } from "@/lib/utils/avatar";
+import { formatUtcDate, utcDayKey } from "@/lib/utils/utc-date";
 
 export type CommitListItem = {
 	sha: string;
@@ -67,7 +67,7 @@ export function CommitRow({
 }
 
 function dayOf(commit: CommitListItem) {
-	return format(new Date(commit.createdAt), "yyyy-MM-dd");
+	return utcDayKey(commit.createdAt);
 }
 
 /**
@@ -137,8 +137,7 @@ export function CommitList({
 							aria-hidden="true"
 							className="size-4 text-bjork-text-soft"
 						/>
-						Commits on{" "}
-						{format(new Date(dayCommits[0].createdAt), "MMM d, yyyy")}
+						Commits on {formatUtcDate(dayCommits[0].createdAt, "day")}
 					</h2>
 					<Panel>
 						<ul className="divide-y divide-bjork-border-muted">

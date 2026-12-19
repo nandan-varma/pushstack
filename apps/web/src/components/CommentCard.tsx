@@ -80,7 +80,10 @@ export function CommentCard({
 					</span>{" "}
 					commented <RelativeTime date={createdAt} />
 					{comment.editedAt && (
-						<span title={new Date(comment.editedAt).toLocaleString()}>
+						<span
+							title={new Date(comment.editedAt).toLocaleString()}
+							suppressHydrationWarning
+						>
 							{" "}
 							· edited
 						</span>
