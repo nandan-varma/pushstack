@@ -187,8 +187,6 @@ export async function getObjectSize(
 	return deltaResultSize(read, packKey, dataStart);
 }
 
-/** Gap between two entries that one batched read still spans. */
-const BATCH_MAX_GAP_BYTES = 64 * 1024;
 /** Range reads one batch keeps in flight at once. */
 export const BATCH_MAX_IN_FLIGHT = 8;
 
@@ -208,7 +206,11 @@ async function runPooled(
 	);
 }
 
-/** The most one batched read fetches. */
+/**
+ * The most one batched read fetches. Entries are grouped whatever the gap
+ * between them: a request's latency, not its bytes, is the cost on R2, and a
+ * window still ends at its last entry, so a lone object stays a small read.
+ */
 const BATCH_MAX_SPAN_BYTES = 1024 * 1024;
 /** Pack bytes fetched at a time while probing headers; also the cache unit. */
 const TYPE_BLOCK_BYTES = 1024 * 1024;
@@ -277,7 +279,6 @@ export async function getObjectSizes(
 				current &&
 				first &&
 				last &&
-				entry.offset - last.offset <= BATCH_MAX_GAP_BYTES &&
 				entry.offset + ENTRY_PROBE_BYTES - first.offset <= BATCH_MAX_SPAN_BYTES
 			) {
 				current.push(entry);

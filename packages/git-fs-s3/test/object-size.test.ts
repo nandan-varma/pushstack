@@ -273,12 +273,14 @@ describe("getObjectSizes bounds", () => {
 			},
 		};
 		const repo: Repo = { fs: createGitFs(counting), gitdir: "git", cache: {} };
-		// Incompressible 70 KiB blobs: every entry is more than 64 KiB from the
-		// next, so no two share a window.
-		const files = Array.from({ length: 30 }, (_, i) => {
-			const content = new Uint8Array(70 * 1024);
-			crypto.getRandomValues(content.subarray(0, 65536));
-			crypto.getRandomValues(content.subarray(65536));
+		// Incompressible blobs just over 1 MiB: every entry is more than a
+		// window's span from the next, so no two share a read.
+		const blobBytes = 1024 * 1024 + 4096;
+		const files = Array.from({ length: 12 }, (_, i) => {
+			const content = new Uint8Array(blobBytes);
+			for (let at = 0; at < blobBytes; at += 65536) {
+				crypto.getRandomValues(content.subarray(at, at + 65536));
+			}
 			return { path: `f${i}.bin`, content };
 		});
 		const commitOid = await commitFilesToBare(repo, {
@@ -295,10 +297,49 @@ describe("getObjectSizes bounds", () => {
 			repo,
 			tree.map((entry) => entry.oid),
 		);
-		for (const entry of tree) expect(sizes.get(entry.oid)).toBe(70 * 1024);
+		for (const entry of tree) expect(sizes.get(entry.oid)).toBe(blobBytes);
 		expect(ranges).toBeGreaterThanOrEqual(files.length);
 		expect(maxInFlight).toBeLessThanOrEqual(BATCH_MAX_IN_FLIGHT);
 		expect(maxInFlight).toBeGreaterThan(1);
+	});
+
+	it("reads objects spread across a window's span in one range read", async () => {
+		const store = new MemoryObjectStore();
+		let ranges = 0;
+		const counting: ObjectStore = {
+			get: (k) => store.get(k),
+			put: (k, d) => store.put(k, d),
+			delete: (k) => store.delete(k),
+			head: (k) => store.head(k),
+			list: (p, o) => store.list(p, o),
+			getRange: (k, s, e) => {
+				ranges++;
+				return store.getRange(k, s, e);
+			},
+		};
+		const repo: Repo = { fs: createGitFs(counting), gitdir: "git", cache: {} };
+		// Incompressible 70 KiB blobs, all within one 1 MiB span.
+		const files = Array.from({ length: 12 }, (_, i) => {
+			const content = new Uint8Array(70 * 1024);
+			crypto.getRandomValues(content.subarray(0, 65536));
+			crypto.getRandomValues(content.subarray(65536));
+			return { path: `f${i}.bin`, content };
+		});
+		const commitOid = await commitFilesToBare(repo, {
+			branch: "main",
+			message: "spread",
+			author: authorNow("Test", "test@example.com"),
+			files,
+		});
+		const { commit } = await git.readCommit({ ...repo, oid: commitOid });
+		const { tree } = await git.readTree({ ...repo, oid: commit.tree });
+		ranges = 0;
+		const sizes = await getObjectSizes(
+			repo,
+			tree.map((entry) => entry.oid),
+		);
+		for (const entry of tree) expect(sizes.get(entry.oid)).toBe(70 * 1024);
+		expect(ranges).toBe(1);
 	});
 
 	it("throws when the pack directory listing fails, rather than answering null", async () => {
