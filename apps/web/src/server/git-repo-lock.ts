@@ -11,21 +11,30 @@ import {
 	repoStoreStub,
 } from "./git-ref-store";
 import { logError } from "./perf-log";
+import { forgetRequestRepos } from "./request-repos";
 
 // Just over the DO lease, so a waiter always outlasts a lease minted right
 // before it started waiting.
 const LOCK_ACQUIRE_TIMEOUT_MS = 65_000;
 const LOCK_POLL_BASE_MS = 20;
 
-function stubForLockKey(lockKey: string): RepoStoreStub {
-	if (lockKey.startsWith("gists/")) {
-		return gistStoreStub(lockKey.slice("gists/".length));
-	}
+function repositoryOfLockKey(lockKey: string) {
 	const slash = lockKey.indexOf("/");
 	if (slash <= 0 || slash === lockKey.length - 1) {
 		throw new Error(`Unknown repository lock key: ${lockKey}`);
 	}
-	return repoStoreStub(lockKey.slice(0, slash), lockKey.slice(slash + 1));
+	return {
+		ownerKey: lockKey.slice(0, slash),
+		repoName: lockKey.slice(slash + 1),
+	};
+}
+
+function stubForLockKey(lockKey: string): RepoStoreStub {
+	if (lockKey.startsWith("gists/")) {
+		return gistStoreStub(lockKey.slice("gists/".length));
+	}
+	const { ownerKey, repoName } = repositoryOfLockKey(lockKey);
+	return repoStoreStub(ownerKey, repoName);
 }
 
 async function acquireLock(stub: RepoStoreStub): Promise<string> {
@@ -58,6 +67,12 @@ export async function withLockKey<T>(
 ): Promise<T> {
 	const stub = stubForLockKey(lockKey);
 	const token = await acquireLock(stub);
+	// Refs and packs read before the lock may already be stale: the work under
+	// it starts from a new handle.
+	if (!lockKey.startsWith("gists/")) {
+		const { ownerKey, repoName } = repositoryOfLockKey(lockKey);
+		forgetRequestRepos(ownerKey, repoName);
+	}
 	try {
 		return await fn();
 	} finally {

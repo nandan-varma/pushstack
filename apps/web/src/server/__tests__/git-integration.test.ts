@@ -507,6 +507,39 @@ describe("mergeBranches", () => {
 		const names = entries.map((e) => e.path);
 		expect(names).toContain("feature.txt");
 	});
+
+	it("merges onto the target's tip at lock time, not one this request read earlier", async () => {
+		const { perfContext } = await import("../perf-log");
+		const { repoRefStore } = await import("../git-ref-store");
+		await createBranch(OWNER, REPO, "race-target", "main");
+		await createBranch(OWNER, REPO, "race-ahead", "main");
+		const ahead = await createCommit(OWNER, REPO, {
+			branch: "race-ahead",
+			message: "Pushed meanwhile",
+			files: [{ path: "meanwhile.txt", content: "pushed\n" }],
+			author: { name: "Test User", email: "test@example.com" },
+		});
+		const result = await perfContext("race", async () => {
+			// A precheck reads the target, taking the request's ref snapshot.
+			const before = await getBranches(OWNER, REPO);
+			const read = before.find((b) => b.name === "race-target")?.commit;
+			expect(read).toBeDefined();
+			expect(read).not.toBe(ahead);
+			// Another writer moves the target, bypassing this request's handle.
+			await repoRefStore(OWNER, REPO).setRef("refs/heads/race-target", ahead);
+			return mergeBranches(OWNER, REPO, "feature-branch", "race-target", {
+				method: "merge",
+				message: "Merge feature-branch into race-target",
+			});
+		});
+		expect(result).toMatchObject({ success: true, baseSha: ahead });
+		const names = (await getTree(OWNER, REPO, "race-target", "")).map(
+			(e) => e.path,
+		);
+		expect(names).toEqual(
+			expect.arrayContaining(["meanwhile.txt", "feature.txt"]),
+		);
+	});
 });
 
 describe("submodule browsing", () => {

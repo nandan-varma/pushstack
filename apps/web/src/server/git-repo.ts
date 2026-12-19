@@ -34,7 +34,8 @@ import {
 } from "./git-ref-store";
 import { withRepositoryLock } from "./git-repo-lock";
 import { getRepoGitStorageRoot, type RepoKind } from "./git-storage-naming";
-import { logWarn, perfStep, requestScope } from "./perf-log";
+import { logWarn, perfStep } from "./perf-log";
+import { forgetRequestRepos, requestRepo } from "./request-repos";
 
 export const httpHooks: HttpHooks = {
 	step: perfStep,
@@ -46,20 +47,11 @@ function repoCacheKey(repoName: string, kind: RepoKind) {
 	return kind === "wiki" ? `${repoName}.wiki` : repoName;
 }
 
-const requestRepos = new WeakMap<object, Map<string, Repo>>();
-const requestRepoKey = (ownerKey: string, repoName: string, kind: RepoKind) =>
-	`${kind}\0${ownerKey}/${repoName}`;
-
 /** Both of a repository's caches: its own and its wiki's, and this request's handles. */
 function invalidateRepoCaches(ownerKey: string, repoName: string): void {
 	invalidateRepoCache(ownerKey, repoName);
 	invalidateRepoCache(ownerKey, repoCacheKey(repoName, "wiki"));
-	const scope = requestScope();
-	if (!scope) return;
-	const repos = requestRepos.get(scope);
-	for (const kind of ["repo", "wiki"] as const) {
-		repos?.delete(requestRepoKey(ownerKey, repoName, kind));
-	}
+	forgetRequestRepos(ownerKey, repoName);
 }
 
 /**
@@ -70,27 +62,17 @@ function invalidateRepoCaches(ownerKey: string, repoName: string): void {
  *
  * One per request: its pack listing and ref snapshot are each fetched once,
  * however many reads the request makes, and every git call in the request
- * sees the same refs and its own writes.
+ * sees the same refs and its own writes. Taking the repository lock starts a
+ * new handle, so a write reads refs under the lock.
  */
 export function repoFor(
 	ownerKey: string,
 	repoName: string,
 	kind: RepoKind = "repo",
 ): Repo {
-	const scope = requestScope();
-	if (!scope) return createRepo(ownerKey, repoName, kind);
-	let repos = requestRepos.get(scope);
-	if (!repos) {
-		repos = new Map();
-		requestRepos.set(scope, repos);
-	}
-	const key = requestRepoKey(ownerKey, repoName, kind);
-	let repo = repos.get(key);
-	if (!repo) {
-		repo = createRepo(ownerKey, repoName, kind);
-		repos.set(key, repo);
-	}
-	return repo;
+	return requestRepo(ownerKey, repoName, kind, () =>
+		createRepo(ownerKey, repoName, kind),
+	);
 }
 
 function createRepo(ownerKey: string, repoName: string, kind: RepoKind): Repo {

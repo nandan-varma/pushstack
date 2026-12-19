@@ -21,6 +21,7 @@ import {
 	ingestPack,
 } from "../pack-ingest.js";
 import { getPackReader } from "../pack-reader.js";
+import { invalidatePackedObjects } from "../packed-objects-fs.js";
 import type { PublishLease } from "../ref-store.js";
 import { isSafeFullRefName } from "../refs.js";
 import {
@@ -779,6 +780,7 @@ async function applyReceivePackAfterInit(
 		for (const filepath of removableIncoming) {
 			await fsp.unlink(filepath).catch(() => {});
 		}
+		invalidatePackedObjects(repo);
 	};
 
 	if (stored && (limits.maxRepoBytes || limits.maxRepoObjects)) {
