@@ -38,7 +38,7 @@ export const searchRepositories = createServerFn({ method: "GET" })
 				],
 			},
 			with: { owner: publicUserFields },
-			orderBy: (table) => [desc(table.updatedAt)],
+			orderBy: (table) => [desc(table.updatedAt), desc(table.id)],
 			limit: data.limit,
 		});
 	});

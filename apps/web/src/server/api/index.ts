@@ -56,7 +56,12 @@ import {
 	updateCommitCommentHandler,
 } from "./commit-comments";
 import { compareCommits, getCommitDetail, listCommits } from "./commits";
-import { deleteContents, getContents, putContents } from "./contents";
+import {
+	deleteContents,
+	getContents,
+	getReadme,
+	putContents,
+} from "./contents";
 import {
 	checkCallerFollows,
 	checkUserFollows,
@@ -413,6 +418,7 @@ const HANDLERS = {
 	"repos/upload-release-asset": uploadReleaseAssetHandler,
 	"repos/create-release-asset-upload": createReleaseAssetUploadHandler,
 	"repos/get-content": getContents,
+	"repos/get-readme": getReadme,
 	"repos/download-tarball-archive": downloadTarball,
 	"repos/download-zipball-archive": downloadZipball,
 	"repos/create-or-update-file-contents": putContents,

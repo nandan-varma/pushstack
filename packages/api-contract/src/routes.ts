@@ -754,6 +754,11 @@ export const routes = {
 		path: "/repos/{owner}/{repo}/contents/{+path}",
 		docs: `${DOCS}/repos/contents#get-repository-content`,
 	},
+	"repos/get-readme": {
+		method: "GET",
+		path: "/repos/{owner}/{repo}/readme",
+		docs: `${DOCS}/repos/contents#get-a-repository-readme`,
+	},
 	"repos/create-or-update-file-contents": {
 		method: "PUT",
 		path: "/repos/{owner}/{repo}/contents/{+path}",

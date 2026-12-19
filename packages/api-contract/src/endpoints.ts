@@ -1189,6 +1189,11 @@ export const endpoints = defineEndpoints({
 		query: z.object({ ref: z.string().optional() }),
 		response: contents,
 	},
+	"repos/get-readme": {
+		params: repoParams,
+		query: z.object({ ref: z.string().optional() }),
+		response: contents,
+	},
 	"repos/download-tarball-archive": {
 		params: repoParams.extend({ ref: z.string().default("") }),
 		response: noContent,

@@ -253,6 +253,8 @@ export const compatibilityNotes: Record<OperationId, string> = {
 		"PushStack extension: declares `name`, `label`, `content_type` and `size` (up to 2 GiB); returns an open asset, `part_size` and a same-origin `upload_url` template with `{part_number}`. PUT slices, then POST the part list to the finish endpoint",
 	"repos/get-content":
 		"`ref` (branch, tag or sha; default branch); a file is base64 `content`, a directory an array, `{path}` empty for the root. Media types: `raw` (a file's bytes, up to 32 MiB, `application/octet-stream`), `object` (a directory as one object with `entries`); `html` is served as JSON",
+	"repos/get-readme":
+		"`ref` (default branch); the first `README` (any extension, any case) in `.github/`, the root, then `docs/`, in `get-content`'s file shape and media types; `404` when there is none",
 	"repos/download-tarball-archive":
 		"`302` to `/{owner}/{repo}/legacy.tar.gz/{refs/heads/branch|refs/tags/tag|sha}` on this origin, which streams the archive (GitHub redirects to codeload's `legacy.tar.gz`); `ref` is a branch, tag or full commit sha (default branch when omitted), `404` otherwise; entries sit under `{owner}-{repo}-{short sha}/`; submodules are empty directories; `.gitattributes` `export-ignore` and `export-subst` are not applied; up to 50,000 entries and 256 MiB, above that `413`",
 	"repos/download-zipball-archive": "as `tarball`, redirecting to `legacy.zip`",

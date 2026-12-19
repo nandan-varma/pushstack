@@ -1474,7 +1474,7 @@ export async function searchAddableProjectItems(
 					: undefined,
 			),
 		)
-		.orderBy(desc(issues.updatedAt), asc(issues.id))
+		.orderBy(desc(issues.updatedAt), desc(issues.id))
 		.limit(limit);
 }
 

@@ -687,6 +687,10 @@
 			"query": [],
 			"body": []
 		},
+		"repos/get-readme": {
+			"query": ["ref"],
+			"body": []
+		},
 		"repos/get-pull-request-review-protection": {
 			"query": [],
 			"body": []

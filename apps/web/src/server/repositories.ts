@@ -1,7 +1,7 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { and, asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, sql } from "drizzle-orm";
 import { GitInvalidRequestError } from "git-fs-s3";
 import { z } from "zod";
 import { db } from "#/db";
@@ -282,7 +282,7 @@ export const getRepositoryForks = createServerFn({ method: "GET" })
 					readableForViewer(currentUser?.id),
 				),
 			)
-			.orderBy(desc(repositories.createdAt), asc(repositories.id))
+			.orderBy(desc(repositories.createdAt), desc(repositories.id))
 			.limit(data.limit)
 			.offset(data.skip);
 		return rows.map((row) => ({ ...row.repo, owner: row.owner }));

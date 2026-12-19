@@ -196,7 +196,9 @@ function forksOrdering(
 	const starred = sql`(select count(*) from ${stars} where ${stars.repoId} = ${repositories.id})`;
 	const column =
 		sort === "newest" || sort === "oldest" ? repositories.createdAt : starred;
-	return [sort === "oldest" ? asc(column) : desc(column), asc(repositories.id)];
+	return sort === "oldest"
+		? [asc(column), asc(repositories.id)]
+		: [desc(column), desc(repositories.id)];
 }
 
 interface Order {
@@ -215,10 +217,11 @@ function ordering(order: Order): SQL[] {
 				? sql`lower(coalesce(${user.username}, ${organizations.login}) || '/' || ${repositories.name})`
 				: // No separate push timestamp yet: updated_at is the closest.
 					repositories.updatedAt;
-	return [
-		direction === "asc" ? asc(column) : desc(column),
-		asc(repositories.id),
-	];
+	// Ids grow with creation, so ties (same-millisecond timestamps) break in
+	// the sort's own direction.
+	return direction === "asc"
+		? [asc(column), asc(repositories.id)]
+		: [desc(column), desc(repositories.id)];
 }
 
 export interface Listing {
