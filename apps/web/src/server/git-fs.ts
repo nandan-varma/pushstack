@@ -166,9 +166,6 @@ const cachedStore = createCachedStore(networkStore, {
 
 export const gitFs = createGitFs(cachedStore, {
 	looseObjectHints: true,
-	// A "no loose objects" hint goes stale when another isolate writes one
-	// (a web commit or merge), so it lives as briefly as a ref read.
-	hintTtlMs: 5_000,
 	onNote: perfNote,
 	coalesceScope: requestScope,
 });
