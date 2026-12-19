@@ -5,7 +5,8 @@ declare module "pako" {
 		readonly msg: string;
 		readonly strm: { avail_in: number };
 		onData: (chunk: Uint8Array) => void;
-		push(bytes: Uint8Array, mode: false): boolean;
+		/** `false` buffers output; 2 (`Z_SYNC_FLUSH`) emits all the input yields. */
+		push(bytes: Uint8Array, mode: false | 2): boolean;
 	}
 
 	const pako: { Inflate: typeof Inflate };

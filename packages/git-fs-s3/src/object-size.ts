@@ -16,7 +16,7 @@
  * - **as a delta** — the entry header records the size of the *delta stream*,
  *   and the reconstructed size is the second varint inside the delta data, which
  *   is itself deflated. Only a bounded prefix of that stream is needed, so
- *   {@link inflatePrefix} recovers it without inflating the object.
+ *   {@link inflateHead} recovers it without inflating the object.
  *
  * Either way the answer is exact, which matters because it decides whether a
  * caller may load the object at all. The cost is one `.idx` read (served from
@@ -28,7 +28,8 @@
  * a delta prefix too short to yield its header. A caller must then read the
  * object rather than treating `null` as "too large"; see the call sites.
  */
-import { inflatePrefix, toHex } from "./edge-utils.js";
+import pako from "pako";
+import { concat, toHex } from "./edge-utils.js";
 import { rawFs } from "./http/types.js";
 import type { Repo } from "./ops/types.js";
 import {
@@ -56,9 +57,6 @@ const ENTRY_PROBE_BYTES = 64;
  * generous by orders of magnitude while staying a bounded read.
  */
 const DELTA_PROBE_BYTES = 4 * 1024;
-
-/** The most a delta header can occupy once inflated: two 10-byte varints. */
-const DELTA_HEADER_MAX_BYTES = 20;
 
 /**
  * Bytes from the store. `ArrayBuffer.isView`, not `instanceof Uint8Array`: a
@@ -99,6 +97,26 @@ async function locatePackedObject(
 	return null;
 }
 
+/** Compressed bytes of a loose object read for its `<type> <size>` header. */
+const LOOSE_HEAD_PROBE_BYTES = 1024;
+
+/**
+ * The leading bytes a zlib stream's opening `compressed` bytes inflate to, or
+ * null when they yield none. Not `DecompressionStream`: on Workers a truncated
+ * input errors the stream before any output reaches the reader, so every probe
+ * came back empty there. pako's sync flush hands over whatever the prefix
+ * yields, and ignores bytes after the stream's end.
+ */
+function inflateHead(compressed: Uint8Array): Uint8Array | null {
+	const inflator = new pako.Inflate({ windowBits: 15, chunkSize: 16 * 1024 });
+	const chunks: Uint8Array[] = [];
+	inflator.onData = (chunk) => {
+		chunks.push(chunk);
+	};
+	inflator.push(compressed, 2);
+	return chunks.length === 0 ? null : concat(...chunks);
+}
+
 function rangeReader(repo: Repo) {
 	const promises = rawFs(repo) as {
 		getRange?: (
@@ -130,10 +148,7 @@ async function deltaResultSize(
 	);
 	if (!compressed || compressed.byteLength === 0) return null;
 
-	const inflated = await inflatePrefix(
-		new Uint8Array(compressed),
-		DELTA_HEADER_MAX_BYTES,
-	);
+	const inflated = inflateHead(compressed);
 	if (!inflated) return null;
 
 	const header = readDeltaHeader(inflated, 0);
@@ -342,10 +357,7 @@ async function sizeFromWindow(
 		dataStart - windowStart + DELTA_PROBE_BYTES,
 	);
 	if (local.byteLength > 0) {
-		const inflated = await inflatePrefix(
-			new Uint8Array(local),
-			DELTA_HEADER_MAX_BYTES,
-		);
+		const inflated = inflateHead(local);
 		if (inflated) {
 			const delta = readDeltaHeader(inflated, 0);
 			if (delta.length <= inflated.byteLength) return delta.resultSize;
@@ -409,7 +421,7 @@ export async function getObjectTypes(
 				throw error;
 			});
 		if (!isBytes(raw)) return null;
-		const head = await inflatePrefix(new Uint8Array(raw), 32);
+		const head = inflateHead(raw.subarray(0, LOOSE_HEAD_PROBE_BYTES));
 		if (!head) return null;
 		const name = new TextDecoder().decode(head).split(" ")[0];
 		return (

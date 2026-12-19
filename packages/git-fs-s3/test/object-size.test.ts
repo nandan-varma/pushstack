@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import git from "isomorphic-git";
 import { describe, expect, it } from "vitest";
 import {
@@ -75,7 +76,63 @@ async function indexedObjects(
 	}));
 }
 
+/**
+ * Workers' DecompressionStream: a truncated input, or bytes after the
+ * stream's end, error the stream before any output reaches the reader
+ * (Node's hands the output over first). A probe is both: a fixed-size read
+ * that cuts a large entry short or runs into the next one.
+ */
+class WorkersDecompressionStream extends TransformStream<
+	Uint8Array,
+	Uint8Array
+> {
+	constructor() {
+		const input: Uint8Array[] = [];
+		super({
+			transform(chunk) {
+				input.push(chunk);
+			},
+			flush(controller) {
+				const whole = Buffer.concat(input);
+				try {
+					const { buffer, engine } = inflateSync(whole, {
+						info: true,
+					}) as unknown as { buffer: Buffer; engine: { bytesWritten: number } };
+					if (engine.bytesWritten !== whole.length) {
+						throw new TypeError("Trailing bytes after end of compressed data");
+					}
+					controller.enqueue(new Uint8Array(buffer));
+				} catch (error) {
+					controller.error(error);
+				}
+			},
+		});
+	}
+}
+
 describe("getObjectSize", () => {
+	it("reads delta sizes where a cut or overrun zlib stream yields no output", async () => {
+		const { repo, store } = await loadFixture();
+		const objects = await indexedObjects(store);
+		const deltas = objects.filter(({ type }) => type === OBJ_OFS_DELTA);
+		expect(deltas.length).toBeGreaterThan(0);
+		const native = globalThis.DecompressionStream;
+		globalThis.DecompressionStream =
+			WorkersDecompressionStream as unknown as typeof DecompressionStream;
+		try {
+			const sizes = await getObjectSizes(
+				repo,
+				deltas.map(({ oid }) => oid),
+			);
+			for (const { oid } of deltas) {
+				expect(sizes.get(oid), oid).not.toBeNull();
+			}
+			expect(await getObjectSize(repo, deltas[0]?.oid ?? "")).not.toBeNull();
+		} finally {
+			globalThis.DecompressionStream = native;
+		}
+	});
+
 	it("matches the real content length of every packed object, deltas included", async () => {
 		const { repo, store } = await loadFixture();
 		const objects = await indexedObjects(store);
