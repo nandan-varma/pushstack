@@ -1,6 +1,5 @@
 # The repository's YAML conventions, read by yamllint (and by editors and
-# agents that lint on write). CI does not run yamllint: actionlint, which does
-# run there, is the meaningful check for workflows, and scripts/workspace.test.mjs
+# agents that lint on write). CI does not run yamllint; scripts/workspace.test.mjs
 # guards the policies that matter (SHA-pinned actions, Node pin, permissions).
 extends: default
 

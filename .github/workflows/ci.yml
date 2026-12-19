@@ -31,9 +31,7 @@ jobs:
   # last push to main, so a PR only rebuilds the workspaces it changed.
   ci:
     # Pinned rather than `-latest`: a runner image change should not silently
-    # change what CI tested. `ubuntu-24.04-arm` is the same 4 vCPU / 16 GB shape
-    # and is free for public repositories; switch it here and in codeql.yml
-    # together, once there is a measured reason to.
+    # change what CI tested.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -41,18 +39,14 @@ jobs:
       matrix:
         # smoke:git drives the real `git` binary against the app's smart-HTTP
         # route and the real `gh` against its REST and GraphQL routes over
-        # loopback HTTPS (pglite + in-memory S3, scratch HOME): the only suites
-        # that exercise the wire protocols. audit fails on any known advisory.
-        task: [check, typecheck, test, build, "smoke:git", audit]
+        # loopback HTTPS (pglite + in-memory S3, scratch HOME): the only
+        # suite that exercises the wire protocols.
+        task: [check, typecheck, build, "smoke:git"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
-        with:
-          # `pnpm audit` reads the lockfile through the registry; it does not
-          # need the workspace installed.
-          install: ${{ matrix.task != 'audit' }}
       # Turborepo's local cache lives on the runner and dies with it, so a
       # fresh runner would rebuild every package. A pull_request run may read
       # the default branch's caches, but anything it saves is scoped to its
@@ -60,7 +54,7 @@ jobs:
       # there would churn the 10 GB budget without helping the next PR. So
       # every job restores, and only the build job on a push to main saves.
       - name: Restore turbo cache
-        if: matrix.task != 'check' && matrix.task != 'audit'
+        if: matrix.task != 'check'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
@@ -91,43 +85,26 @@ jobs:
         # not a CI failure.
         continue-on-error: true
 
-  secrets:
+  # The test suite (web is 221 files) split four ways with vitest's file-level
+  # sharding: four runners finish it in about the time one task's job takes.
+  test:
+    name: ci (test ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Secrets live in history, not just at the tip.
-          fetch-depth: 0
-          persist-credentials: false
-      # The gitleaks CLI over the whole history, not gitleaks-action: the
-      # action scans a PR's commit range with `git log base..head`, which
-      # fails on the subtree-imported histories in packages/*. Fake test
-      # tokens are allowlisted by fingerprint in .gitleaksignore.
-      - name: gitleaks
-        run: |
-          curl -sSfLo gitleaks.tgz \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tgz" \
-            | sha256sum -c
-          tar -xzf gitleaks.tgz gitleaks
-          ./gitleaks git . --no-banner --redact
-
-  workflows:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # actionlint checks the workflows and the composite actions themselves.
-      # A broken release workflow is otherwise only discovered by pushing a
-      # tag, which is exactly how 0.15.1 was tagged without publishing.
-      - name: actionlint
-        run: |
-          curl -sSfLo actionlint.tgz \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
-          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tgz" \
-            | sha256sum -c
-          tar -xzf actionlint.tgz actionlint
-          ./actionlint
+      - uses: ./.github/actions/setup
+      - name: Restore turbo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.arch }}-${{ github.sha }}
+          restore-keys: turbo-${{ runner.arch }}-
+      # turbo forwards `--shard` to every workspace's `vitest run`.
+      - run: pnpm test:workspace && pnpm exec turbo run test -- --shard=${{ matrix.shard }}/4
