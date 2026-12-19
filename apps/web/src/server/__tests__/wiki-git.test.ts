@@ -216,7 +216,9 @@ describe("wiki clone and push", () => {
 			head,
 		);
 		expect((await pushRequest("alice", "pub", carol, body)).status).toBe(200);
-		expect(await git.resolveRef({ ...wiki, ref: "refs/heads/master" })).toBe(
+		// A handle reads refs from one snapshot; the push is seen by a new one.
+		const pushed = repoFor("alice", "pub", "wiki");
+		expect(await git.resolveRef({ ...pushed, ref: "refs/heads/master" })).toBe(
 			commitOid,
 		);
 

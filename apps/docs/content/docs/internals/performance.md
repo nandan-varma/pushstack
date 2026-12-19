@@ -18,9 +18,13 @@ description: "Caching tiers, parallelism and the perf-log convention."
    not a correctness one, so a revoked collaborator takes seconds to apply.
 3. **Git caches** — `git-cache.ts` gives parsed results a 4 MiB default budget;
    `git-fs.ts` gives object bytes a separate 16 MiB budget. Pack range reads
-   bypass the object byte cache.
-4. **Mutable gitdir paths** — reads of refs and HEAD go to RepoStore. The R2
-   store cache does not retain object listings.
+   bypass it: git-fs-s3's `PackReader` shares parsed indexes, pack blocks and
+   resolved objects isolate-wide.
+4. **Mutable gitdir paths** — `repoFor` returns one handle per request. It
+   lists the packs once and reads refs and HEAD from one RepoStore snapshot
+   (`snapshotRefStore`), which its own ref writes refresh, so the request
+   makes one RepoStore read however many refs isomorphic-git reads. Nothing
+   mutable outlives the request.
 5. **Negative answers and loose objects** — absent files, cached misses and one
    bounded LIST telling whether the repo has any loose objects at all; see
    [git-storage.md](/docs/internals/git-storage).

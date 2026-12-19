@@ -48,11 +48,22 @@ describe("git-repo", () => {
 	});
 
 	describe("repoFor", () => {
-		it("returns gitFs wrapped with the repo RefStore, the registered gitdir, and a shared per-repo cache", () => {
+		it("returns gitFs wrapped with the repo RefStore, the registered gitdir, and a shared per-repo cache", async () => {
 			const options = GitManager.repoFor("alice", "blog");
 			// The packed-objects adapter wraps the filesystem; the raw one is gitFs's.
 			expect(options.raw).toBe(mockGitFs.promises);
-			expect(options.refStore).toBe(mockRepoRefStore);
+			// Refs are read from one snapshot of the repo's RefStore.
+			mockRepoRefStore.snapshot.mockResolvedValue({
+				initialized: true,
+				generation: 1,
+				head: { ref: "refs/heads/main", oid: "a".repeat(40) },
+				refs: { "refs/heads/main": "a".repeat(40) },
+			});
+			expect(await options.refStore?.getRef("refs/heads/main")).toBe(
+				"a".repeat(40),
+			);
+			expect(await options.refStore?.getRef("refs/heads/gone")).toBeNull();
+			expect(mockRepoRefStore.snapshot).toHaveBeenCalledTimes(1);
 			expect(options.gitdir).toBe("repos/alice/blog/git");
 			expect(mockRegisterRepoGitdir).toHaveBeenCalledWith(
 				"alice",

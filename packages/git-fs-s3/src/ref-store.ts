@@ -81,6 +81,55 @@ export interface RefStore {
 	deleteAll?(): Promise<void>;
 }
 
+/**
+ * `refStore` read from one snapshot, fetched on first use: every ref read is
+ * then local, however many isomorphic-git makes (it reads refs one file at a
+ * time, so listing branches is a read per branch). Its own ref writes drop the
+ * snapshot so it reads them back, and taking a publish lease does too, so a
+ * push compares against refs read under the fence. Writes made elsewhere show
+ * up only in a new wrapper: make one per unit of work, such as a request.
+ */
+export function snapshotRefStore(refStore: RefStore): RefStore {
+	const { deleteAll } = refStore;
+	let current: Promise<RefSnapshot> | null = null;
+	const snapshot = (): Promise<RefSnapshot> => {
+		if (!current) {
+			const pending = refStore.snapshot();
+			current = pending;
+			pending.catch(() => {
+				if (current === pending) current = null;
+			});
+		}
+		return current;
+	};
+	const writing = async <T>(write: () => Promise<T>): Promise<T> => {
+		current = null;
+		try {
+			return await write();
+		} finally {
+			current = null;
+		}
+	};
+	return {
+		snapshot,
+		getRef: async (name) => (await snapshot()).refs[name] ?? null,
+		listRefs: async (prefix) =>
+			Object.entries((await snapshot()).refs)
+				.filter(([name]) => name.startsWith(prefix))
+				.map(([name, oid]) => ({ name, oid })),
+		init: (defaultBranch) => writing(() => refStore.init(defaultBranch)),
+		setRef: (name, oid) => writing(() => refStore.setRef(name, oid)),
+		deleteRef: (name) => writing(() => refStore.deleteRef(name)),
+		setHead: (head) => writing(() => refStore.setHead(head)),
+		beginPublish: () => writing(() => refStore.beginPublish()),
+		commitPublish: (input) => writing(() => refStore.commitPublish(input)),
+		abortPublish: (token) => refStore.abortPublish(token),
+		recordPack: refStore.recordPack?.bind(refStore),
+		deletePack: refStore.deletePack?.bind(refStore),
+		deleteAll: deleteAll && (() => writing(() => deleteAll.call(refStore))),
+	};
+}
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 

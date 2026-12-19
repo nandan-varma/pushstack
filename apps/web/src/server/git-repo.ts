@@ -4,7 +4,11 @@
  * object storage behind `gitFs`; nothing touches local disk.
  */
 import { getRepoCache, invalidateRepoCache } from "git-edge";
-import { createPackedObjectsRepo, createRefGitFs } from "git-fs-s3";
+import {
+	createPackedObjectsRepo,
+	createRefGitFs,
+	snapshotRefStore,
+} from "git-fs-s3";
 import {
 	type HttpHooks,
 	REPACK_PACK_COUNT_THRESHOLD,
@@ -30,7 +34,7 @@ import {
 } from "./git-ref-store";
 import { withRepositoryLock } from "./git-repo-lock";
 import { getRepoGitStorageRoot, type RepoKind } from "./git-storage-naming";
-import { logWarn, perfStep } from "./perf-log";
+import { logWarn, perfStep, requestScope } from "./perf-log";
 
 export const httpHooks: HttpHooks = {
 	step: perfStep,
@@ -42,10 +46,20 @@ function repoCacheKey(repoName: string, kind: RepoKind) {
 	return kind === "wiki" ? `${repoName}.wiki` : repoName;
 }
 
-/** Both of a repository's caches: its own and its wiki's. */
+const requestRepos = new WeakMap<object, Map<string, Repo>>();
+const requestRepoKey = (ownerKey: string, repoName: string, kind: RepoKind) =>
+	`${kind}\0${ownerKey}/${repoName}`;
+
+/** Both of a repository's caches: its own and its wiki's, and this request's handles. */
 function invalidateRepoCaches(ownerKey: string, repoName: string): void {
 	invalidateRepoCache(ownerKey, repoName);
 	invalidateRepoCache(ownerKey, repoCacheKey(repoName, "wiki"));
+	const scope = requestScope();
+	if (!scope) return;
+	const repos = requestRepos.get(scope);
+	for (const kind of ["repo", "wiki"] as const) {
+		repos?.delete(requestRepoKey(ownerKey, repoName, kind));
+	}
 }
 
 /**
@@ -53,14 +67,35 @@ function invalidateRepoCaches(ownerKey: string, repoName: string): void {
  * gitdir, and the per-repo cache (parsed pack indexes: without it every object
  * read re-parses every `.idx`). Packed objects are read by range, never by
  * loading a pack. Only call once the repository's row is known to exist.
+ *
+ * One per request: its pack listing and ref snapshot are each fetched once,
+ * however many reads the request makes, and every git call in the request
+ * sees the same refs and its own writes.
  */
 export function repoFor(
 	ownerKey: string,
 	repoName: string,
 	kind: RepoKind = "repo",
 ): Repo {
+	const scope = requestScope();
+	if (!scope) return createRepo(ownerKey, repoName, kind);
+	let repos = requestRepos.get(scope);
+	if (!repos) {
+		repos = new Map();
+		requestRepos.set(scope, repos);
+	}
+	const key = requestRepoKey(ownerKey, repoName, kind);
+	let repo = repos.get(key);
+	if (!repo) {
+		repo = createRepo(ownerKey, repoName, kind);
+		repos.set(key, repo);
+	}
+	return repo;
+}
+
+function createRepo(ownerKey: string, repoName: string, kind: RepoKind): Repo {
 	const gitdir = registerRepoGitdir(ownerKey, repoName, kind);
-	const refStore = repoRefStore(ownerKey, repoName, kind);
+	const refStore = snapshotRefStore(repoRefStore(ownerKey, repoName, kind));
 	return createPackedObjectsRepo({
 		fs: createRefGitFs(gitFs, gitdir, refStore),
 		gitdir,
