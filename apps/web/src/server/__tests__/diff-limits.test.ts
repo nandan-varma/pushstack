@@ -68,6 +68,7 @@ it("returns explicit 406 on REST commit, compare and PR Files paths", async () =
 		expect(response.body.message).toContain("3000 files");
 	}
 });
+// Six full diffs of a wide commit: seconds on a loaded CI runner.
 it("returns 406 on all web diff/patch paths", async () => {
 	for (const format of ["diff", "patch"] as const) {
 		const responses = [
@@ -80,7 +81,7 @@ it("returns 406 on all web diff/patch paths", async () => {
 			expect(await response.text()).toContain("Clone the repository");
 		}
 	}
-});
+}, 15_000);
 it("caps aggregate comparison patches across commits", async () => {
 	const url = `${BASE}/repos/alice/proj/compare/main...small`;
 	const request = () =>

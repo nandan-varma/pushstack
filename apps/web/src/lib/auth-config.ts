@@ -1,5 +1,6 @@
+import { passkey } from "@better-auth/passkey";
 import { APIError, type BetterAuthOptions, betterAuth } from "better-auth";
-import { username } from "better-auth/plugins";
+import { twoFactor, username } from "better-auth/plugins";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import {
 	AUTH_RATE_LIMIT_MAX,
@@ -38,6 +39,7 @@ export function createAuth({
 	rateLimitStorage,
 	secret,
 	baseURL,
+	github,
 }: {
 	database?: BetterAuthOptions["database"];
 	sendEmail: typeof import("./email").sendEmail;
@@ -47,6 +49,8 @@ export function createAuth({
 	rateLimitStorage: typeof import("#/server/rate-limit").rateLimitStorage;
 	secret: string;
 	baseURL: string;
+	/** GitHub OAuth app credentials; null where sign-in with GitHub is not configured. */
+	github: { clientId: string; clientSecret: string } | null;
 }) {
 	return betterAuth({
 		database,
@@ -87,6 +91,23 @@ export function createAuth({
 				});
 			},
 		},
+		socialProviders: github
+			? {
+					github: {
+						clientId: github.clientId,
+						clientSecret: github.clientSecret,
+						// Migrators keep their GitHub login, normalized the way the
+						// username plugin stores it.
+						mapProfileToUser: (profile) => ({
+							username: profile.login.toLowerCase(),
+							displayUsername: profile.login,
+						}),
+					},
+				}
+			: undefined,
+		account: {
+			accountLinking: { enabled: true, trustedProviders: ["github"] },
+		},
 		emailVerification: {
 			sendOnSignUp: true,
 			sendVerificationEmail: async ({ user, url }) => {
@@ -104,6 +125,16 @@ export function createAuth({
 						if (typeof data.username !== "string" || !data.username) {
 							throw new APIError("BAD_REQUEST", {
 								message: "A username is required",
+							});
+						}
+						// The username plugin validates only its own sign-up endpoint;
+						// a GitHub sign-up arrives here with the mapped login.
+						if (
+							!STORAGE_NAME_RE.test(data.username) ||
+							isReservedName(data.username)
+						) {
+							throw new APIError("BAD_REQUEST", {
+								message: "Username is invalid",
 							});
 						}
 						// GitHub's 422 for a name that is already taken, including a
@@ -175,6 +206,9 @@ export function createAuth({
 		},
 		plugins: [
 			tanstackStartCookies(),
+			// GitHub-only accounts have no password; one is still required where set.
+			twoFactor({ issuer: "PushStack", allowPasswordless: true }),
+			passkey({ rpName: "PushStack" }),
 			username({
 				minUsernameLength: 3,
 				maxUsernameLength: MAX_USERNAME_LENGTH,

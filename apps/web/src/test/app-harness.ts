@@ -56,9 +56,10 @@ export async function createUsers<N extends string>(
 		email: `${name}@example.com`,
 	}));
 	const now = new Date();
-	// Nine bound parameters per user; D1 allows 100 per statement.
-	for (let offset = 0; offset < users.length; offset += 11) {
-		const chunk = users.slice(offset, offset + 11);
+	// Ten bound parameters per user row (defaults included); D1 allows 100.
+	const perStatement = Math.floor(100 / 10);
+	for (let offset = 0; offset < users.length; offset += perStatement) {
+		const chunk = users.slice(offset, offset + perStatement);
 		await db.batch([
 			db.insert(user).values(
 				chunk.map((u) => ({

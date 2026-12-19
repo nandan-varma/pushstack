@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import {
+	createTestToken,
 	deleteTestUser,
 	gotoAndWaitForHydration,
 	verifyUserEmail,
@@ -37,6 +38,7 @@ const testUser = {
 const repoName = `git-cli-test-repo-${timestamp}`;
 
 let homeDir: string;
+let token: string;
 let workDir: string;
 
 function remoteUrl(credentials?: { username: string; password: string }) {
@@ -116,6 +118,7 @@ test.describe
 				timeout: 15000,
 			});
 			await verifyUserEmail(testUser.email);
+			token = await createTestToken(testUser.email);
 		});
 
 		test("logs in and creates a public repository via the UI", async () => {
@@ -145,7 +148,7 @@ test.describe
 					"clone",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 					cloneDir,
 				],
@@ -170,7 +173,7 @@ test.describe
 					"push",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 					"main",
 				],
@@ -185,7 +188,7 @@ test.describe
 					"clone",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 					cloneDir,
 				],
@@ -209,7 +212,7 @@ test.describe
 					"push",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 					"feature",
 				],
@@ -222,7 +225,7 @@ test.describe
 					"fetch",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 					"feature",
 				],
@@ -234,7 +237,7 @@ test.describe
 					"--heads",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 				],
 				cloneDir2,
@@ -250,7 +253,7 @@ test.describe
 					"push",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 					"--delete",
 					"feature",
@@ -264,7 +267,7 @@ test.describe
 					"--heads",
 					remoteUrl({
 						username: testUser.username,
-						password: testUser.password,
+						password: token,
 					}),
 				],
 				cloneDir,

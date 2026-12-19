@@ -22,7 +22,7 @@ test.describe("Authentication Flow E2E", () => {
 		}) => {
 			await page.goto("/dashboard");
 
-			await expect(page).toHaveURL(/\/auth\/login/);
+			await expect(page).toHaveURL(/\/login/);
 			await expect(page.locator("h1")).toContainText("Welcome back");
 		});
 
@@ -30,7 +30,7 @@ test.describe("Authentication Flow E2E", () => {
 			page,
 		}) => {
 			await page.goto("/repositories");
-			await expect(page).toHaveURL(/\/auth\/login/);
+			await expect(page).toHaveURL(/\/login/);
 		});
 	});
 
@@ -67,7 +67,7 @@ test.describe("Authentication Flow E2E", () => {
 
 			await page.click('button[type="submit"]');
 
-			await expect(page).toHaveURL(/\/auth\/login/, { timeout: 5000 });
+			await expect(page).toHaveURL(/\/login/, { timeout: 5000 });
 		});
 	});
 
@@ -138,7 +138,7 @@ test.describe("Authentication Flow E2E", () => {
 				await expect(page.locator('a:has-text("Sign in")')).toBeVisible();
 
 				await page.goto("/dashboard");
-				await expect(page).toHaveURL(/\/auth\/login/);
+				await expect(page).toHaveURL(/\/login/);
 			});
 		});
 

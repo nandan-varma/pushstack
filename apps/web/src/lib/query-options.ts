@@ -7,6 +7,7 @@ import { MAX_LIST_SKIP, THREAD_PAGE_SIZE } from "#/lib/limits";
 import { getSession } from "@/lib/auth-session";
 import { perfTime } from "@/lib/perf-log";
 import { getAssignableUsers, getAssignedThreads } from "@/server/assignees";
+import { getAuthProviders } from "@/server/auth-providers";
 import { getBranchProtectionRules } from "@/server/branch-protection-settings";
 import { getComments } from "@/server/comments";
 import { getCommitChecks, getCommitRollups } from "@/server/commit-checks";
@@ -92,6 +93,9 @@ import {
 export const queryKeys = {
 	assignedThreads: ["threads", "assigned", "self"] as const,
 	authSession: ["auth", "session"] as const,
+	authProviders: ["auth", "providers"] as const,
+	passkeys: ["auth", "passkeys"] as const,
+	authAccounts: ["auth", "accounts"] as const,
 	accessTokens: ["auth", "access-tokens"] as const,
 	oauthApps: ["auth", "oauth-apps"] as const,
 	authorizedApps: ["auth", "authorized-apps"] as const,
@@ -317,6 +321,39 @@ export function authSessionQueryOptions() {
 		queryFn: () => getSession(),
 		staleTime: SESSION_STALE_TIME,
 		gcTime: 30 * 60_000,
+	});
+}
+
+export function authProvidersQueryOptions() {
+	return queryOptions({
+		queryKey: queryKeys.authProviders,
+		queryFn: () => getAuthProviders(),
+		staleTime: Number.POSITIVE_INFINITY,
+	});
+}
+
+/** The sign-in methods linked to the account (`credential` is a password). */
+export function authAccountsQueryOptions() {
+	return queryOptions({
+		queryKey: queryKeys.authAccounts,
+		queryFn: async () => {
+			const { authClient } = await import("@/lib/auth-client");
+			const { data, error } = await authClient.listAccounts();
+			if (error) throw new Error(error.message || "Could not load accounts");
+			return data;
+		},
+	});
+}
+
+export function passkeysQueryOptions() {
+	return queryOptions({
+		queryKey: queryKeys.passkeys,
+		queryFn: async () => {
+			const { authClient } = await import("@/lib/auth-client");
+			const { data, error } = await authClient.passkey.listUserPasskeys();
+			if (error) throw new Error(error.message || "Could not load passkeys");
+			return data;
+		},
 	});
 }
 

@@ -13,6 +13,10 @@ The `username` plugin supplies the username that appears in repository URLs and 
 
 **`BETTER_AUTH_SECRET` must never reach the browser bundle.** `auth.ts` throws at import time if it is unset, so a client-bundled import crashes the app in the browser instead of the server. That is why `auth-session.ts`'s `getSession` uses a **dynamic** `import("@/lib/auth")` inside the handler: TanStack Start's client RPC stub keeps a server function's top-level imports, so a static one would still evaluate `auth.ts` in the browser. Follow the same pattern in any `createServerFn` that needs the real `auth` instance.
 
+**Sign in with GitHub** is on when `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are set (both are required Worker secrets in production; the OAuth app's callback is `{BETTER_AUTH_URL}/api/auth/callback/github`). A new account takes the GitHub login as its username, so a migrator keeps their name; the user-create hook validates it like any other username, because the `username` plugin only checks its own sign-up endpoint. A GitHub account whose verified email matches an existing user links to it.
+
+**Two-factor** is Better Auth's `twoFactor` (TOTP with recovery codes) and `passkey` plugins. A password sign-in with 2FA on answers `twoFactorRedirect` and the login page asks for the code; a passkey sign-in is already two factors. Accounts without a password (GitHub-only) manage 2FA without one (`allowPasswordless`). Personal access tokens and git over HTTPS are unaffected, as on GitHub.
+
 `getSession()` also single-flights calls for the same request cookie, because one page load fires several server functions that each ask who is logged in. `server/session.ts` wraps it as `getCurrentUserOptional()` (session user or `null`, for handlers with a meaningful anonymous behavior) and `getCurrentUser()` (throws `"Unauthorized"`, for handlers that need a user).
 
 ## Git over HTTPS
