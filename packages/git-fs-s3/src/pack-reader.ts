@@ -335,6 +335,8 @@ export class PackReader {
 	private readonly read: RangeRead;
 	private readonly maxObjectBytes: number;
 	private listing: Promise<PackInfo[]> | null = null;
+	/** Whether a listing was taken from the ref snapshot already. */
+	private usedSnapshotPacks = false;
 	/** This reader's in-flight block reads, so its concurrent reads share one. */
 	private readonly pending = new Map<string, Promise<Uint8Array>>();
 
@@ -387,14 +389,46 @@ export class PackReader {
 		this.listing = null;
 	}
 
-	private async list(directory?: readonly string[]): Promise<PackInfo[]> {
-		const fsp = rawFs(this.repo);
-		const entries =
-			directory ??
-			(await fsp.readdir(this.packDir).catch((error: unknown) => {
+	/**
+	 * The pack directory's entries. With a pack manifest, the first listing is
+	 * the one read with the refs and later ones ask the manifest again, so no
+	 * read lists the object store; without one, the directory is listed.
+	 */
+	private async packEntries(): Promise<readonly string[]> {
+		const refStore = this.repo.refStore;
+		if (refStore?.packKeys) {
+			let keys: string[] | undefined;
+			if (!this.usedSnapshotPacks) {
+				this.usedSnapshotPacks = true;
+				keys = (await refStore.snapshot()).packs;
+			}
+			return this.manifestEntries(keys ?? (await refStore.packKeys()));
+		}
+		return rawFs(this.repo)
+			.readdir(this.packDir)
+			.catch((error: unknown) => {
 				if ((error as { code?: string } | null)?.code === "ENOENT") return [];
 				throw error;
-			}));
+			});
+	}
+
+	private manifestEntries(keys: readonly string[]): string[] {
+		const prefix = `${this.packDir}/`;
+		return keys.flatMap((key) => {
+			const name = key.startsWith(prefix) ? key.slice(prefix.length) : null;
+			const base = name?.endsWith(".pack") ? name.slice(0, -5) : null;
+			if (!base || base.includes("/")) {
+				throw new CorruptPackError(
+					`pack manifest names ${key}, outside ${prefix}`,
+				);
+			}
+			return [packFileName(base, "pack"), packFileName(base, "idx")];
+		});
+	}
+
+	private async list(directory?: readonly string[]): Promise<PackInfo[]> {
+		const fsp = rawFs(this.repo);
+		const entries = directory ?? (await this.packEntries());
 		const files = parsePackDirectory(entries);
 		const packBases = new Set(
 			files.filter((file) => file.kind === "pack").map((file) => file.base),

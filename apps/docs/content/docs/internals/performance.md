@@ -21,10 +21,10 @@ description: "Caching tiers, parallelism and the perf-log convention."
    bypass it: git-fs-s3's `PackReader` shares parsed indexes, pack blocks and
    resolved objects isolate-wide.
 4. **Mutable gitdir paths** — `repoFor` returns one handle per request. It
-   lists the packs once and reads refs and HEAD from one RepoStore snapshot
+   reads refs, HEAD and the pack list from one RepoStore snapshot
    (`snapshotRefStore`), which its own ref writes refresh, so the request
-   makes one RepoStore read however many refs isomorphic-git reads. Nothing
-   mutable outlives the request.
+   makes one RepoStore read however many refs isomorphic-git reads, and no R2
+   LIST. Nothing mutable outlives the request.
 5. **Negative answers and loose objects** — absent files, cached misses and one
    bounded LIST telling whether the repo has any loose objects at all; see
    [git-storage.md](/docs/internals/git-storage).
@@ -45,7 +45,7 @@ description: "Caching tiers, parallelism and the perf-log convention."
 A response body is pulled by the runtime after the handler returns, outside
 the AsyncLocalStorage scope that `repoFor` keys its per-request handle by. A
 stream that reads git (archives) must capture its repository handle before
-returning, or every read builds a fresh handle and lists the packs again.
+returning, or every read builds a fresh handle and reads a new snapshot.
 
 ## Unblock the route, then parallelise
 

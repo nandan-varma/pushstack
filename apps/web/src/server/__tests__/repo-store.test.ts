@@ -142,6 +142,35 @@ describe("RepoStoreCore publish fence and CAS", () => {
 		expect(next.token).not.toBe(lease.token);
 	});
 
+	it("lists every recorded pack with the refs, a push's own pending pack included", async () => {
+		const { core } = await makeCore();
+		await core.init("repo", "main");
+		const committed = "repos/alice/blog/git/objects/pack/pack-a.pack";
+		const pending = "repos/alice/blog/git/objects/pack/pack-b.pack";
+		await core.recordPack("repo", { sha: A, key: committed, size: 1 });
+		const lease = await core.beginPublish("repo");
+		await core.recordPack("repo", { sha: B, key: pending, size: 1 });
+		expect((await core.snapshot("repo")).packs).toEqual([committed, pending]);
+		expect(await core.packKeys("repo")).toEqual([committed, pending]);
+
+		await core.abortPublish("repo", lease.token);
+		expect(await core.packKeys("repo")).toEqual([committed]);
+		await core.deletePack("repo", committed);
+		expect((await core.snapshot("repo")).packs).toEqual([]);
+	});
+
+	it("drops a recorded empty pack when it starts", async () => {
+		const { core, storage } = await makeCore();
+		await core.init("repo", "main");
+		const empty = "029d08823bd8a8eab510ad6ac75c823cfd3ed31e";
+		await core.recordPack("repo", {
+			sha: empty,
+			key: `repos/alice/blog/git/objects/pack/pack-${empty}.pack`,
+		});
+		const restarted = new RepoStoreCore(storage);
+		expect((await restarted.snapshot("repo")).packs).toEqual([]);
+	});
+
 	it("commits ref updates, pack manifest and limits atomically", async () => {
 		const { core } = await makeCore();
 		await core.init("repo", "main");
