@@ -226,6 +226,35 @@ describe("search, activity and profiles", () => {
 		]);
 	});
 
+	it("finds issues and pull requests, narrowed with is: as on GitHub", async () => {
+		signOut();
+		const found = await search.searchIssues({
+			data: { query: "bug is:issue" },
+		});
+		const titles = found.items.map((thread) => thread.title);
+		expect(titles).toContain("Bug");
+		expect(titles).not.toContain("Fix the bug");
+		expect(found.items.every((thread) => thread.kind === "issue")).toBe(true);
+		expect(found.items.find((thread) => thread.title === "Bug")).toMatchObject({
+			owner: "maintainer",
+			name: "proj",
+			number: 1,
+		});
+
+		const pulls = await search.searchIssues({ data: { query: "bug is:pr" } });
+		expect(pulls.items.map((thread) => thread.title)).toContain("Fix the bug");
+		expect(pulls.items.every((thread) => thread.kind === "pull_request")).toBe(
+			true,
+		);
+	});
+
+	it("refuses an issue search qualifier it does not serve", async () => {
+		signOut();
+		await expect(
+			search.searchIssues({ data: { query: "bug repo:a/b repo:c/d" } }),
+		).rejects.toThrow("Only one repo: and one user: qualifier is served");
+	});
+
 	it("treats LIKE wildcards in a query literally", async () => {
 		signOut();
 		expect(await search.searchRepositories({ data: { query: "%" } })).toEqual(

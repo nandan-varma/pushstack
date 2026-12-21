@@ -82,6 +82,7 @@ import {
 } from "@/server/reviews";
 import {
 	getUserActivity,
+	searchIssues,
 	searchRepositories,
 	searchUsers,
 } from "@/server/search";
@@ -122,6 +123,8 @@ export const queryKeys = {
 	searchRepositories: (query: string) =>
 		["search", "repositories", query] as const,
 	searchUsers: (query: string) => ["search", "users", query] as const,
+	searchIssues: (kind: "issue" | "pr", query: string) =>
+		["search", "issues", kind, query] as const,
 	repoTemplates: (repoId: number) =>
 		["repos", repoId, "files", "templates"] as const,
 	repoBranches: (repoId: number) => ["repos", repoId, "branches"] as const,
@@ -466,6 +469,18 @@ export function searchUsersQueryOptions(query: string) {
 		queryFn: () =>
 			perfTime(`query searchUsers "${query}"`, () =>
 				searchUsers({ data: { query } }),
+			),
+		staleTime: SEARCH_STALE_TIME,
+	});
+}
+
+/** Issues or pull requests matching `query`, as GitHub's search tabs narrow with `is:`. */
+export function searchIssuesQueryOptions(kind: "issue" | "pr", query: string) {
+	return queryOptions({
+		queryKey: queryKeys.searchIssues(kind, query),
+		queryFn: () =>
+			perfTime(`query searchIssues ${kind} "${query}"`, () =>
+				searchIssues({ data: { query: `${query} is:${kind}` } }),
 			),
 		staleTime: SEARCH_STALE_TIME,
 	});
