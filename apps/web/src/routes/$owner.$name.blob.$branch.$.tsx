@@ -84,15 +84,15 @@ function FileBlobPage() {
 		enabled: !!repo,
 	});
 
-	// Shares its cache entry with FileCommitBanner's own fetch below (same
-	// query key), so this doesn't cost a second request — just needed here
-	// too so the permalink button can read the resolved commit sha.
+	// The same query as FileCommitBanner's (limit 1, banner depth), so the
+	// permalink button reads the resolved commit sha without a second request.
 	const { data: latestHistory } = useQuery({
 		...repositoryFileHistoryQueryOptions({
 			repoId: repo?.id ?? 0,
 			branchName: branch,
 			path: filePath,
 			limit: 1,
+			depth: "banner",
 		}),
 		enabled: !!repo,
 	});

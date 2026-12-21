@@ -26,6 +26,7 @@ import {
 	repositoryFileQueryOptions,
 	repositoryLastCommitsQueryOptions,
 	repositoryTreePageQueryOptions,
+	seedFromTreePage,
 } from "@/lib/query-options";
 import { SITE_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -75,13 +76,15 @@ export const Route = createFileRoute("/$owner/$name/tree/$branch/$")({
 				// missing one throws notFound() (a 404) before the page commits —
 				// and server-rendering the listing beats a skeleton. The README
 				// fetch chained off it stays fire-and-forget.
+				const treePage = {
+					repoId: repo.id,
+					branchName: params.branch,
+					path: params._splat || "",
+				};
 				const { files } = await queryClient.ensureQueryData(
-					repositoryTreePageQueryOptions({
-						repoId: repo.id,
-						branchName: params.branch,
-						path: params._splat || "",
-					}),
+					repositoryTreePageQueryOptions(treePage),
 				);
+				seedFromTreePage(queryClient, treePage);
 				// Git has no empty directories: a path that lists nothing is a file,
 				// and GitHub sends `tree/<ref>/<file>` (what `gh browse <file>`
 				// opens) to the file's blob page.

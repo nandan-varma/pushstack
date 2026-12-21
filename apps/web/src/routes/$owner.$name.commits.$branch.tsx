@@ -19,6 +19,7 @@ import {
 	repositoryBranchesQueryOptions,
 	repositoryByNameQueryOptions,
 	repositoryCommitsQueryOptions,
+	seedFromFirstCommitPage,
 } from "@/lib/query-options";
 
 const PAGE_SIZE = 25;
@@ -61,6 +62,11 @@ export const Route = createFileRoute("/$owner/$name/commits/$branch")({
 				skip,
 			}),
 		);
+		seedFromFirstCommitPage(queryClient, {
+			repoId: repo.id,
+			branchName: params.branch,
+			limit: PAGE_SIZE,
+		});
 	},
 	component: CommitsPage,
 	notFoundComponent: () => (
