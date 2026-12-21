@@ -5,23 +5,10 @@
  * enforcing: `script-src 'unsafe-inline'` — what this app shipped before —
  * lets an injected inline script or event handler run, so the policy has to
  * carry a per-request nonce and the nonce has to reach the header. These tests
- * hold the policy to that, and hold the theme script's hash to the constant the
- * document renders, since a drifted hash means a blocked (or unhashed) script.
+ * hold the policy to that.
  */
 import { describe, expect, it } from "vitest";
-import { THEME_INIT_SCRIPT } from "#/lib/theme";
 import { contentSecurityPolicy, generateNonce } from "../csp";
-
-async function sha256Source(source: string): Promise<string> {
-	const digest = await crypto.subtle.digest(
-		"SHA-256",
-		new TextEncoder().encode(source),
-	);
-	let binary = "";
-	for (const byte of new Uint8Array(digest))
-		binary += String.fromCharCode(byte);
-	return `'sha256-${btoa(binary)}'`;
-}
 
 function directives(policy: string): Map<string, string> {
 	return new Map(
@@ -33,31 +20,29 @@ function directives(policy: string): Map<string, string> {
 }
 
 describe("contentSecurityPolicy", () => {
-	it("allows scripts only by nonce, this build's theme script, and same-origin", async () => {
+	it("allows scripts only by nonce and same-origin", () => {
 		const nonce = "test-nonce-value";
-		const scriptSrc = directives(await contentSecurityPolicy(nonce)).get(
+		const scriptSrc = directives(contentSecurityPolicy(nonce)).get(
 			"script-src",
 		);
 
 		expect(scriptSrc).toContain("'self'");
 		expect(scriptSrc).toContain(`'nonce-${nonce}'`);
-		expect(scriptSrc).toContain(await sha256Source(THEME_INIT_SCRIPT));
+		expect(scriptSrc).not.toContain("'sha256-");
 		expect(scriptSrc).not.toContain("'unsafe-inline'");
 	});
 
 	it("falls back to 'unsafe-inline' only when there is no nonce (development)", async () => {
-		const scriptSrc = directives(await contentSecurityPolicy(null)).get(
-			"script-src",
-		);
+		const scriptSrc = directives(contentSecurityPolicy(null)).get("script-src");
 
 		expect(scriptSrc).toContain("'unsafe-inline'");
 		expect(scriptSrc).not.toContain("'nonce-");
 	});
 
 	it("keeps 'unsafe-inline' for styles, where a nonce would disable it", async () => {
-		const styleSrc = directives(
-			await contentSecurityPolicy("test-nonce-value"),
-		).get("style-src");
+		const styleSrc = directives(contentSecurityPolicy("test-nonce-value")).get(
+			"style-src",
+		);
 
 		// Shiki's highlighted output styles inline attributes, which a nonce
 		// cannot cover; adding one here would make browsers ignore
@@ -67,7 +52,7 @@ describe("contentSecurityPolicy", () => {
 	});
 
 	it("blocks framing, plugins, and cross-origin form posts", async () => {
-		const policy = directives(await contentSecurityPolicy("n"));
+		const policy = directives(contentSecurityPolicy("n"));
 
 		expect(policy.get("frame-ancestors")).toBe("'none'");
 		expect(policy.get("object-src")).toBe("'none'");
@@ -78,9 +63,9 @@ describe("contentSecurityPolicy", () => {
 
 	it("only allows same-origin connections", async () => {
 		for (const nonce of ["n", null]) {
-			expect(
-				directives(await contentSecurityPolicy(nonce)).get("connect-src"),
-			).toBe("'self'");
+			expect(directives(contentSecurityPolicy(nonce)).get("connect-src")).toBe(
+				"'self'",
+			);
 		}
 	});
 });

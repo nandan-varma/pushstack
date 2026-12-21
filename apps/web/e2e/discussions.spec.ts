@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import {
+	closeWhenIdle,
 	deleteTestUser,
 	gotoAndWaitForHydration,
 	verifyUserEmail,
@@ -24,7 +25,7 @@ test.describe
 		});
 
 		test.afterAll(async () => {
-			await page.close();
+			await closeWhenIdle(page);
 			await deleteTestUser(user.email);
 		});
 

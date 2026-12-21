@@ -11,14 +11,11 @@ describe("browser perf-log switch", () => {
 		window.localStorage.clear();
 	});
 
-	it("is on in dev regardless of storage", () => {
-		vi.stubEnv("DEV", true);
-		vi.stubEnv("MODE", "development");
-		expect(isPerfLogEnabled()).toBe(true);
-	});
-
-	it("is off in production until the storage key is set", () => {
-		vi.stubEnv("DEV", false);
+	it.each([
+		["dev", true],
+		["production", false],
+	])("is off in %s until the storage key is set", (_mode, dev) => {
+		vi.stubEnv("DEV", dev);
 		expect(isPerfLogEnabled()).toBe(false);
 		setPerfLogEnabled(true);
 		expect(window.localStorage.getItem(PERF_LOG_STORAGE_KEY)).toBe("1");

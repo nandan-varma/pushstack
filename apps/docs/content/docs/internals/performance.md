@@ -76,8 +76,9 @@ every statement's text (never its parameters). On request end the whole tree
 prints as one block; a request slower than `SLOW_REQUEST_MS` also logs a
 warning, and `/api/debug/perf` shows the last 50 trees in dev.
 
-It is off in production — on with `PUSHSTACK_PERF_LOG=1` on the server, or
-`localStorage["pushstack:perf-log"]` in a browser (Settings → Developer) — so
+It is off unless asked for, in dev too — on with `PUSHSTACK_PERF_LOG=1` on the
+server (`PUSHSTACK_PERF_LOG=1 pnpm dev`), or `localStorage["pushstack:perf-log"]`
+in a browser (Settings → Developer) — so
 wrap new read-path server functions in `perfContext` and their meaningful
 sub-calls in `perfStep`. That breakdown is how every fix here was found.
 

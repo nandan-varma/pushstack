@@ -5,6 +5,7 @@ import {
 	type ErrorComponentProps,
 	HeadContent,
 	Outlet,
+	ScriptOnce,
 	Scripts,
 } from "@tanstack/react-router";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
@@ -159,8 +160,9 @@ function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
 	return (
 		<html lang="en" suppressHydrationWarning>
 			<head>
-				{/* biome-ignore lint/security/noDangerouslySetInnerHtml: THEME_INIT_SCRIPT is a build-time constant from lib/theme.ts (no user input), and the Content-Security-Policy allows this exact script by hash — see server/csp.ts */}
-				<script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+				{/* Server-rendered only, with the CSP nonce: it sets the theme class
+				    before first paint, and the browser render never sees a script. */}
+				<ScriptOnce>{THEME_INIT_SCRIPT}</ScriptOnce>
 				<HeadContent />
 			</head>
 			<body className="flex min-h-screen flex-col font-sans antialiased [overflow-wrap:anywhere] selection:bg-primary/20">
