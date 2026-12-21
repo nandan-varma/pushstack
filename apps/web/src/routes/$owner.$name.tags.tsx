@@ -9,7 +9,6 @@ import { RelativeTime } from "@/components/RelativeTime";
 import { RefPager } from "@/components/repo/RefPager";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MAX_REF_PAGE } from "@/lib/limits";
-import { contentQuery } from "@/lib/prefetch";
 import {
 	repositoryByNameQueryOptions,
 	repositoryTagListQueryOptions,
@@ -27,8 +26,7 @@ export const Route = createFileRoute("/$owner/$name/tags")({
 			repositoryByNameQueryOptions({ owner: params.owner, name: params.name }),
 		);
 		if (repo) {
-			contentQuery(
-				queryClient,
+			await queryClient.ensureQueryData(
 				repositoryTagListQueryOptions(repo.id, deps.page),
 			);
 		}

@@ -23,7 +23,6 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MAX_REF_PAGE, MAX_SEARCH_QUERY_CHARS } from "@/lib/limits";
-import { contentQuery } from "@/lib/prefetch";
 import {
 	queryKeys,
 	repositoryBranchListQueryOptions,
@@ -50,8 +49,7 @@ export const Route = createFileRoute("/$owner/$name/branches")({
 			repositoryByNameQueryOptions({ owner: params.owner, name: params.name }),
 		);
 		if (repo) {
-			contentQuery(
-				queryClient,
+			await queryClient.ensureQueryData(
 				repositoryBranchListQueryOptions(repo.id, deps.page, deps.query),
 			);
 		}
