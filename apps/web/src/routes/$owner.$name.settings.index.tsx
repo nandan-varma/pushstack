@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { CollaboratorsSection } from "@/components/settings/CollaboratorsSection";
 import { DangerSection } from "@/components/settings/DangerSection";
 import { GeneralSection } from "@/components/settings/GeneralSection";
 import { PerformanceSection } from "@/components/settings/PerformanceSection";
+import { RepoSettingsNav } from "@/components/settings/RepoSettingsNav";
 import {
 	authSessionQueryOptions,
 	repositoryByNameQueryOptions,
@@ -28,24 +29,7 @@ function RepoSettingsPage() {
 	return (
 		<SettingsLayout
 			title="Repository settings"
-			actions={
-				<span className="flex items-center gap-4 text-sm">
-					<Link
-						to="/$owner/$name/settings/branches"
-						params={{ owner, name }}
-						className="text-bjork-text-muted hover:text-bjork-accent"
-					>
-						Branch protection →
-					</Link>
-					<Link
-						to="/$owner/$name/settings/hooks"
-						params={{ owner, name }}
-						className="text-bjork-text-muted hover:text-bjork-accent"
-					>
-						Webhooks →
-					</Link>
-				</span>
-			}
+			actions={<RepoSettingsNav owner={owner} name={name} />}
 			sections={[
 				{
 					id: "general",

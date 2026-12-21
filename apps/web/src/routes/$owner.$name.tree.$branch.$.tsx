@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { ErrorPanel } from "@/components/ErrorPanel";
 import { Toolbar } from "@/components/layout/page";
 import { PathBreadcrumb } from "@/components/PathBreadcrumb";
+import { CodeButton } from "@/components/repo/CodeButton";
 import { findReadmeFile, ReadmeCard } from "@/components/repo/ReadmeCard";
 import { RefSelect } from "@/components/repo/RefSelect";
 import { RepoEmptyState } from "@/components/repo/RepoEmptyState";
@@ -265,16 +266,21 @@ function TreeBrowserPage() {
 					</h1>
 				)}
 			</div>
-			{isBranchView && (
-				<Link
-					to="/$owner/$name/upload/$branch/$"
-					params={{ owner, name, branch: activeBranch, _splat: activePath }}
-					className={buttonVariants({ variant: "outline", size: "sm" })}
-				>
-					<Plus aria-hidden="true" />
-					Add file
-				</Link>
-			)}
+			<div className="flex shrink-0 items-center gap-2">
+				{isBranchView && (
+					<Link
+						to="/$owner/$name/upload/$branch/$"
+						params={{ owner, name, branch: activeBranch, _splat: activePath }}
+						className={buttonVariants({ variant: "outline", size: "sm" })}
+					>
+						<Plus aria-hidden="true" />
+						Add file
+					</Link>
+				)}
+				{!activePath && (
+					<CodeButton owner={owner} name={name} gitRef={activeBranch} />
+				)}
+			</div>
 		</Toolbar>
 	);
 

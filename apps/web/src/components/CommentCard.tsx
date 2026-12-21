@@ -1,6 +1,7 @@
 import { Ellipsis, Pencil, Quote, Trash2 } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useState } from "react";
 import { Panel } from "@/components/layout/panel";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { RelativeTime } from "@/components/RelativeTime";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { LoadingButton } from "@/components/ui/loading-button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { getInitials } from "@/lib/utils/avatar";
 
 const MarkdownRenderer = lazy(() => import("@/components/MarkdownRenderer"));
@@ -132,7 +132,8 @@ export function CommentCard({
 			<div className="px-5 py-4">
 				{draft !== null ? (
 					<div className="space-y-3">
-						<Textarea
+						<MarkdownEditor
+							previewRepo={{ owner, name, id: repoId }}
 							aria-label="Edit text"
 							value={draft}
 							onChange={(e) => setDraft(e.target.value)}

@@ -4,20 +4,26 @@ import {
 	useSuspenseQuery,
 } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { LabelChip } from "@/components/LabelChip";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { PageHeader } from "@/components/PageHeader";
 import { IssueFormFields } from "@/components/thread-list/IssueFormFields";
+import { MetadataPicker } from "@/components/thread-list/MetadataPicker";
 import { SignInButton } from "@/components/thread-list/ThreadList";
 import { ErrorAlert } from "@/components/ui/error-alert";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LoadingButton } from "@/components/ui/loading-button";
-import { Textarea } from "@/components/ui/textarea";
 import {
 	commaSeparated,
 	issueFormBody,
 	issueTemplatePrefill,
 } from "@/lib/issue-template-form";
-import { MAX_BODY_CHARS, MAX_THREAD_TITLE_CHARS } from "@/lib/limits";
+import {
+	MAX_ASSIGNEES,
+	MAX_BODY_CHARS,
+	MAX_THREAD_TITLE_CHARS,
+} from "@/lib/limits";
 import {
 	assignableUsersQueryOptions,
 	authSessionQueryOptions,
@@ -113,8 +119,14 @@ function NewIssue({
 	if (search.template && !template)
 		return <ErrorAlert message="Issue template not found." />;
 	const form = search.body === undefined ? template?.form : null;
+	const prefillLabels = commaSeparated(prefill.labels).map((label) =>
+		label.toLowerCase(),
+	);
+	const prefillAssignees = commaSeparated(prefill.assignees).filter(
+		(username) => assignable.some((person) => person.username === username),
+	);
 	return (
-		<div className="mx-auto max-w-3xl space-y-5">
+		<div className="mx-auto max-w-5xl space-y-5">
 			<PageHeader
 				title={template?.name ?? "New issue"}
 				description={template?.description}
@@ -123,7 +135,7 @@ function NewIssue({
 				<SignInButton>Sign in to create an issue</SignInButton>
 			) : (
 				<form
-					className="space-y-5"
+					className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_15rem]"
 					onSubmit={(event) => {
 						event.preventDefault();
 						const data = new FormData(event.currentTarget);
@@ -135,83 +147,97 @@ function NewIssue({
 								body: form
 									? issueFormBody(form, data)
 									: String(data.get("body") ?? ""),
-								labels: commaSeparated(
-									String(data.get("labels") ?? prefill.labels),
-								),
-								assignees: commaSeparated(
-									String(data.get("assignees") ?? prefill.assignees),
-								),
+								labels: commaSeparated(String(data.get("labels") ?? "")),
+								assignees: commaSeparated(String(data.get("assignees") ?? "")),
 							},
 						});
 					}}
 				>
-					<div className="space-y-1.5">
-						<Label htmlFor="issue-title">Title (required)</Label>
-						<Input
-							id="issue-title"
-							name="title"
-							required
-							maxLength={MAX_THREAD_TITLE_CHARS}
-							defaultValue={prefill.title}
-						/>
-					</div>
-					{form ? (
-						<IssueFormFields elements={form} />
-					) : (
+					<div className="min-w-0 space-y-5">
 						<div className="space-y-1.5">
-							<Label htmlFor="issue-body">Description</Label>
-							<Textarea
-								id="issue-body"
-								name="body"
-								rows={12}
-								maxLength={MAX_BODY_CHARS}
-								defaultValue={prefill.body}
+							<Label htmlFor="issue-title">Title (required)</Label>
+							<Input
+								id="issue-title"
+								name="title"
+								required
+								maxLength={MAX_THREAD_TITLE_CHARS}
+								defaultValue={prefill.title}
 							/>
 						</div>
-					)}
+						{form ? (
+							<IssueFormFields elements={form} />
+						) : (
+							<div className="space-y-1.5">
+								<Label htmlFor="issue-body">Description</Label>
+								<MarkdownEditor
+									id="issue-body"
+									name="body"
+									rows={12}
+									maxLength={MAX_BODY_CHARS}
+									defaultValue={prefill.body}
+									placeholder="Type your description here. Markdown is supported."
+									previewRepo={{ owner, name, id: repo.id }}
+								/>
+							</div>
+						)}
+						{mutation.error && <ErrorAlert message={mutation.error.message} />}
+						<div className="flex flex-wrap items-center justify-between gap-3">
+							<Link
+								to="/$owner/$name/issues/new/choose"
+								params={{ owner, name }}
+								className="text-sm text-bjork-accent hover:underline"
+							>
+								Choose another template
+							</Link>
+							<LoadingButton
+								type="submit"
+								isLoading={mutation.isPending}
+								loadingLabel="Creating…"
+							>
+								Create issue
+							</LoadingButton>
+						</div>
+					</div>
 					{repo.viewer.canWrite && (
-						<>
-							<div className="space-y-1.5">
-								<Label htmlFor="issue-labels">Labels</Label>
-								<Input
-									id="issue-labels"
-									name="labels"
-									defaultValue={prefill.labels}
-								/>
-								<p className="text-sm text-bjork-text-muted">
-									Separate label names with commas.
-								</p>
-							</div>
-							<div className="space-y-1.5">
-								<Label htmlFor="issue-assignees">Assignees</Label>
-								<Input
-									id="issue-assignees"
-									name="assignees"
-									defaultValue={prefill.assignees}
-								/>
-								<p className="text-sm text-bjork-text-muted">
-									Separate usernames with commas.
-								</p>
-							</div>
-						</>
+						<aside aria-label="Issue metadata" className="space-y-4">
+							<MetadataPicker
+								title="Assignees"
+								field="assignees"
+								max={MAX_ASSIGNEES}
+								empty="No one assigned"
+								defaultSelected={prefillAssignees}
+								options={assignable.map((person) => ({
+									value: person.username,
+									label: (
+										<span className="text-sm">
+											<span className="font-medium text-bjork-text">
+												{person.username}
+											</span>{" "}
+											<span className="text-bjork-text-soft">
+												{person.name}
+											</span>
+										</span>
+									),
+								}))}
+							/>
+							<MetadataPicker
+								title="Labels"
+								field="labels"
+								empty="None yet"
+								defaultSelected={labels.labels
+									.filter((label) =>
+										prefillLabels.includes(label.name.toLowerCase()),
+									)
+									.map((label) => label.name)}
+								options={labels.labels.map((label) => ({
+									value: label.name,
+									label: <LabelChip {...label} />,
+								}))}
+							/>
+						</aside>
 					)}
-					{mutation.error && <ErrorAlert message={mutation.error.message} />}
-					<LoadingButton
-						type="submit"
-						isLoading={mutation.isPending}
-						loadingLabel="Creating…"
-					>
-						Create issue
-					</LoadingButton>
 				</form>
 			)}
-			<Link
-				to="/$owner/$name/issues/new/choose"
-				params={{ owner, name }}
-				className="text-sm text-bjork-accent hover:underline"
-			>
-				Choose another template
-			</Link>
 		</div>
 	);
 }

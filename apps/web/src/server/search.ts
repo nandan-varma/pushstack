@@ -2,15 +2,18 @@ import { createServerFn } from "@tanstack/react-start";
 import { and, desc, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
+import { MAX_SEARCH_QUERY_CHARS } from "#/lib/limits";
 import { parseRepositoryQuery } from "#/lib/topics";
 import { listUserActivity } from "./activity";
 import { jsonArrayContains, likeContains } from "./db-filters";
 import { perfContext } from "./perf-log";
 import { publicUserFields } from "./repository-lookup";
+import { repositoriesWithOwner } from "./search-scope";
 import { getCurrentUserOptional } from "./session";
+import { searchThreads } from "./thread-search";
 
 const searchSchema = z.object({
-	query: z.string().trim().min(1).max(100),
+	query: z.string().trim().min(1).max(MAX_SEARCH_QUERY_CHARS),
 	limit: z.number().int().min(1).max(100).default(20),
 });
 
@@ -59,6 +62,49 @@ export const searchUsers = createServerFn({ method: "GET" })
 			limit: data.limit,
 		}),
 	);
+
+/**
+ * Issues and pull requests in GitHub's issue search syntax, across the
+ * repositories the caller can read: the web search's Issues and Pull requests
+ * tabs (`is:issue` / `is:pr` narrow them, as on GitHub).
+ */
+export const searchIssues = createServerFn({ method: "GET" })
+	.validator(searchSchema.extend({ kind: z.enum(["issue", "pr"]) }))
+	.handler(async ({ data }) => {
+		const currentUser = await getCurrentUserOptional();
+		const { threads, total } = await searchThreads(
+			`${data.query} is:${data.kind}`,
+			currentUser?.id ?? null,
+			{ limit: data.limit, offset: 0 },
+		);
+		const repos = await repositoriesWithOwner([
+			...new Set(threads.map((thread) => thread.repoId)),
+		]);
+		return {
+			total,
+			items: threads.map((thread) => {
+				const repo = repos.get(thread.repoId);
+				// A result whose repository did not load is a failure, not a gap.
+				if (!repo) throw new Error("Search result repository missing");
+				return {
+					id: thread.id,
+					kind: thread.kind,
+					number: thread.number,
+					title: thread.title,
+					status: thread.pullRequest?.mergedAt
+						? ("merged" as const)
+						: thread.status,
+					draft: thread.pullRequest?.isDraft ?? false,
+					createdAt: thread.createdAt,
+					author: thread.author.username,
+					labels: thread.labels,
+					commentsCount: thread.commentsCount,
+					owner: repo.owner.username,
+					name: repo.name,
+				};
+			}),
+		};
+	});
 
 export const getUserActivity = createServerFn({ method: "GET" })
 	.validator(

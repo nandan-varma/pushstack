@@ -17,7 +17,10 @@ const VERTICAL_PADDING_REM = 0.875 + 1;
  * nothing below it moves when it appears.
  */
 export default function CodeViewer({ code, language }: CodeViewerProps) {
-	const highlight = useHighlightedCode(code, language);
+	// A final newline ends the last line rather than starting another, as git
+	// counts lines; highlighting it would show an empty numbered line.
+	const source = code.endsWith("\n") ? code.slice(0, -1) : code;
+	const highlight = useHighlightedCode(source, language);
 	const lineCount = countLines(code);
 	const container = useRef<HTMLDivElement>(null);
 	const html = highlight.status === "done" ? highlight.html : null;
@@ -60,7 +63,7 @@ export default function CodeViewer({ code, language }: CodeViewerProps) {
 		// Only when the highlighter itself fails: the code must stay readable.
 		return (
 			<pre className="m-0 overflow-x-auto px-5 py-3.5 font-mono text-[13px] leading-[1.6] whitespace-pre text-bjork-text-medium">
-				<code>{code}</code>
+				<code>{source}</code>
 			</pre>
 		);
 	}

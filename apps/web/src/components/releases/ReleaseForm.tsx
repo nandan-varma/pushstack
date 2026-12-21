@@ -1,12 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { useToast } from "@/components/toast-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { LoadingButton } from "@/components/ui/loading-button";
-import { Textarea } from "@/components/ui/textarea";
 import { formatFileSize } from "@/lib/language-detection";
 import {
 	MAX_BODY_CHARS,
@@ -190,7 +190,8 @@ export function ReleaseForm({
 						Generate release notes
 					</LoadingButton>
 				</div>
-				<Textarea
+				<MarkdownEditor
+					previewRepo={{ owner, name, id: repoId }}
 					id="release-body"
 					value={body}
 					maxLength={MAX_BODY_CHARS}

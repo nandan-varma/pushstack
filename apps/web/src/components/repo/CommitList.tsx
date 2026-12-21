@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { GitCommitHorizontal } from "lucide-react";
+import { Check, Code2, Copy, GitCommitHorizontal } from "lucide-react";
 import type { ReactNode } from "react";
 import { Panel, PanelHeader } from "@/components/layout/panel";
 import { RelativeTime } from "@/components/RelativeTime";
 import { type CheckState, CheckStateIcon } from "@/components/repo/Checks";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { buttonVariants } from "@/components/ui/button";
+import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { commitRollupsQueryOptions } from "@/lib/query-options";
 import { getInitials } from "@/lib/utils/avatar";
 import { formatUtcDate, utcDayKey } from "@/lib/utils/utc-date";
@@ -18,8 +20,9 @@ export type CommitListItem = {
 };
 
 /**
- * One commit: who, the subject, when, and the short sha. The subject link
- * stretches over the row so the whole row is one target.
+ * One commit: who, the subject, when, and the short sha, with GitHub's copy
+ * and browse-files buttons. The subject link stretches over the row so the
+ * whole row is one target; the buttons sit above it.
  */
 export function CommitRow({
 	owner,
@@ -33,6 +36,12 @@ export function CommitRow({
 	/** What CI reported for this commit, if anything. */
 	checks?: CheckState | undefined;
 }) {
+	const { copied, copy } = useCopyToClipboard();
+	const iconButton = buttonVariants({
+		variant: "ghost",
+		size: "icon-sm",
+		className: "relative shrink-0",
+	});
 	return (
 		<li className="relative flex min-h-14 items-center gap-3 px-5 py-3 transition-[background-color] duration-150 hover:bg-bjork-surface-hover">
 			<Avatar size="sm" className="shrink-0">
@@ -62,6 +71,26 @@ export function CommitRow({
 			<code className="shrink-0 rounded-[8px] border border-bjork-border bg-bjork-field-inset px-2 py-1 font-mono text-[11px] text-bjork-text-medium tabular-nums">
 				{commit.sha.substring(0, 7)}
 			</code>
+			<button
+				type="button"
+				className={iconButton}
+				onClick={() => copy(commit.sha)}
+				aria-label={
+					copied ? "Copied" : `Copy full SHA for ${commit.sha.substring(0, 7)}`
+				}
+				title="Copy full SHA"
+			>
+				{copied ? <Check className="text-success" /> : <Copy />}
+			</button>
+			<Link
+				to="/$owner/$name/tree/$branch/$"
+				params={{ owner, name, branch: commit.sha, _splat: "" }}
+				className={iconButton}
+				aria-label={`Browse the repository at ${commit.sha.substring(0, 7)}`}
+				title="Browse the repository at this point in the history"
+			>
+				<Code2 />
+			</Link>
 		</li>
 	);
 }

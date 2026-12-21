@@ -1,11 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { NewThreadDialog } from "@/components/thread-list/NewThreadDialog";
 import { useToast } from "@/components/toast-provider";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import { queryKeys } from "@/lib/query-options";
 import { createForkPullRequest } from "@/server/pull-requests";
 
@@ -97,7 +97,7 @@ export function ForkPullRequestButton({
 			</div>
 			<div className="space-y-1.5">
 				<Label htmlFor="fork-pr-body">Description</Label>
-				<Textarea
+				<MarkdownEditor
 					id="fork-pr-body"
 					value={body}
 					onChange={(event) => setBody(event.target.value)}
