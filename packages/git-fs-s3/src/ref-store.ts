@@ -19,6 +19,11 @@ export interface RefSnapshot {
 	generation: number;
 	head: RefHead;
 	refs: Record<string, string>;
+	/**
+	 * Keys of every indexed pack, from a store that keeps the pack manifest:
+	 * read with the refs, so the packs match the commits they point at.
+	 */
+	packs?: string[];
 }
 
 export interface PublishLease {
@@ -78,6 +83,8 @@ export interface RefStore {
 	abortPublish(token: string): Promise<void>;
 	recordPack?(pack: RecordPackInput): Promise<void>;
 	deletePack?(key: string): Promise<void>;
+	/** The manifest's pack keys now, for a listing newer than the snapshot. */
+	packKeys?(): Promise<string[]>;
 	deleteAll?(): Promise<void>;
 }
 
@@ -126,6 +133,7 @@ export function snapshotRefStore(refStore: RefStore): RefStore {
 		abortPublish: (token) => refStore.abortPublish(token),
 		recordPack: refStore.recordPack?.bind(refStore),
 		deletePack: refStore.deletePack?.bind(refStore),
+		packKeys: refStore.packKeys?.bind(refStore),
 		deleteAll: deleteAll && (() => writing(() => deleteAll.call(refStore))),
 	};
 }
@@ -173,6 +181,20 @@ function dirStat(): Stat {
 		isDirectory: () => true,
 		isSymbolicLink: () => false,
 	};
+}
+
+const PACK_FILE_RE = /^objects\/pack\/pack-([0-9a-f]{40})\.(pack|idx)$/;
+
+/** The pack checksum of a gitdir-relative `.pack` or `.idx` path. */
+function packSha(relative: string, ext: "pack" | "idx"): string | undefined {
+	const match = PACK_FILE_RE.exec(relative);
+	return match?.[2] === ext ? match[1] : undefined;
+}
+
+/** An idx v2's object count: the last fanout entry. */
+function idxObjectCount(idx: Uint8Array): number {
+	if (idx.byteLength < 1032) return 0;
+	return new DataView(idx.buffer, idx.byteOffset + 1028, 4).getUint32(0, false);
 }
 
 const DEFAULT_CONFIG = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n";
@@ -305,30 +327,19 @@ export function createRefGitFs(
 			return;
 		}
 		await base.promises.writeFile(filepath, data, opts);
-		if (relative?.startsWith("objects/pack/")) {
-			const name = relative.slice("objects/pack/".length);
-			const match = /^pack-([0-9a-f]{40})\.(pack|idx)$/.exec(name);
-			if (match?.[1] && refStore.recordPack) {
-				const bytes =
-					typeof data === "string" ? textEncoder.encode(data) : data;
-				const sha = match[1];
-				const packKey = `${gitdir}/objects/pack/pack-${sha}.pack`;
-				if (match[2] === "pack") {
-					await refStore.recordPack({
-						sha,
-						key: packKey,
-						size: bytes.byteLength,
-					});
-				} else {
-					// idx v2 total object count at fanout[255].
-					let objectCount = 0;
-					if (bytes.byteLength >= 1032) {
-						const view = new DataView(bytes.buffer, bytes.byteOffset + 1028, 4);
-						objectCount = view.getUint32(0, false);
-					}
-					await refStore.recordPack({ sha, key: packKey, objectCount });
-				}
-			}
+		const sha = relative === null ? undefined : packSha(relative, "idx");
+		if (sha && refStore.recordPack) {
+			// Like git, a pack exists for readers once its index does: the pack
+			// is always stored first, so the manifest gains it here, whole.
+			const bytes = typeof data === "string" ? textEncoder.encode(data) : data;
+			const packKey = `${gitdir}/objects/pack/pack-${sha}.pack`;
+			const { size } = await base.promises.stat(packKey);
+			await refStore.recordPack({
+				sha,
+				key: packKey,
+				size,
+				objectCount: idxObjectCount(bytes),
+			});
 		}
 	}
 
@@ -347,8 +358,13 @@ export function createRefGitFs(
 		const exists = await base.promises.stat(filepath).catch(() => null);
 		if (!exists) throw enoent("unlink", filepath);
 		await base.promises.unlink(filepath);
-		if (relative?.endsWith(".pack") && refStore.deletePack) {
-			await refStore.deletePack(`${gitdir}/${relative}`);
+		// Without either file the pack is gone for readers.
+		const sha =
+			relative === null
+				? undefined
+				: (packSha(relative, "idx") ?? packSha(relative, "pack"));
+		if (sha && refStore.deletePack) {
+			await refStore.deletePack(`${gitdir}/objects/pack/pack-${sha}.pack`);
 		}
 	}
 

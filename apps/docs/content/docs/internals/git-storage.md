@@ -152,10 +152,16 @@ resolve straight through `fs`, so a `../`-laden name would reach another
 repository. The same validator, in its bare-name variant, guards every branch
 name taken from the API and the web UI.
 
-A lock-free clone can list `objects/pack/` just before a concurrent repack
-deletes a pack, so a missing object is retried once after a short delay before
-being called missing. That is sound only because the new pack is always
-written before the old ones are removed.
+**RepoStore's pack manifest is the pack listing readers use.** `createRefGitFs`
+adds a pack when its `.idx` is written (as in git, the `.pack` is stored
+first) and drops it when either file is unlinked, so every pack write and
+delete goes through the repository's fs, never straight to the bucket. Only
+repack lists `objects/pack/` in R2.
+
+A lock-free clone can read the pack list just before a concurrent repack
+deletes a pack, so a missing object is retried once, against a fresh list,
+before being called missing. That is sound only because the new pack is
+always written before the old ones are removed.
 
 ## Tuning
 

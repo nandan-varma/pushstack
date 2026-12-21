@@ -73,6 +73,10 @@ export class RepoStore extends DurableObject {
 		return this.core.deletePack(kind, key);
 	}
 
+	packKeys(kind: string) {
+		return this.core.packKeys(kind);
+	}
+
 	listPacks(kind: string) {
 		return this.core.listPacks(kind);
 	}

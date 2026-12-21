@@ -40,6 +40,7 @@ export interface RepoStoreStub {
 	abortPublish(kind: string, token: string): Promise<void>;
 	recordPack(kind: string, pack: RecordPackInput): Promise<void>;
 	deletePack(kind: string, key: string): Promise<void>;
+	packKeys(kind: string): Promise<string[]>;
 	listPacks(kind: string): Promise<
 		Array<{
 			sha: string;
@@ -120,6 +121,7 @@ function refStoreForKinds(
 		abortPublish: (token) => stub.abortPublish(kind, token),
 		recordPack: (pack) => stub.recordPack(kind, pack),
 		deletePack: (key) => stub.deletePack(kind, key),
+		packKeys: () => stub.packKeys(kind),
 		deleteAll: () => stub.deleteAll(),
 	};
 }

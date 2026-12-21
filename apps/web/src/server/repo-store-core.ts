@@ -67,6 +67,9 @@ interface PackRow extends Record<string, unknown> {
 	state: string;
 }
 
+/** The checksum of a pack with no objects, which is always the same. */
+const EMPTY_PACK_SHA = "029d08823bd8a8eab510ad6ac75c823cfd3ed31e";
+
 const SCHEMA = [
 	`CREATE TABLE IF NOT EXISTS meta (kind TEXT PRIMARY KEY, initialized INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS refs (kind TEXT NOT NULL, name TEXT NOT NULL, oid TEXT NOT NULL, PRIMARY KEY (kind, name))`,
@@ -75,6 +78,9 @@ const SCHEMA = [
 	`CREATE TABLE IF NOT EXISTS repo_limits (kind TEXT PRIMARY KEY, bytes INTEGER NOT NULL DEFAULT 0, objects INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS publish (kind TEXT PRIMARY KEY, fence INTEGER NOT NULL DEFAULT 0, holder TEXT NOT NULL DEFAULT '', expires_at INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 0, committed INTEGER NOT NULL DEFAULT 0)`,
 	`CREATE TABLE IF NOT EXISTS maintenance (id INTEGER PRIMARY KEY CHECK (id = 1), next_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0)`,
+	// The pack of no objects is never stored, but ref-only pushes recorded it
+	// until #509; readers now list packs from this table.
+	`DELETE FROM packs WHERE sha = '${EMPTY_PACK_SHA}'`,
 ];
 
 export class RepoStoreCore {
@@ -199,7 +205,20 @@ export class RepoStoreCore {
 			generation: Number(meta?.generation ?? 0),
 			head,
 			refs,
+			packs: this.packKeysOf(kind),
 		};
+	}
+
+	async packKeys(kind: string): Promise<string[]> {
+		return this.packKeysOf(kind);
+	}
+
+	/** Every indexed pack, pending ones included: a push reads its own pack before it commits. */
+	private packKeysOf(kind: string): string[] {
+		return this.rows<{ key: string }>(
+			"SELECT key FROM packs WHERE kind = ? ORDER BY sha",
+			kind,
+		).map((row) => row.key);
 	}
 
 	async init(kind: string, defaultBranch: string): Promise<void> {

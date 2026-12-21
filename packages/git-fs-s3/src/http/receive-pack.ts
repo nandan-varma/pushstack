@@ -770,7 +770,11 @@ async function applyReceivePackAfterInit(
 			};
 		}
 	}
-	const incomingPackPaths = stored ? [stored.packKey, stored.idxKey] : [];
+	// A pack of no objects (a push that only moves refs) is never stored.
+	const storedPack = stored && stored.objectCount > 0 ? stored : undefined;
+	const incomingPackPaths = storedPack
+		? [storedPack.packKey, storedPack.idxKey]
+		: [];
 	// A checksum-named pack identical to one already stored must survive the
 	// cleanup below. Index first, so readers never see a half-removed pack.
 	const removableIncoming = incomingPackPaths
@@ -888,16 +892,16 @@ async function applyReceivePackAfterInit(
 					oldOid,
 					newOid,
 				})),
-				...(stored
+				...(storedPack
 					? {
 							pack: {
 								// The manifest keys a pack by its bare checksum, as the pending
 								// row the index write recorded does: a "pack-" prefix here would
 								// leave that row pending, to be reaped with the pack's objects.
-								sha: stored.base.replace(/^pack-/, ""),
-								key: stored.packKey,
-								size: stored.size,
-								objectCount: stored.objectCount,
+								sha: storedPack.base.replace(/^pack-/, ""),
+								key: storedPack.packKey,
+								size: storedPack.size,
+								objectCount: storedPack.objectCount,
 							},
 						}
 					: {}),
