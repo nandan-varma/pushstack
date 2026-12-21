@@ -9,7 +9,6 @@
  */
 
 import { isFullSha, isNotFoundError, isSafeRefName } from "git-fs-s3";
-import { MAX_ARCHIVE_BYTES } from "#/lib/limits";
 import {
 	type ArchiveEntry,
 	chunkStream,
@@ -19,9 +18,9 @@ import {
 import { resolveDownloader } from "./download-auth";
 import {
 	ArchiveLimitError,
+	type ArchivePlan,
 	getCommit,
 	planArchive,
-	readArchiveBlob,
 } from "./git-read";
 import { ownerKeyOf } from "./git-storage-naming";
 import { logError } from "./perf-log";
@@ -118,24 +117,21 @@ const notFound = () =>
 
 /** Entries of the archive: the top directory, then the plan's nodes beneath it. */
 async function* archiveEntries(
-	ownerKey: string,
-	repoName: string,
 	top: string,
-	nodes: Awaited<ReturnType<typeof planArchive>>["nodes"],
+	plan: ArchivePlan,
 ): AsyncGenerator<ArchiveEntry> {
-	const budget = { remaining: MAX_ARCHIVE_BYTES };
 	yield {
 		path: top,
 		kind: "dir",
 		executable: false,
 		read: async () => new Uint8Array(0),
 	};
-	for (const node of nodes) {
+	for (const node of plan.nodes) {
 		yield {
 			path: `${top}/${node.path}`,
 			kind: node.kind,
 			executable: node.executable,
-			read: () => readArchiveBlob(ownerKey, repoName, node.oid, budget),
+			read: () => plan.readBlob(node.oid),
 		};
 	}
 }
@@ -171,7 +167,7 @@ export async function serveArchive(
 		const top = options.legacy
 			? `${repository.owner.username}-${repository.name}-${plan.commitSha.slice(0, 7)}`
 			: `${repository.name}-${target.label}`;
-		const entries = archiveEntries(ownerKey, repository.name, top, plan.nodes);
+		const entries = archiveEntries(top, plan);
 		const meta = { commitSha: plan.commitSha, mtime: plan.mtime };
 		const body =
 			format === "zip"

@@ -1,5 +1,6 @@
 import {
 	infiniteQueryOptions,
+	keepPreviousData,
 	type QueryClient,
 	queryOptions,
 } from "@tanstack/react-query";
@@ -28,6 +29,7 @@ import {
 	getComparison,
 	getFile,
 	getFileHistory,
+	getFilePaths,
 	getLastCommits,
 	getTags,
 	getTreeEntries,
@@ -64,6 +66,7 @@ import {
 	getPullRequests,
 } from "@/server/pull-requests";
 import { getThreadReactions } from "@/server/reactions";
+import { getBranchList, getTagList } from "@/server/refs";
 import { getReleaseByTagName, getReleases } from "@/server/releases";
 import {
 	getCollaborators,
@@ -122,7 +125,11 @@ export const queryKeys = {
 	repoTemplates: (repoId: number) =>
 		["repos", repoId, "files", "templates"] as const,
 	repoBranches: (repoId: number) => ["repos", repoId, "branches"] as const,
+	repoBranchList: (repoId: number, page: number, query: string) =>
+		["repos", repoId, "branches", "list", page, query] as const,
 	repoTags: (repoId: number) => ["repos", repoId, "tags"] as const,
+	repoTagList: (repoId: number, page: number) =>
+		["repos", repoId, "tags", "list", page] as const,
 	/** Every timeline in a repo: a mention, merge or close can touch several. */
 	timelineRoot: (repoId: number) => ["repos", repoId, "timeline"] as const,
 	timeline: (repoId: number, number: number) =>
@@ -161,6 +168,8 @@ export const queryKeys = {
 	repoCommitsRoot: (repoId: number) => ["repos", repoId, "commits"] as const,
 	repoCommits: (repoId: number, branchName: string, limit = 50, skip = 0) =>
 		["repos", repoId, "commits", branchName, limit, skip] as const,
+	repoFilePaths: (repoId: number, rev: string) =>
+		["repos", repoId, "files", "paths", rev] as const,
 	repoCommit: (repoId: number, rev: string) =>
 		["repos", repoId, "commit", rev] as const,
 	/** Everything CI reported for one commit, and the rollups of lists of commits. */
@@ -507,6 +516,41 @@ export function repositoryTagsQueryOptions(repoId: number) {
 				getTags({ data: { repoId } }),
 			),
 		staleTime: DEFAULT_STALE_TIME,
+	});
+}
+
+/** Every file path at `rev`, for the file finder; a full sha never changes. */
+export function repositoryFilePathsQueryOptions(repoId: number, rev: string) {
+	const immutable = /^[0-9a-f]{40}$/i.test(rev);
+	return queryOptions({
+		queryKey: queryKeys.repoFilePaths(repoId, rev),
+		queryFn: () => getFilePaths({ data: { repoId, rev } }),
+		staleTime: immutable ? IMMUTABLE_STALE_TIME : LONG_LIVED_STALE_TIME,
+		gcTime: immutable ? IMMUTABLE_GC_TIME : LONG_LIVED_GC_TIME,
+	});
+}
+
+/** One page of the branches page; under `repoBranches`, so a branch change refreshes it. */
+export function repositoryBranchListQueryOptions(
+	repoId: number,
+	page: number,
+	query: string,
+) {
+	return queryOptions({
+		queryKey: queryKeys.repoBranchList(repoId, page, query),
+		queryFn: () => getBranchList({ data: { repoId, page, query } }),
+		staleTime: DEFAULT_STALE_TIME,
+		placeholderData: keepPreviousData,
+	});
+}
+
+/** One page of the tags page; under `repoTags`. */
+export function repositoryTagListQueryOptions(repoId: number, page: number) {
+	return queryOptions({
+		queryKey: queryKeys.repoTagList(repoId, page),
+		queryFn: () => getTagList({ data: { repoId, page } }),
+		staleTime: DEFAULT_STALE_TIME,
+		placeholderData: keepPreviousData,
 	});
 }
 

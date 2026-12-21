@@ -208,6 +208,7 @@ export function ThreadRow({
 				to="/$owner/$name/discussions/$id"
 				params={{ owner, name, id }}
 				className={rowClass}
+				data-shortcut-row
 			>
 				{content}
 			</Link>
@@ -218,6 +219,7 @@ export function ThreadRow({
 			to="/$owner/$name/issues/$id"
 			params={{ owner, name, id }}
 			className={rowClass}
+			data-shortcut-row
 		>
 			{content}
 		</Link>
@@ -226,6 +228,7 @@ export function ThreadRow({
 			to="/$owner/$name/pull/$id/{-$tab}"
 			params={{ owner, name, id }}
 			className={rowClass}
+			data-shortcut-row
 		>
 			{content}
 		</Link>

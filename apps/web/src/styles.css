@@ -379,6 +379,18 @@ pre code {
   color: var(--bjork-text-medium);
 }
 
+/* A `#L12-L20` line link's lines. */
+.code-viewer-html.with-line-numbers pre.shiki .line[data-selected] {
+  display: inline-block;
+  min-width: 100%;
+  background: color-mix(in oklab, var(--bjork-accent) 12%, transparent);
+}
+
+.code-viewer-html.with-line-numbers pre.shiki .line[data-selected]::before {
+  color: var(--bjork-text);
+  background: color-mix(in oklab, var(--bjork-accent) 12%, var(--bjork-surface));
+}
+
 .diff-patch {
   margin: 0;
   padding: 0.25rem 0;

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { useHighlightedCode } from "@/hooks/use-highlighted-code";
 import { countLines } from "@/lib/language-detection";
 
@@ -18,6 +19,29 @@ const VERTICAL_PADDING_REM = 0.875 + 1;
 export default function CodeViewer({ code, language }: CodeViewerProps) {
 	const highlight = useHighlightedCode(code, language);
 	const lineCount = countLines(code);
+	const container = useRef<HTMLDivElement>(null);
+	const html = highlight.status === "done" ? highlight.html : null;
+
+	// GitHub's `#L12` / `#L12-L20` line links: mark and scroll to the lines.
+	useEffect(() => {
+		if (html === null) return;
+		const select = () => {
+			const lines = container.current?.querySelectorAll<HTMLElement>(".line");
+			if (!lines) return;
+			for (const line of lines) line.removeAttribute("data-selected");
+			const match = /^#L(\d+)(?:-L(\d+))?$/.exec(window.location.hash);
+			if (!match) return;
+			const start = Number(match[1]);
+			const end = Math.max(start, Number(match[2] ?? start));
+			for (let n = start; n <= Math.min(end, lines.length); n++) {
+				lines[n - 1]?.setAttribute("data-selected", "");
+			}
+			lines[start - 1]?.scrollIntoView({ block: "center" });
+		};
+		select();
+		window.addEventListener("hashchange", select);
+		return () => window.removeEventListener("hashchange", select);
+	}, [html]);
 
 	if (highlight.status === "pending") {
 		return (
@@ -44,6 +68,7 @@ export default function CodeViewer({ code, language }: CodeViewerProps) {
 	return (
 		<div className="overflow-x-auto">
 			<div
+				ref={container}
 				className="code-viewer-html with-line-numbers"
 				// biome-ignore lint/security/noDangerouslySetInnerHtml: Shiki output is self-escaping HTML
 				dangerouslySetInnerHTML={{ __html: highlight.html }}

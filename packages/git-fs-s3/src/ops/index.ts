@@ -1,3 +1,4 @@
+export { type AheadBehind, countAheadBehind } from "./ahead-behind.js";
 export {
 	type BlameCommit,
 	BlameLimitError,

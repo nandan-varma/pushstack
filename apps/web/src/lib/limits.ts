@@ -194,6 +194,14 @@ export const MAX_LIST_SKIP = 10_000;
  */
 export const MAX_HISTORY_WALK = MAX_LIST_SKIP + 100;
 
+/** Tree entries the file finder (`t`) lists before it says it was cut short. */
+export const MAX_FINDER_PATHS = 20_000;
+
+/** Rows per page of the web branches and tags lists. */
+export const REF_PAGE_SIZE = 20;
+/** The last branches or tags page {@link MAX_LIST_SKIP} reaches. */
+export const MAX_REF_PAGE = Math.floor(MAX_LIST_SKIP / REF_PAGE_SIZE) + 1;
+
 /** Items per page of a project's table and board. */
 export const PROJECT_ITEM_PAGE_SIZE = 50;
 /** The last project item page {@link MAX_LIST_SKIP} reaches. */

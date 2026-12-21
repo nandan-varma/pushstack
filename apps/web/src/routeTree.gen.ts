@@ -33,6 +33,7 @@ import { Route as SettingsApplicationsRouteImport } from './routes/settings_.app
 import { Route as SettingsDevelopersRouteImport } from './routes/settings_.developers'
 import { Route as OwnerNameIndexRouteImport } from './routes/$owner.$name.index'
 import { Route as OwnerNamePullsRouteImport } from './routes/$owner.$name._pulls'
+import { Route as OwnerNameBranchesRouteImport } from './routes/$owner.$name.branches'
 import { Route as OwnerNameDiscussionsRouteImport } from './routes/$owner.$name.discussions'
 import { Route as OwnerNameForksRouteImport } from './routes/$owner.$name.forks'
 import { Route as OwnerNameGenerateRouteImport } from './routes/$owner.$name.generate'
@@ -43,6 +44,7 @@ import { Route as OwnerNameLabelsRouteImport } from './routes/$owner.$name.label
 import { Route as OwnerNameProjectsRouteImport } from './routes/$owner.$name.projects'
 import { Route as OwnerNameSettingsRouteImport } from './routes/$owner.$name.settings'
 import { Route as OwnerNameSetupRouteImport } from './routes/$owner.$name.setup'
+import { Route as OwnerNameTagsRouteImport } from './routes/$owner.$name.tags'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiDebugPerfRouteImport } from './routes/api/debug.perf'
 import { Route as ApiV3SplatRouteImport } from './routes/api/v3.$'
@@ -209,6 +211,11 @@ const OwnerNamePullsRoute = OwnerNamePullsRouteImport.update({
   id: '/_pulls',
   getParentRoute: () => OwnerNameRoute,
 } as any)
+const OwnerNameBranchesRoute = OwnerNameBranchesRouteImport.update({
+  id: '/branches',
+  path: '/branches',
+  getParentRoute: () => OwnerNameRoute,
+} as any)
 const OwnerNameDiscussionsRoute = OwnerNameDiscussionsRouteImport.update({
   id: '/discussions',
   path: '/discussions',
@@ -257,6 +264,11 @@ const OwnerNameSettingsRoute = OwnerNameSettingsRouteImport.update({
 const OwnerNameSetupRoute = OwnerNameSetupRouteImport.update({
   id: '/setup',
   path: '/setup',
+  getParentRoute: () => OwnerNameRoute,
+} as any)
+const OwnerNameTagsRoute = OwnerNameTagsRouteImport.update({
+  id: '/tags',
+  path: '/tags',
   getParentRoute: () => OwnerNameRoute,
 } as any)
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
@@ -534,6 +546,7 @@ export interface FileRoutesByFullPath {
   '/$owner/': typeof OwnerIndexRoute
   '/gist/': typeof GistIndexRoute
   '/repositories/': typeof RepositoriesIndexRoute
+  '/$owner/$name/branches': typeof OwnerNameBranchesRoute
   '/$owner/$name/discussions': typeof OwnerNameDiscussionsRouteWithChildren
   '/$owner/$name/forks': typeof OwnerNameForksRoute
   '/$owner/$name/generate': typeof OwnerNameGenerateRoute
@@ -544,6 +557,7 @@ export interface FileRoutesByFullPath {
   '/$owner/$name/projects': typeof OwnerNameProjectsRoute
   '/$owner/$name/settings': typeof OwnerNameSettingsRouteWithChildren
   '/$owner/$name/setup': typeof OwnerNameSetupRoute
+  '/$owner/$name/tags': typeof OwnerNameTagsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/debug/perf': typeof ApiDebugPerfRoute
   '/api/v3/$': typeof ApiV3SplatRoute
@@ -613,6 +627,7 @@ export interface FileRoutesByTo {
   '/gist': typeof GistIndexRoute
   '/repositories': typeof RepositoriesIndexRoute
   '/$owner/$name': typeof OwnerNameIndexRoute
+  '/$owner/$name/branches': typeof OwnerNameBranchesRoute
   '/$owner/$name/forks': typeof OwnerNameForksRoute
   '/$owner/$name/generate': typeof OwnerNameGenerateRoute
   '/$owner/$name/git-receive-pack': typeof OwnerNameGitReceivePackRoute
@@ -621,6 +636,7 @@ export interface FileRoutesByTo {
   '/$owner/$name/labels': typeof OwnerNameLabelsRoute
   '/$owner/$name/projects': typeof OwnerNameProjectsRoute
   '/$owner/$name/setup': typeof OwnerNameSetupRoute
+  '/$owner/$name/tags': typeof OwnerNameTagsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/debug/perf': typeof ApiDebugPerfRoute
   '/api/v3/$': typeof ApiV3SplatRoute
@@ -694,6 +710,7 @@ export interface FileRoutesById {
   '/gist/': typeof GistIndexRoute
   '/repositories/': typeof RepositoriesIndexRoute
   '/$owner/$name/_pulls': typeof OwnerNamePullsRouteWithChildren
+  '/$owner/$name/branches': typeof OwnerNameBranchesRoute
   '/$owner/$name/discussions': typeof OwnerNameDiscussionsRouteWithChildren
   '/$owner/$name/forks': typeof OwnerNameForksRoute
   '/$owner/$name/generate': typeof OwnerNameGenerateRoute
@@ -704,6 +721,7 @@ export interface FileRoutesById {
   '/$owner/$name/projects': typeof OwnerNameProjectsRoute
   '/$owner/$name/settings': typeof OwnerNameSettingsRouteWithChildren
   '/$owner/$name/setup': typeof OwnerNameSetupRoute
+  '/$owner/$name/tags': typeof OwnerNameTagsRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/debug/perf': typeof ApiDebugPerfRoute
   '/api/v3/$': typeof ApiV3SplatRoute
@@ -777,6 +795,7 @@ export interface FileRouteTypes {
     | '/$owner/'
     | '/gist/'
     | '/repositories/'
+    | '/$owner/$name/branches'
     | '/$owner/$name/discussions'
     | '/$owner/$name/forks'
     | '/$owner/$name/generate'
@@ -787,6 +806,7 @@ export interface FileRouteTypes {
     | '/$owner/$name/projects'
     | '/$owner/$name/settings'
     | '/$owner/$name/setup'
+    | '/$owner/$name/tags'
     | '/api/auth/$'
     | '/api/debug/perf'
     | '/api/v3/$'
@@ -856,6 +876,7 @@ export interface FileRouteTypes {
     | '/gist'
     | '/repositories'
     | '/$owner/$name'
+    | '/$owner/$name/branches'
     | '/$owner/$name/forks'
     | '/$owner/$name/generate'
     | '/$owner/$name/git-receive-pack'
@@ -864,6 +885,7 @@ export interface FileRouteTypes {
     | '/$owner/$name/labels'
     | '/$owner/$name/projects'
     | '/$owner/$name/setup'
+    | '/$owner/$name/tags'
     | '/api/auth/$'
     | '/api/debug/perf'
     | '/api/v3/$'
@@ -936,6 +958,7 @@ export interface FileRouteTypes {
     | '/gist/'
     | '/repositories/'
     | '/$owner/$name/_pulls'
+    | '/$owner/$name/branches'
     | '/$owner/$name/discussions'
     | '/$owner/$name/forks'
     | '/$owner/$name/generate'
@@ -946,6 +969,7 @@ export interface FileRouteTypes {
     | '/$owner/$name/projects'
     | '/$owner/$name/settings'
     | '/$owner/$name/setup'
+    | '/$owner/$name/tags'
     | '/api/auth/$'
     | '/api/debug/perf'
     | '/api/v3/$'
@@ -1193,6 +1217,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OwnerNamePullsRouteImport
       parentRoute: typeof OwnerNameRoute
     }
+    '/$owner/$name/branches': {
+      id: '/$owner/$name/branches'
+      path: '/branches'
+      fullPath: '/$owner/$name/branches'
+      preLoaderRoute: typeof OwnerNameBranchesRouteImport
+      parentRoute: typeof OwnerNameRoute
+    }
     '/$owner/$name/discussions': {
       id: '/$owner/$name/discussions'
       path: '/discussions'
@@ -1261,6 +1292,13 @@ declare module '@tanstack/react-router' {
       path: '/setup'
       fullPath: '/$owner/$name/setup'
       preLoaderRoute: typeof OwnerNameSetupRouteImport
+      parentRoute: typeof OwnerNameRoute
+    }
+    '/$owner/$name/tags': {
+      id: '/$owner/$name/tags'
+      path: '/tags'
+      fullPath: '/$owner/$name/tags'
+      preLoaderRoute: typeof OwnerNameTagsRouteImport
       parentRoute: typeof OwnerNameRoute
     }
     '/api/auth/$': {
@@ -1715,6 +1753,7 @@ const OwnerNameWikiPageRouteWithChildren =
 
 interface OwnerNameRouteChildren {
   OwnerNamePullsRoute: typeof OwnerNamePullsRouteWithChildren
+  OwnerNameBranchesRoute: typeof OwnerNameBranchesRoute
   OwnerNameDiscussionsRoute: typeof OwnerNameDiscussionsRouteWithChildren
   OwnerNameForksRoute: typeof OwnerNameForksRoute
   OwnerNameGenerateRoute: typeof OwnerNameGenerateRoute
@@ -1725,6 +1764,7 @@ interface OwnerNameRouteChildren {
   OwnerNameProjectsRoute: typeof OwnerNameProjectsRoute
   OwnerNameSettingsRoute: typeof OwnerNameSettingsRouteWithChildren
   OwnerNameSetupRoute: typeof OwnerNameSetupRoute
+  OwnerNameTagsRoute: typeof OwnerNameTagsRoute
   OwnerNameIndexRoute: typeof OwnerNameIndexRoute
   OwnerNameArchiveSplatRoute: typeof OwnerNameArchiveSplatRoute
   OwnerNameCommitShaRoute: typeof OwnerNameCommitShaRoute
@@ -1757,6 +1797,7 @@ interface OwnerNameRouteChildren {
 
 const OwnerNameRouteChildren: OwnerNameRouteChildren = {
   OwnerNamePullsRoute: OwnerNamePullsRouteWithChildren,
+  OwnerNameBranchesRoute: OwnerNameBranchesRoute,
   OwnerNameDiscussionsRoute: OwnerNameDiscussionsRouteWithChildren,
   OwnerNameForksRoute: OwnerNameForksRoute,
   OwnerNameGenerateRoute: OwnerNameGenerateRoute,
@@ -1767,6 +1808,7 @@ const OwnerNameRouteChildren: OwnerNameRouteChildren = {
   OwnerNameProjectsRoute: OwnerNameProjectsRoute,
   OwnerNameSettingsRoute: OwnerNameSettingsRouteWithChildren,
   OwnerNameSetupRoute: OwnerNameSetupRoute,
+  OwnerNameTagsRoute: OwnerNameTagsRoute,
   OwnerNameIndexRoute: OwnerNameIndexRoute,
   OwnerNameArchiveSplatRoute: OwnerNameArchiveSplatRoute,
   OwnerNameCommitShaRoute: OwnerNameCommitShaRoute,

@@ -72,6 +72,7 @@ function SidebarSearch({
 				/>
 				<input
 					ref={inputRef}
+					data-global-search
 					type="search"
 					value={value}
 					onChange={(e) => setValue(e.target.value)}
@@ -97,26 +98,6 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 		enabled: signedIn,
 	});
 	const searchRef = useRef<HTMLInputElement | null>(null);
-
-	// "/" focuses search from anywhere that isn't already a text field.
-	useEffect(() => {
-		const handler = (event: KeyboardEvent) => {
-			if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey)
-				return;
-			const target = event.target as HTMLElement | null;
-			if (
-				target &&
-				(target.tagName === "INPUT" ||
-					target.tagName === "TEXTAREA" ||
-					target.isContentEditable)
-			)
-				return;
-			event.preventDefault();
-			searchRef.current?.focus();
-		};
-		window.addEventListener("keydown", handler);
-		return () => window.removeEventListener("keydown", handler);
-	}, []);
 
 	return (
 		<nav

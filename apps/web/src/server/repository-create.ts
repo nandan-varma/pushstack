@@ -4,7 +4,6 @@ import { z } from "zod";
 import { db } from "#/db";
 import { repositories } from "#/db/app-schema";
 import {
-	MAX_ARCHIVE_BYTES,
 	MAX_REPO_DESCRIPTION_CHARS,
 	MAX_REPO_HOMEPAGE_CHARS,
 } from "#/lib/limits";
@@ -18,7 +17,7 @@ import {
 import { recordActivity } from "./activity";
 import { isUniqueViolation } from "./db-errors";
 import { createDefaultDiscussionCategories } from "./discussion-store";
-import { ArchiveLimitError, planArchive, readArchiveBlob } from "./git-read";
+import { ArchiveLimitError, planArchive } from "./git-read";
 import { deleteRepositoryStorage, initBareRepo } from "./git-repo";
 import { withRepositoryLock } from "./git-repo-lock";
 import { createInitialCommitUnlocked } from "./git-write";
@@ -201,18 +200,12 @@ export async function generateRepositoryFromTemplate(
 		template.name,
 		template.defaultBranch,
 	);
-	const budget = { remaining: MAX_ARCHIVE_BYTES };
 	const files: Array<{ path: string; content: Uint8Array }> = [];
 	for (const node of plan.nodes) {
 		if (node.kind !== "file") continue;
 		files.push({
 			path: node.path,
-			content: await readArchiveBlob(
-				template.owner.login,
-				template.name,
-				node.oid,
-				budget,
-			),
+			content: await plan.readBlob(node.oid),
 		});
 	}
 	if (files.length === 0) {
