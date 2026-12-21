@@ -205,7 +205,6 @@ export function createAuth({
 			},
 		},
 		plugins: [
-			tanstackStartCookies(),
 			// GitHub-only accounts have no password; one is still required where set.
 			twoFactor({ issuer: "PushStack", allowPasswordless: true }),
 			passkey({ rpName: "PushStack" }),
@@ -218,6 +217,9 @@ export function createAuth({
 				usernameValidator: (name) =>
 					STORAGE_NAME_RE.test(name) && !isReservedName(name),
 			}),
+			// Last: it copies the cookies earlier plugins' `hooks.after` set onto
+			// the TanStack Start response.
+			tanstackStartCookies(),
 		],
 	});
 }

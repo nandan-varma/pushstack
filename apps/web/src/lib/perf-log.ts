@@ -3,11 +3,11 @@
  * used by route loaders and queryFns. Server functions use
  * src/server/perf-log.ts, which prints one indented tree per request.
  *
- * Off in production by default, so visitors' consoles and the server's logs
- * stay quiet:
- * - browser: on in dev, or when localStorage[PERF_LOG_STORAGE_KEY] is "1"
- *   (Settings → Profile → Developer has the toggle);
- * - server: on in dev (not under test), or when PUSHSTACK_PERF_LOG=1.
+ * Off unless asked for, in dev as in production, so consoles and server logs
+ * carry only what needs attention:
+ * - browser: when localStorage[PERF_LOG_STORAGE_KEY] is "1" (Settings →
+ *   Profile → Developer has the toggle);
+ * - server: when PUSHSTACK_PERF_LOG=1 (`PUSHSTACK_PERF_LOG=1 pnpm dev`).
  */
 import { isNotFound, isRedirect } from "@tanstack/react-router";
 
@@ -16,9 +16,6 @@ export const PERF_LOG_STORAGE_KEY = "pushstack:perf-log";
 const side = typeof window === "undefined" ? "ssr" : "client";
 
 export function isPerfLogEnabled(): boolean {
-	// `import.meta.env` is Vite's; it is absent when a script (scripts/perf-*)
-	// imports app modules through plain tsx, which must not throw.
-	if (import.meta.env?.DEV && import.meta.env.MODE !== "test") return true;
 	if (side === "ssr") return process.env.PUSHSTACK_PERF_LOG === "1";
 	try {
 		return window.localStorage.getItem(PERF_LOG_STORAGE_KEY) === "1";

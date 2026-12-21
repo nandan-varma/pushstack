@@ -9,9 +9,8 @@
  * Router render carries it — see `src/router.tsx`), and written into the header
  * here, both from this same middleware call.
  *
- * Our own inline theme script is allowed by *hash* rather than by nonce. It is
- * a build-time constant (`src/lib/theme.ts`), and a hash needs nothing from the
- * client render, where a per-request nonce legitimately does not exist.
+ * Our own inline theme script is rendered with `ScriptOnce` (src/routes/__root.tsx):
+ * server-only and stamped with the same nonce, so it needs no exception here.
  *
  * `style-src` deliberately keeps `'unsafe-inline'` and carries no nonce:
  * Shiki's highlighted output puts theme colours in inline `style` *attributes*,
@@ -27,7 +26,6 @@
  */
 import { createMiddleware } from "@tanstack/react-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
-import { THEME_INIT_SCRIPT } from "#/lib/theme";
 
 const NONCE_BYTES = 16;
 
@@ -38,41 +36,14 @@ export function generateNonce(): string {
 	return btoa(binary);
 }
 
-async function sha256Base64(source: string): Promise<string> {
-	const digest = await crypto.subtle.digest(
-		"SHA-256",
-		new TextEncoder().encode(source),
-	);
-	let binary = "";
-	for (const byte of new Uint8Array(digest))
-		binary += String.fromCharCode(byte);
-	return btoa(binary);
-}
-
-/**
- * The theme script's hash, computed once per process. It is derived from the
- * same constant the root document renders, so the two cannot disagree.
- */
-let themeScriptHash: Promise<string> | undefined;
-
-function themeScriptSource(): Promise<string> {
-	themeScriptHash ??= sha256Base64(THEME_INIT_SCRIPT).then(
-		(hash) => `'sha256-${hash}'`,
-	);
-	return themeScriptHash;
-}
-
 /**
  * The policy. `nonce` is `null` only in a development build, where scripts are
  * additionally allowed inline so the dev server's own injected scripts run.
  */
-export async function contentSecurityPolicy(
-	nonce: string | null,
-): Promise<string> {
+export function contentSecurityPolicy(nonce: string | null): string {
 	const scriptSources = ["'self'"];
 	if (nonce) scriptSources.push(`'nonce-${nonce}'`);
 	else scriptSources.push("'unsafe-inline'");
-	scriptSources.push(await themeScriptSource());
 
 	return [
 		"default-src 'self'",
@@ -105,7 +76,7 @@ export const cspMiddleware = createMiddleware({ type: "request" }).server(
 			import.meta.env.PROD
 				? "Content-Security-Policy"
 				: "Content-Security-Policy-Report-Only",
-			await contentSecurityPolicy(nonce),
+			contentSecurityPolicy(nonce),
 		);
 		return next({ context: { nonce } });
 	},

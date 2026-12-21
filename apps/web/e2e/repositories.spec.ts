@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import {
+	closeWhenIdle,
 	dbClient,
 	deleteTestUser,
 	gotoAndWaitForHydration,
@@ -29,7 +30,7 @@ test.describe
 		});
 
 		test.afterAll(async () => {
-			await page.close();
+			await closeWhenIdle(page);
 			await deleteTestUser(testUser.email);
 		});
 

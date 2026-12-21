@@ -4,16 +4,20 @@
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
-			"outputs": ["dist/**", ".output/**", ".cloudflare/output/**"]
+			"outputs": ["dist/**", ".output/**", ".cloudflare/output/**"],
+			"outputLogs": "errors-only"
 		},
 		"typecheck": {
-			"dependsOn": ["^build"]
+			"dependsOn": ["^build"],
+			"outputLogs": "errors-only"
 		},
 		"test": {
-			"dependsOn": ["^build"]
+			"dependsOn": ["^build"],
+			"outputLogs": "new-only"
 		},
 		"smoke:git": {
-			"dependsOn": ["^build"]
+			"dependsOn": ["^build"],
+			"outputLogs": "new-only"
 		},
 		"dev": {
 			"dependsOn": ["^build"],
@@ -21,7 +25,8 @@
 			"persistent": true
 		},
 		"lint": {
-			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/biome.json"]
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/biome.json"],
+			"outputLogs": "errors-only"
 		}
 	},
 	"globalEnv": ["NODE_ENV", "CI"],

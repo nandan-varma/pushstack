@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { Page } from "@playwright/test";
 import { expect, test } from "@playwright/test";
 import {
+	closeWhenIdle,
 	createTestToken,
 	deleteTestUser,
 	gotoAndWaitForHydration,
@@ -100,7 +101,7 @@ test.describe
 		});
 
 		test.afterAll(async () => {
-			await page.close();
+			await closeWhenIdle(page);
 			await rm(homeDir, { recursive: true, force: true });
 			await rm(workDir, { recursive: true, force: true });
 			await deleteTestUser(testUser.email);

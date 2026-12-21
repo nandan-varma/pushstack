@@ -76,3 +76,12 @@ export async function gotoAndWaitForHydration(page: Page, path: string) {
 	await page.goto(path);
 	await page.waitForLoadState("networkidle");
 }
+
+/**
+ * Close a page once its requests have settled: closing mid-request aborts
+ * them, which the dev server and the page both log as errors.
+ */
+export async function closeWhenIdle(page: Page) {
+	await page.waitForLoadState("networkidle");
+	await page.close();
+}
