@@ -1,7 +1,9 @@
 import {
+	type DataTag,
 	infiniteQueryOptions,
 	keepPreviousData,
 	type QueryClient,
+	type QueryKey,
 	queryOptions,
 } from "@tanstack/react-query";
 import { MAX_LIST_SKIP, THREAD_PAGE_SIZE } from "#/lib/limits";
@@ -669,6 +671,72 @@ export function repositoryTreeEntriesQueryOptions({
 		queryFn: () => getTreeEntries({ data: { repoId, branchName, path } }),
 		staleTime: DEFAULT_STALE_TIME,
 	});
+}
+
+/**
+ * A tree page's response already holds the directory's entries, the branch
+ * list and the tip commit. Store them under the file tree's, the ref counts'
+ * and the latest-commit queries so the browser does not fetch them again; an
+ * entry at least as fresh as the page is left alone.
+ */
+export function seedFromTreePage(
+	queryClient: QueryClient,
+	page: { repoId: number; branchName: string; path?: string },
+) {
+	const state = queryClient.getQueryState(
+		repositoryTreePageQueryOptions(page).queryKey,
+	);
+	const data = state?.data;
+	if (!state || !data) return;
+	const updatedAt = state.dataUpdatedAt;
+	seedIfStale(
+		queryClient,
+		repositoryTreeEntriesQueryOptions(page).queryKey,
+		data.files,
+		updatedAt,
+	);
+	seedIfStale(
+		queryClient,
+		repositoryBranchesQueryOptions(page.repoId).queryKey,
+		data.branches,
+		updatedAt,
+	);
+	if (data.latestCommit) {
+		seedIfStale(
+			queryClient,
+			repositoryLatestCommitQueryOptions(page).queryKey,
+			[data.latestCommit],
+			updatedAt,
+		);
+	}
+}
+
+/** The first page of a branch's history starts with its tip: the latest-commit query's answer. */
+export function seedFromFirstCommitPage(
+	queryClient: QueryClient,
+	page: { repoId: number; branchName: string; limit: number },
+) {
+	const state = queryClient.getQueryState(
+		repositoryCommitsQueryOptions({ ...page, skip: 0 }).queryKey,
+	);
+	const tip = state?.data?.[0];
+	if (!state || !tip) return;
+	seedIfStale(
+		queryClient,
+		repositoryLatestCommitQueryOptions(page).queryKey,
+		[tip],
+		state.dataUpdatedAt,
+	);
+}
+
+function seedIfStale<T>(
+	queryClient: QueryClient,
+	key: DataTag<QueryKey, T, Error>,
+	data: T,
+	updatedAt: number,
+) {
+	if ((queryClient.getQueryState(key)?.dataUpdatedAt ?? 0) >= updatedAt) return;
+	queryClient.setQueryData(key, data, { updatedAt });
 }
 
 export function repositoryFileQueryOptions({

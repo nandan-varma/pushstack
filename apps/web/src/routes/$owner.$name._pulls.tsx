@@ -38,7 +38,6 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { backgroundQuery } from "@/lib/prefetch";
 import {
 	authSessionQueryOptions,
 	queryKeys,
@@ -62,11 +61,6 @@ export const Route = createFileRoute("/$owner/$name/_pulls")({
 		);
 		if (!repo) return;
 
-		// Branches only feed the "new PR" source/target selectors, not the list
-		// itself — fire-and-forget (same pattern as the tree page's loader) so
-		// a slow cold branch listing doesn't block the page from rendering the
-		// PR list, which is already fetched separately below.
-		backgroundQuery(queryClient, repositoryBranchesQueryOptions(repo.id));
 		await queryClient.ensureQueryData(
 			repositoryPullRequestSearchQueryOptions({
 				repoId: repo.id,
@@ -109,9 +103,11 @@ function PullRequestsPage() {
 		enabled: !!repo,
 	});
 
+	// Branches only feed the new pull request dialog's pickers: load them
+	// when it opens, not with every visit to the list.
 	const { data: branches } = useQuery({
 		...repositoryBranchesQueryOptions(repo?.id ?? 0),
-		enabled: !!repo,
+		enabled: !!repo && isCreateOpen,
 	});
 
 	const createMutation = useMutation({
