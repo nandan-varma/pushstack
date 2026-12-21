@@ -1,160 +1,107 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
-import type { ReactNode } from "react";
-import { BuiltWithItself } from "@/components/home/BuiltWithItself";
-import { LiveRepoPreview } from "@/components/home/LiveRepoPreview";
-import { ShippingFeatures } from "@/components/home/ShippingFeatures";
-import { useDemoRepository } from "@/components/home/useDemoRepository";
 import { buttonVariants } from "@/components/ui/button";
-import { DEMO_REPO, SITE_URL } from "@/lib/site";
+import { authSessionQueryOptions } from "@/lib/query-options";
+import { SITE_URL } from "@/lib/site";
 import { getSiteStats } from "@/server/site-stats";
+
+const HOST = new URL(SITE_URL).host;
 
 export const Route = createFileRoute("/")({
 	head: () => ({ links: [{ rel: "canonical", href: SITE_URL }] }),
+	beforeLoad: async ({ context: { queryClient } }) => {
+		// Signed in, `/` is the dashboard, as on GitHub.
+		const session = await queryClient.ensureQueryData(
+			authSessionQueryOptions(),
+		);
+		if (session?.user) throw redirect({ to: "/dashboard" });
+	},
 	loader: () => getSiteStats(),
 	component: LandingPage,
 });
 
+const MOVE_STEPS = [
+	{
+		label: "Sign in the GitHub CLI",
+		command: `gh auth login --hostname ${HOST}`,
+	},
+	{
+		label: "Create the repository",
+		command: `GH_HOST=${HOST} gh repo create my-app --private`,
+	},
+	{
+		label: "Push everything: branches, tags, history",
+		command: `git push --mirror https://${HOST}/you/my-app.git`,
+	},
+] as const;
+
 function LandingPage() {
 	const { restOperations } = Route.useLoaderData();
-	const { commits, branch } = useDemoRepository();
-	const compareSpec = commits?.[1]
-		? `${commits[1].sha}...${branch}`
-		: undefined;
 	return (
-		<div className="overflow-hidden">
-			<Hero />
-			<ShippingFeatures compareSpec={compareSpec} />
-			<ApiSection restOperations={restOperations} />
-			<BuiltWithItself />
-			<FinalCta />
-		</div>
-	);
-}
-
-function Hero() {
-	return (
-		<section className="relative isolate border-b border-bjork-border-muted">
+		<section className="relative isolate overflow-hidden">
 			<div className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_60%_55%_at_80%_0%,var(--bjork-accent-soft),transparent)]" />
-			<div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-12 px-4 pt-14 pb-16 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:items-center lg:pt-20 lg:pb-24">
-				<div className="rise-in min-w-0">
+			<div className="mx-auto grid min-h-[calc(100dvh-4rem)] max-w-[1200px] grid-cols-1 content-center gap-12 px-4 py-14 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] lg:items-center">
+				<div className="min-w-0">
 					<p className="font-mono text-[11px] font-medium tracking-[0.14em] text-bjork-accent uppercase">
-						Your next project starts here
+						Works with stock gh
 					</p>
 					<h1 className="mt-4 text-[2.75rem] leading-[1.05] font-semibold tracking-[-0.045em] text-balance text-bjork-text sm:text-6xl">
-						A new home for your code. Keep the way you work.
+						Your GitHub workflow, at a new address.
 					</h1>
 					<p className="mt-5 max-w-xl text-lg leading-8 text-pretty text-bjork-text-muted">
-						Bring your code, your ideas, and the people you build with.
-						PushStack keeps your repositories, issues, and pull requests
-						together, with the familiar tools and workflows you already know.
+						PushStack is a code forge that follows GitHub: repositories, issues,
+						pull requests, and the REST and GraphQL APIs the GitHub CLI uses.
+						Your scripts and <code>gh</code> keep working; only the hostname
+						changes.
 					</p>
 					<div className="mt-8 flex flex-wrap gap-3">
 						<Link to="/signup" className={buttonVariants({ size: "lg" })}>
-							Make yourself at home
+							Create your account
 							<ArrowRight aria-hidden="true" />
 						</Link>
 						<Link
-							to="/$owner/$name"
-							params={DEMO_REPO}
+							to="/login"
 							className={buttonVariants({ variant: "outline", size: "lg" })}
 						>
-							Take a look around
+							Sign in or continue with GitHub
 						</Link>
 					</div>
-				</div>
-				<div className="rise-in min-w-0 [animation-delay:120ms]">
-					<LiveRepoPreview />
-				</div>
-			</div>
-		</section>
-	);
-}
-
-function ApiSection({ restOperations }: { restOperations: number }) {
-	return (
-		<section
-			aria-labelledby="api-heading"
-			className="border-y border-bjork-border-muted bg-bjork-panel"
-		>
-			<div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-10 px-4 py-16 sm:px-6 sm:py-20 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center">
-				<div>
-					<h2
-						id="api-heading"
-						className="text-3xl font-semibold tracking-[-0.035em] text-bjork-text"
-					>
-						Your tools can come with you.
-					</h2>
-					<p className="mt-4 leading-7 text-bjork-text-muted">
-						You’ve put time into your workflow. Keep using the GitHub CLI and
-						the API requests you know, with PushStack as their new address. We
-						check {restOperations} REST operations for compatibility, and our
-						GraphQL API supports the requests <code>gh</code> needs.
-					</p>
-					<Link
-						to="/about"
-						className="mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-bjork-accent hover:underline"
-					>
-						Get to know PushStack
-						<ArrowRight aria-hidden="true" className="size-4" />
-					</Link>
-				</div>
-				<div className="space-y-3 font-mono text-[13px]">
-					<CodeCard label="GitHub" muted>
-						curl -H "Authorization: token $GH_TOKEN" \{"\n"}
-						{"  "}https://api.github.com/repos/acme/app/issues
-					</CodeCard>
-					<CodeCard label="PushStack">
-						curl -H "Authorization: token $PST_TOKEN" \{"\n"}
-						{"  "}
-						<span className="text-bjork-accent">{SITE_URL}/api/v3</span>
-						/repos/acme/app/issues
-					</CodeCard>
-				</div>
-			</div>
-		</section>
-	);
-}
-
-function CodeCard({
-	label,
-	muted = false,
-	children,
-}: {
-	label: string;
-	muted?: boolean;
-	children: ReactNode;
-}) {
-	return (
-		<figure className="overflow-hidden rounded-[16px] border border-bjork-border bg-bjork-field-inset shadow-(--bjork-shadow-inset)">
-			<figcaption className="border-b border-bjork-border-muted px-4 py-2 font-sans text-[11px] font-medium tracking-[0.12em] text-bjork-text-soft uppercase">
-				{label}
-			</figcaption>
-			<pre
-				className={`overflow-x-auto px-4 py-3 leading-6 whitespace-pre ${muted ? "text-bjork-text-soft" : "text-bjork-text-strong"}`}
-			>
-				{children}
-			</pre>
-		</figure>
-	);
-}
-
-function FinalCta() {
-	return (
-		<section className="mx-auto max-w-[1200px] px-4 py-12 sm:px-6 sm:py-16">
-			<div className="flex flex-col items-start justify-between gap-6 rounded-[24px] border border-bjork-border-muted bg-bjork-surface p-8 shadow-(--bjork-shadow-surface) sm:flex-row sm:items-center sm:p-10">
-				<div>
-					<h2 className="text-2xl font-semibold tracking-[-0.03em] text-bjork-text sm:text-3xl">
-						Ready for your first push?
-					</h2>
-					<p className="mt-2 text-bjork-text-muted">
-						Start with a repository. Make something you care about.
+					<p className="mt-6 text-sm text-bjork-text-soft">
+						{restOperations} REST operations checked against GitHub's API.{" "}
+						<Link
+							to="/about"
+							className="font-medium text-bjork-text-muted hover:text-bjork-text hover:underline"
+						>
+							About PushStack
+						</Link>
 					</p>
 				</div>
-				<Link to="/signup" className={buttonVariants({ size: "lg" })}>
-					Create your account
-					<ArrowRight aria-hidden="true" />
-				</Link>
+				<figure
+					aria-labelledby="move-heading"
+					className="min-w-0 overflow-hidden rounded-[20px] border border-bjork-border bg-bjork-field-inset shadow-(--bjork-shadow-inset)"
+				>
+					<figcaption
+						id="move-heading"
+						className="border-b border-bjork-border-muted px-5 py-3 text-sm font-medium text-bjork-text"
+					>
+						Move a repository in three commands
+					</figcaption>
+					<ol className="divide-y divide-bjork-border-muted">
+						{MOVE_STEPS.map((step, index) => (
+							<li key={step.command} className="px-5 py-4">
+								<p className="text-xs text-bjork-text-soft">
+									<span className="font-mono text-bjork-accent">
+										{index + 1}.
+									</span>{" "}
+									{step.label}
+								</p>
+								<pre className="mt-1.5 overflow-x-auto font-mono text-[13px] leading-6 whitespace-pre text-bjork-text-strong">
+									{step.command}
+								</pre>
+							</li>
+						))}
+					</ol>
+				</figure>
 			</div>
 		</section>
 	);

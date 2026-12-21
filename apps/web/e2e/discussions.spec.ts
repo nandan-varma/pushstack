@@ -45,6 +45,9 @@ test.describe
 			await page.locator("input#password").fill(user.password);
 			await page.click('button[type="submit"]');
 			await expect(page).toHaveURL(/\/dashboard/, { timeout: 15000 });
+			// Signed in, the home page is the dashboard.
+			await page.goto("/");
+			await expect(page).toHaveURL(/\/dashboard$/);
 		});
 
 		test("creates a repository with an empty forum", async () => {
