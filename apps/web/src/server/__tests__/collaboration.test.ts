@@ -229,7 +229,7 @@ describe("search, activity and profiles", () => {
 	it("finds issues and pull requests, narrowed with is: as on GitHub", async () => {
 		signOut();
 		const found = await search.searchIssues({
-			data: { query: "bug is:issue" },
+			data: { query: "bug", kind: "issue" },
 		});
 		const titles = found.items.map((thread) => thread.title);
 		expect(titles).toContain("Bug");
@@ -241,7 +241,9 @@ describe("search, activity and profiles", () => {
 			number: 1,
 		});
 
-		const pulls = await search.searchIssues({ data: { query: "bug is:pr" } });
+		const pulls = await search.searchIssues({
+			data: { query: "bug", kind: "pr" },
+		});
 		expect(pulls.items.map((thread) => thread.title)).toContain("Fix the bug");
 		expect(pulls.items.every((thread) => thread.kind === "pull_request")).toBe(
 			true,
@@ -251,7 +253,9 @@ describe("search, activity and profiles", () => {
 	it("refuses an issue search qualifier it does not serve", async () => {
 		signOut();
 		await expect(
-			search.searchIssues({ data: { query: "bug repo:a/b repo:c/d" } }),
+			search.searchIssues({
+				data: { query: "bug repo:a/b repo:c/d", kind: "issue" },
+			}),
 		).rejects.toThrow("Only one repo: and one user: qualifier is served");
 	});
 

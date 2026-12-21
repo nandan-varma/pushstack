@@ -480,7 +480,7 @@ export function searchIssuesQueryOptions(kind: "issue" | "pr", query: string) {
 		queryKey: queryKeys.searchIssues(kind, query),
 		queryFn: () =>
 			perfTime(`query searchIssues ${kind} "${query}"`, () =>
-				searchIssues({ data: { query: `${query} is:${kind}` } }),
+				searchIssues({ data: { query, kind } }),
 			),
 		staleTime: SEARCH_STALE_TIME,
 	});

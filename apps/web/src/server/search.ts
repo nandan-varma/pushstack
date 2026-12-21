@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { and, desc, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
+import { MAX_SEARCH_QUERY_CHARS } from "#/lib/limits";
 import { parseRepositoryQuery } from "#/lib/topics";
 import { listUserActivity } from "./activity";
 import { jsonArrayContains, likeContains } from "./db-filters";
@@ -12,7 +13,7 @@ import { getCurrentUserOptional } from "./session";
 import { searchThreads } from "./thread-search";
 
 const searchSchema = z.object({
-	query: z.string().trim().min(1).max(100),
+	query: z.string().trim().min(1).max(MAX_SEARCH_QUERY_CHARS),
 	limit: z.number().int().min(1).max(100).default(20),
 });
 
@@ -68,11 +69,11 @@ export const searchUsers = createServerFn({ method: "GET" })
  * tabs (`is:issue` / `is:pr` narrow them, as on GitHub).
  */
 export const searchIssues = createServerFn({ method: "GET" })
-	.validator(searchSchema.extend({ query: z.string().trim().min(1).max(256) }))
+	.validator(searchSchema.extend({ kind: z.enum(["issue", "pr"]) }))
 	.handler(async ({ data }) => {
 		const currentUser = await getCurrentUserOptional();
 		const { threads, total } = await searchThreads(
-			data.query,
+			`${data.query} is:${data.kind}`,
 			currentUser?.id ?? null,
 			{ limit: data.limit, offset: 0 },
 		);

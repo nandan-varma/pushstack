@@ -13,6 +13,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { MAX_SEARCH_QUERY_CHARS } from "@/lib/limits";
 import {
 	searchIssuesQueryOptions,
 	searchRepositoriesQueryOptions,
@@ -33,8 +34,6 @@ const SEARCH_TYPES: readonly SearchType[] = [
 	"pullrequests",
 	"users",
 ];
-/** The longest query the search accepts (server functions validate the same). */
-const MAX_QUERY = 100;
 
 function searchTypeOf(value: unknown): SearchType | undefined {
 	return SEARCH_TYPES.find((type) => type !== "repositories" && type === value);
@@ -131,7 +130,7 @@ function SearchPage() {
 						value={inputValue}
 						onChange={(e) => setInputValue(e.target.value)}
 						placeholder="Search repositories, issues, pull requests and people"
-						maxLength={MAX_QUERY}
+						maxLength={MAX_SEARCH_QUERY_CHARS}
 						aria-label="Search query"
 						className="h-12 pl-12 text-base md:text-[15px]"
 					/>
