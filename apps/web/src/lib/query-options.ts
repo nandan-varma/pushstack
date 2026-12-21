@@ -1061,13 +1061,18 @@ export function notificationsQueryOptions(filter: {
 	});
 }
 
-/** The header badge; refreshed every minute while a tab is open. */
+/**
+ * The header badge: rechecked when the tab regains focus (once a minute at
+ * most) and every five minutes while it stays visible; a hidden tab never
+ * polls.
+ */
 export function unreadNotificationCountQueryOptions() {
 	return queryOptions({
 		queryKey: queryKeys.unreadNotificationCount,
 		queryFn: () => getUnreadNotificationCount(),
-		staleTime: 30_000,
-		refetchInterval: 60_000,
+		staleTime: 60_000,
+		refetchOnWindowFocus: true,
+		refetchInterval: 5 * 60_000,
 	});
 }
 

@@ -40,6 +40,13 @@ description: "Caching tiers, parallelism and the perf-log convention."
 9. **Pushes** — receive-pack streams the pack into R2 while indexing it,
    checks repository totals from pack metadata, and publishes refs through RepoStore.
 
+## Streamed bodies leave the request scope
+
+A response body is pulled by the runtime after the handler returns, outside
+the AsyncLocalStorage scope that `repoFor` keys its per-request handle by. A
+stream that reads git (archives) must capture its repository handle before
+returning, or every read builds a fresh handle and lists the packs again.
+
 ## Unblock the route, then parallelise
 
 A loader should await only what the HTML needs. Everything else goes through
@@ -77,11 +84,11 @@ sub-calls in `perfStep`. That breakdown is how every fix here was found.
 ## Freshness signalling
 
 Long `staleTime`s mean a page can show data someone else has since changed.
-Instead of shortening them, `useBranchUpdateBanner` adds a 60s
-`refetchInterval` with `refetchIntervalInBackground` to the *same* query
-`CommitSummaryBar` already reads: one cache entry serves both "is there
-something new" and "what is new", and a backgrounded tab is already correct
-when the user returns. Reload awaits `invalidateQueries(["repos", repoId])`,
+Instead of shortening them or polling, `useBranchUpdateBanner` refetches the
+*same* query `CommitSummaryBar` already reads when the tab regains focus: one
+cache entry serves both "is there something new" and "what is new", and an
+idle tab makes no requests. Prefer focus refetches over intervals; the unread
+notification badge is the one interval (five minutes, visible tabs only). Reload awaits `invalidateQueries(["repos", repoId])`,
 which covers every repo-scoped key and refetches only mounted queries, so the
 banner dismisses knowing everything is current. Reach for a separate minimal
 query only when the display data is too expensive to poll on a timer.

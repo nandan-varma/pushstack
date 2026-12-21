@@ -1,17 +1,26 @@
 import { Link } from "@tanstack/react-router";
 import { Check, Copy } from "lucide-react";
-import { type ComponentPropsWithoutRef, useMemo, useRef } from "react";
+import {
+	type ComponentPropsWithoutRef,
+	isValidElement,
+	type ReactNode,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
+import type { ThemedToken } from "shiki";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useThreadReferenceResolver } from "@/hooks/use-thread-reference-resolver";
 import { rawFileUrl } from "@/lib/file-view";
 import { createAutolinkReferencesPlugin } from "@/lib/remark-autolink-references";
 import { createWikiLinksPlugin } from "@/lib/remark-wiki-links";
 import { resolveRepoRelativePath } from "@/lib/repo-path";
+import { requestHighlightTokens } from "@/lib/syntax-highlight-client";
 
 interface MarkdownRendererProps {
 	content: string;
@@ -95,14 +104,82 @@ export function isSafeImageSrc(src: string): boolean {
 	return hasSafeScheme(src, true);
 }
 
+/** A fenced block's text and `language-*` class, from the `<code>` it wraps. */
+function fencedCode(children: ReactNode) {
+	if (!isValidElement<{ className?: string; children?: ReactNode }>(children)) {
+		return null;
+	}
+	const { className, children: text } = children.props;
+	if (typeof text !== "string") return null;
+	const lang = /(?:^|\s)language-(\S+)/.exec(className ?? "")?.[1];
+	return { text, lang, className };
+}
+
+/**
+ * Shiki tokens for a fenced block with a language, highlighted off the main
+ * thread like source files. The block renders as plain text first (and on
+ * the server), and the same text in the same `<pre>` afterwards, so nothing
+ * moves when the colors arrive.
+ */
+function useCodeTokens(text: string | undefined, lang: string | undefined) {
+	const [tokens, setTokens] = useState<ThemedToken[][] | null>(null);
+	useEffect(() => {
+		setTokens(null);
+		if (text === undefined || !lang) return;
+		let cancelled = false;
+		requestHighlightTokens(text, lang).then(
+			(result) => {
+				if (!cancelled) setTokens(result);
+			},
+			// Unhighlighted text is the complete fallback.
+			() => {},
+		);
+		return () => {
+			cancelled = true;
+		};
+	}, [text, lang]);
+	return tokens;
+}
+
+function TokenLines({ tokens }: { tokens: ThemedToken[][] }) {
+	let offset = 0;
+	return tokens.map((line, index) => {
+		const lineStart = offset;
+		const spans = line.map((token) => {
+			const start = offset;
+			offset += token.content.length;
+			return (
+				<span key={start} style={token.htmlStyle as React.CSSProperties}>
+					{token.content}
+				</span>
+			);
+		});
+		offset += 1;
+		return (
+			<span key={`line-${lineStart}`}>
+				{spans}
+				{index < tokens.length - 1 ? "\n" : null}
+			</span>
+		);
+	});
+}
+
 function CodeBlock({ children, ...props }: ComponentPropsWithoutRef<"pre">) {
 	const preRef = useRef<HTMLPreElement>(null);
 	const { copied, copy } = useCopyToClipboard();
+	const fenced = fencedCode(children);
+	const tokens = useCodeTokens(fenced?.text, fenced?.lang);
 
 	return (
 		<div className="group relative">
 			<pre ref={preRef} {...props}>
-				{children}
+				{fenced && tokens ? (
+					<code className={fenced.className}>
+						<TokenLines tokens={tokens} />
+					</code>
+				) : (
+					children
+				)}
 			</pre>
 			<button
 				type="button"
@@ -341,10 +418,7 @@ export default function MarkdownRenderer({
 		<div className={`markdown-body ${className}`}>
 			<ReactMarkdown
 				remarkPlugins={remarkPlugins}
-				rehypePlugins={[
-					[rehypeSlug, { prefix: HEADING_ID_PREFIX }],
-					rehypeHighlight,
-				]}
+				rehypePlugins={[[rehypeSlug, { prefix: HEADING_ID_PREFIX }]]}
 				components={components}
 				// react-markdown's own default urlTransform blocks any scheme
 				// outside (https?|ircs?|mailto|xmpp) — including data:, which

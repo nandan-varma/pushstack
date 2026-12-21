@@ -237,9 +237,9 @@
 		border-radius: 6px;
 	}
 
-	/* Fenced code: an inset well on the page's own surface. Token colours
-     come from the --hl-* theme variables (styles.css), so code follows the
-     light and dark themes like everything around it. */
+	/* Fenced code: an inset well on the page's own surface. Shiki's token
+     colours (styles.css) follow the light and dark themes like everything
+     around it. */
 	.markdown-body pre {
 		padding: 0.875rem 1rem;
 		overflow: auto;
