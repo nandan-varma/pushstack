@@ -1,13 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-	Check,
-	Copy,
-	Download,
-	FileCode,
-	Link2,
-	UserRound,
-} from "lucide-react";
+import { Check, Copy, Download, Link2 } from "lucide-react";
 import { lazy, Suspense } from "react";
 import {
 	FileCommitBanner,
@@ -344,7 +337,7 @@ function FileBlobPage() {
 	);
 }
 
-/** Copy, raw, permalink and download as one quiet icon group. */
+/** Blame and Raw as GitHub labels them, then copy, permalink and download icons. */
 function FileActions({
 	rawUrl,
 	fileName,
@@ -362,8 +355,26 @@ function FileActions({
 	const contentCopy = useCopyToClipboard();
 	const linkCopy = useCopyToClipboard();
 	const iconButton = buttonVariants({ variant: "ghost", size: "icon-sm" });
+	const textButton = buttonVariants({ variant: "ghost", size: "sm" });
 	return (
 		<div className="flex items-center gap-0.5">
+			{blame && (
+				<Link
+					to="/$owner/$name/blame/$branch/$"
+					params={{
+						owner: blame.owner,
+						name: blame.name,
+						branch: blame.branch,
+						_splat: blame.path,
+					}}
+					className={textButton}
+				>
+					Blame
+				</Link>
+			)}
+			<a href={rawUrl} target="_blank" rel="noreferrer" className={textButton}>
+				Raw
+			</a>
 			{content !== undefined && (
 				<button
 					type="button"
@@ -375,22 +386,6 @@ function FileActions({
 					{contentCopy.copied ? <Check className="text-success" /> : <Copy />}
 				</button>
 			)}
-			{blame && (
-				<Link
-					to="/$owner/$name/blame/$branch/$"
-					params={{
-						owner: blame.owner,
-						name: blame.name,
-						branch: blame.branch,
-						_splat: blame.path,
-					}}
-					className={iconButton}
-					aria-label="Blame"
-					title="Blame"
-				>
-					<UserRound />
-				</Link>
-			)}
 			<button
 				type="button"
 				className={iconButton}
@@ -401,16 +396,6 @@ function FileActions({
 			>
 				{linkCopy.copied ? <Check className="text-success" /> : <Link2 />}
 			</button>
-			<a
-				href={rawUrl}
-				target="_blank"
-				rel="noreferrer"
-				className={iconButton}
-				aria-label="View raw"
-				title="View raw"
-			>
-				<FileCode />
-			</a>
 			<a
 				href={rawUrl}
 				download={fileName}

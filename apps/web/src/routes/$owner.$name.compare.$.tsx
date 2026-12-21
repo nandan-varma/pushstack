@@ -5,6 +5,7 @@ import { useState } from "react";
 import { EmptyState } from "@/components/EmptyState";
 import { FileDiffViewer } from "@/components/FileDiffViewer";
 import { Toolbar } from "@/components/layout/page";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { PageHeader } from "@/components/PageHeader";
 import { CommitList } from "@/components/repo/CommitList";
 import { ForkPullRequestButton } from "@/components/repo/ForkPullRequestButton";
@@ -21,7 +22,6 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { parseCompareSpec, splitPatchSuffix } from "@/lib/compare-spec";
 import { backgroundQuery } from "@/lib/prefetch";
 import {
@@ -272,7 +272,8 @@ function ComparePage() {
 							)}
 							<div className="space-y-1.5">
 								<Label htmlFor="compare-body">Description</Label>
-								<Textarea
+								<MarkdownEditor
+									previewRepo={{ owner, name, id: repo?.id }}
 									id="compare-body"
 									value={body}
 									onChange={(e) => setBody(e.target.value)}

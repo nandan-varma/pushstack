@@ -13,7 +13,7 @@ type MarkdownEditorProps = ComponentProps<"textarea"> & {
 export interface PreviewRepo {
 	owner: string;
 	name: string;
-	id: number;
+	id?: number;
 }
 
 /**

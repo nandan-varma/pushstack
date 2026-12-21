@@ -8,6 +8,7 @@ import {
 import { ArrowRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Toolbar } from "@/components/layout/page";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { ThreadSearchBox } from "@/components/ThreadSearchBox";
 import { NewThreadDialog } from "@/components/thread-list/NewThreadDialog";
 import {
@@ -37,7 +38,6 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
-import { Textarea } from "@/components/ui/textarea";
 import { backgroundQuery } from "@/lib/prefetch";
 import {
 	authSessionQueryOptions,
@@ -278,7 +278,8 @@ function PullRequestsPage() {
 									</div>
 									<div className="space-y-1.5">
 										<Label htmlFor="body">Description</Label>
-										<Textarea
+										<MarkdownEditor
+											previewRepo={{ owner, name, id: repo?.id }}
 											id="body"
 											value={newPR.body}
 											onChange={(e) =>

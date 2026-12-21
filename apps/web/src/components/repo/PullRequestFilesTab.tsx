@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { lazy, type ReactNode, Suspense, useMemo, useState } from "react";
 import { FileDiffViewer } from "@/components/FileDiffViewer";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { RelativeTime } from "@/components/RelativeTime";
 import { useToast } from "@/components/toast-provider";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -23,7 +24,6 @@ import {
 	PopoverTrigger,
 } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { anchorKey, type DiffAnchor } from "@/lib/diff";
 import {
 	pullRequestPendingReviewQueryOptions,
@@ -288,7 +288,7 @@ export function PullRequestFilesTab({
 						you can see them until you submit.
 					</p>
 				)}
-				<Textarea
+				<MarkdownEditor
 					aria-label="Review summary"
 					value={summary}
 					onChange={(event) => setSummary(event.target.value)}
@@ -560,7 +560,7 @@ function Composer({
 	return (
 		<div className="space-y-2">
 			<p className="text-xs text-muted-foreground">{label}</p>
-			<Textarea
+			<MarkdownEditor
 				aria-label={label}
 				value={value}
 				onChange={(event) => onChange(event.target.value)}

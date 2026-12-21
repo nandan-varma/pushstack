@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Panel } from "@/components/layout/panel";
+import { MarkdownEditor } from "@/components/MarkdownEditor";
 import { useToast } from "@/components/toast-provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,6 @@ import {
 	SelectTrigger,
 	SelectValue,
 } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
 import { MAX_BODY_CHARS, MAX_THREAD_TITLE_CHARS } from "@/lib/limits";
 import { createDiscussion } from "@/server/discussions";
 
@@ -85,7 +85,8 @@ export function DiscussionComposer({
 			</div>
 			<div className="space-y-1.5">
 				<Label htmlFor="discussion-body">Body</Label>
-				<Textarea
+				<MarkdownEditor
+					previewRepo={{ owner, name, id: repoId }}
 					id="discussion-body"
 					value={body}
 					maxLength={MAX_BODY_CHARS}
