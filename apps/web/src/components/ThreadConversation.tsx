@@ -99,6 +99,11 @@ export function ThreadConversation({
 					onSubmit={submit}
 					isPending={commentMutation.isPending}
 					secondaryAction={composerAction}
+					previewRepo={{
+						owner: timeline.owner,
+						name: timeline.name,
+						id: timeline.repoId,
+					}}
 				/>
 			) : !session?.user ? (
 				<SignInToComment />

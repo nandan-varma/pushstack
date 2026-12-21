@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Panel, PanelFooter } from "@/components/layout/panel";
+import { MarkdownEditor, type PreviewRepo } from "@/components/MarkdownEditor";
 import { Button } from "@/components/ui/button";
 import { LoadingButton } from "@/components/ui/loading-button";
-import { Textarea } from "@/components/ui/textarea";
 
 /**
  * The reply box at the foot of a thread. `secondaryAction` sits beside the
@@ -17,7 +17,10 @@ export function CommentForm({
 	isPending,
 	disabled,
 	secondaryAction,
+	previewRepo,
 }: {
+	/** The repository the preview resolves references and links in. */
+	previewRepo?: PreviewRepo;
 	value: string;
 	onChange: (value: string) => void;
 	onSubmit: () => void;
@@ -31,7 +34,8 @@ export function CommentForm({
 				Add a comment
 			</h2>
 			<div className="p-3">
-				<Textarea
+				<MarkdownEditor
+					previewRepo={previewRepo}
 					aria-labelledby="comment-form-heading"
 					value={value}
 					onChange={(e) => onChange(e.target.value)}

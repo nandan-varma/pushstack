@@ -51,26 +51,41 @@ export function SettingsLayout({
 				<h1 className="mb-3 text-[22px] font-semibold tracking-[-0.025em] text-bjork-text">
 					{title}
 				</h1>
-				{actions && <div className="mb-4">{actions}</div>}
-				<nav aria-label="Settings sections" className="hidden lg:block">
-					<ul className="space-y-0.5">
-						{sections.map(({ id, label, danger }) => (
-							<li key={id} className={cn(danger && "mt-3")}>
-								<a
-									href={`#${id}`}
-									aria-current={current === id ? "location" : undefined}
-									className={cn(
-										"flex h-8 items-center rounded-[9px] px-2.5 text-sm text-bjork-text-muted transition-[background-color,color] duration-150 hover:bg-bjork-surface-hover hover:text-bjork-text",
-										"aria-[current=location]:bg-bjork-surface-active aria-[current=location]:font-medium aria-[current=location]:text-bjork-text",
-										danger && "text-destructive hover:text-destructive",
-									)}
-								>
-									{label}
-								</a>
-							</li>
-						))}
-					</ul>
-				</nav>
+				{actions && (
+					<div className="mb-4 border-b border-bjork-border-muted pb-4">
+						{actions}
+					</div>
+				)}
+				{sections.length > 1 && (
+					<nav
+						aria-labelledby="settings-sections-heading"
+						className="hidden lg:block"
+					>
+						<h2
+							id="settings-sections-heading"
+							className="mb-1.5 px-2.5 text-xs font-medium text-bjork-text-soft"
+						>
+							On this page
+						</h2>
+						<ul className="space-y-0.5">
+							{sections.map(({ id, label, danger }) => (
+								<li key={id} className={cn(danger && "mt-3")}>
+									<a
+										href={`#${id}`}
+										aria-current={current === id ? "location" : undefined}
+										className={cn(
+											"flex h-8 items-center rounded-[9px] px-2.5 text-sm text-bjork-text-muted transition-[background-color,color] duration-150 hover:bg-bjork-surface-hover hover:text-bjork-text",
+											"aria-[current=location]:bg-bjork-surface-active aria-[current=location]:font-medium aria-[current=location]:text-bjork-text",
+											danger && "text-destructive hover:text-destructive",
+										)}
+									>
+										{label}
+									</a>
+								</li>
+							))}
+						</ul>
+					</nav>
+				)}
 			</div>
 			<div className="min-w-0 space-y-4">
 				{sections.map(({ id, content }) => (

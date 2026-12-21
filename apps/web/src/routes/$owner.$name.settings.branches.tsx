@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { BranchesSection } from "@/components/settings/BranchesSection";
+import { RepoSettingsNav } from "@/components/settings/RepoSettingsNav";
 import { repositoryByNameQueryOptions } from "@/lib/query-options";
 
 export const Route = createFileRoute("/$owner/$name/settings/branches")({
@@ -19,15 +20,7 @@ function BranchesSettingsPage() {
 	return (
 		<SettingsLayout
 			title="Branch protection"
-			actions={
-				<Link
-					to="/$owner/$name/settings"
-					params={{ owner, name }}
-					className="text-sm text-bjork-text-muted hover:text-bjork-accent"
-				>
-					← Repository settings
-				</Link>
-			}
+			actions={<RepoSettingsNav owner={owner} name={name} />}
 			sections={[
 				{
 					id: "branches",

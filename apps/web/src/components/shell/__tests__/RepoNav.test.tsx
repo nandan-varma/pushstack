@@ -7,7 +7,6 @@ import {
 	RouterProvider,
 } from "@tanstack/react-router";
 import { render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import { RepoNav } from "../RepoNav";
 
@@ -28,11 +27,7 @@ vi.mock("@/components/repo/RepoStar", () => ({ RepoStar: () => null }));
 vi.mock("@/components/repo/RepoFork", () => ({ RepoFork: () => null }));
 vi.mock("@/components/repo/SyncFork", () => ({ SyncFork: () => null }));
 
-async function renderNavigation({
-	wiki = false,
-	hasIssues = true,
-	branch = "main",
-} = {}) {
+async function renderNavigation({ wiki = false, hasIssues = true } = {}) {
 	const root = createRootRoute();
 	const route = createRoute({
 		getParentRoute: () => root,
@@ -43,9 +38,7 @@ async function renderNavigation({
 		routeTree: root.addChildren([route]),
 		history: createMemoryHistory({
 			initialEntries: [
-				wiki
-					? "/owner/project/wiki/Home"
-					: `/owner/project/tree/${encodeURIComponent(branch)}/`,
+				wiki ? "/owner/project/wiki/Home" : "/owner/project/tree/main/",
 			],
 		}),
 	});
@@ -70,22 +63,11 @@ async function renderNavigation({
 	);
 }
 
-test("repository pages offer one labeled clone URL and copy its value", async () => {
-	const user = userEvent.setup();
-	const writeClipboard = vi.spyOn(navigator.clipboard, "writeText");
+test("repository pages leave cloning to the Code menu", async () => {
 	await renderNavigation();
 
-	expect(screen.getByText("Clone repository")).toBeInTheDocument();
-	expect(screen.getAllByRole("textbox")).toHaveLength(1);
-	const field = screen.getByRole("textbox", { name: "clone URL" });
-	expect(field).toHaveValue("http://localhost:3000/owner/project.git");
-	expect(
-		screen.queryByRole("button", { name: "Copy wiki clone URL" }),
-	).toBeNull();
-	await user.click(screen.getByRole("button", { name: "Copy clone URL" }));
-	expect(writeClipboard).toHaveBeenCalledWith(
-		(field as HTMLInputElement).value,
-	);
+	expect(screen.queryByRole("textbox")).toBeNull();
+	expect(screen.queryByRole("link", { name: "Download ZIP" })).toBeNull();
 });
 
 test("wiki pages offer the wiki clone URL instead of a second clone field", async () => {
@@ -100,18 +82,6 @@ test("wiki pages offer the wiki clone URL instead of a second clone field", asyn
 		screen.getByRole("button", { name: "Copy wiki clone URL" }),
 	).toBeVisible();
 	expect(screen.queryByRole("button", { name: "Copy clone URL" })).toBeNull();
-});
-
-test("ZIP download is a button-styled download for the selected branch", async () => {
-	await renderNavigation({ branch: "feature/docs" });
-
-	const download = screen.getByRole("link", { name: "Download ZIP" });
-	expect(download).toHaveAttribute(
-		"href",
-		"/owner/project/archive/feature/docs.zip",
-	);
-	expect(download).toHaveAttribute("download");
-	expect(download).toHaveClass("inline-flex", "w-full", "border-border");
 });
 
 test("disabled repository features are absent from navigation", async () => {

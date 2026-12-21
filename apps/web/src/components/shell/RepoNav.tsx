@@ -11,16 +11,14 @@ import {
 } from "@animateicons/react/lucide";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useMatchRoute, useParams } from "@tanstack/react-router";
-import { Download } from "lucide-react";
 import { CopyField } from "@/components/CopyField";
 import { ForkedFrom } from "@/components/repo/ForkedFrom";
 import { RepoFork } from "@/components/repo/RepoFork";
 import { RepoStar } from "@/components/repo/RepoStar";
 import { RepoWatch } from "@/components/repo/RepoWatch";
 import { SyncFork } from "@/components/repo/SyncFork";
-import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getCloneUrl, getWikiCloneUrl } from "@/lib/git-utils";
+import { getWikiCloneUrl } from "@/lib/git-utils";
 import { safeHomepageUrl } from "@/lib/homepage";
 import {
 	authSessionQueryOptions,
@@ -224,30 +222,17 @@ export function RepoNav({ owner, name }: { owner: string; name: string }) {
 						Use this template
 					</Link>
 				)}
-				<div className="space-y-1.5">
-					<p className="px-1 text-xs font-medium text-bjork-text-soft">
-						{wikiActive ? "Clone wiki" : "Clone repository"}
-					</p>
-					<CopyField
-						value={
-							wikiActive
-								? getWikiCloneUrl(owner, name)
-								: getCloneUrl(owner, name)
-						}
-						label={wikiActive ? "Copy wiki clone URL" : "Copy clone URL"}
-					/>
-				</div>
-				<a
-					href={`/${owner}/${name}/archive/${ref.split("/").map(encodeURIComponent).join("/")}.zip`}
-					download
-					className={buttonVariants({
-						variant: "outline",
-						className: "w-full",
-					})}
-				>
-					<Download aria-hidden="true" />
-					Download ZIP
-				</a>
+				{wikiActive && (
+					<div className="space-y-1.5">
+						<p className="px-1 text-xs font-medium text-bjork-text-soft">
+							Clone wiki
+						</p>
+						<CopyField
+							value={getWikiCloneUrl(owner, name)}
+							label="Copy wiki clone URL"
+						/>
+					</div>
+				)}
 			</div>
 		</div>
 	);
