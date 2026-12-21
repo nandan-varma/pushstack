@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -35,7 +35,18 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
+vi.mock("@/lib/syntax-highlight-client", () => ({
+	requestHighlightTokens: vi.fn(async (code: string) =>
+		code
+			.split("\n")
+			.map((line) => [
+				{ content: line, offset: 0, htmlStyle: { "--shiki-light": "#cf222e" } },
+			]),
+	),
+}));
+
 import { queryKeys } from "@/lib/query-options";
+import { requestHighlightTokens } from "@/lib/syntax-highlight-client";
 import MarkdownRenderer from "../MarkdownRenderer";
 
 function renderMarkdown(
@@ -308,5 +319,27 @@ describe("MarkdownRenderer references", () => {
 			"/acme/widgets/commit/abc1234",
 		]);
 		expect(screen.getByText("@bob #7 abc1234").tagName).toBe("CODE");
+	});
+});
+
+describe("fenced code", () => {
+	it("colors a block with a language and leaves one without as text", async () => {
+		const { container } = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<MarkdownRenderer
+					content={"```ts\nconst a = 1;\n```\n\n```\nplain\n```"}
+				/>
+			</QueryClientProvider>,
+		);
+		await waitFor(() =>
+			expect(container.querySelector("pre code span[style]")).not.toBeNull(),
+		);
+		const colored = container.querySelector("pre code span[style]");
+		expect(colored?.textContent).toBe("const a = 1;");
+		expect(colored?.getAttribute("style")).toContain("--shiki-light");
+		expect(requestHighlightTokens).toHaveBeenCalledTimes(1);
+		const blocks = container.querySelectorAll("pre code");
+		expect(blocks[0]?.textContent).toBe("const a = 1;\n");
+		expect(blocks[1]?.textContent).toBe("plain\n");
 	});
 });

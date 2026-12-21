@@ -7,6 +7,7 @@ import { type ReactNode, useState } from "react";
 import Footer from "@/components/Footer";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { authSessionQueryOptions } from "@/lib/query-options";
+import { KeyboardShortcuts } from "./KeyboardShortcuts";
 import { Sidebar } from "./Sidebar";
 
 /** Landing, about and sign-in pages are full-bleed; everything else is the app. */
@@ -100,6 +101,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 			<main id="main-content" className="app-main flex min-w-0 flex-col">
 				{children}
 			</main>
+			<KeyboardShortcuts />
 		</div>
 	);
 }

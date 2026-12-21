@@ -8,9 +8,12 @@
  * are resolved by following their bases the same way. Only the objects asked
  * for, and the bases they need, ever leave the store.
  *
- * Edge-compatible: Web Streams, `DecompressionStream` and `Uint8Array` only.
+ * Entries inflate synchronously with pako: on Workers a `DecompressionStream`
+ * fed bytes past the end of the zlib stream (an entry's range can run into an
+ * omitted duplicate) errors or stalls instead of yielding its output.
  */
-import { concat, inflatePrefix, toHex } from "./edge-utils.js";
+import pako from "pako";
+import { concat, toHex } from "./edge-utils.js";
 import { rawFs } from "./http/types.js";
 import type { Repo } from "./ops/types.js";
 import {
@@ -704,10 +707,7 @@ export class PackReader {
 						: new CorruptPackError(`delta base ${baseOid} is not stored`);
 				}
 			}
-			const delta = await inflateExactly(
-				bytes.subarray(bodyStart),
-				header.size,
-			);
+			const delta = inflateExactly(bytes.subarray(bodyStart), header.size);
 			resolved = { type: base.type, content: applyDelta(base.content, delta) };
 		} else {
 			const type = TYPE_BY_BITS[header.type];
@@ -716,7 +716,7 @@ export class PackReader {
 			}
 			resolved = {
 				type,
-				content: await inflateExactly(bytes.subarray(bodyStart), header.size),
+				content: inflateExactly(bytes.subarray(bodyStart), header.size),
 			};
 		}
 		this.remember(key, resolved);
@@ -742,16 +742,30 @@ export class PackReader {
  * the stream's end are ignored: the range read for an entry may run into an
  * omitted duplicate entry that follows it.
  */
-async function inflateExactly(
+function inflateExactly(
 	data: Uint8Array,
 	size: number,
-): Promise<Uint8Array<ArrayBuffer>> {
-	if (size === 0) return new Uint8Array(0);
-	const out =
-		(await inflatePrefix(new Uint8Array(data), size)) ?? new Uint8Array(0);
-	if (out.length !== size) {
+): Uint8Array<ArrayBuffer> {
+	const out = new Uint8Array(size);
+	if (size === 0) return out;
+	let written = 0;
+	const inflator = new pako.Inflate({
+		windowBits: 15,
+		chunkSize: Math.min(Math.max(size, 1024), 64 * 1024),
+	});
+	inflator.onData = (chunk) => {
+		if (written + chunk.length > size) {
+			throw new CorruptPackError(
+				`entry inflates past the ${size} bytes its header says`,
+			);
+		}
+		out.set(chunk, written);
+		written += chunk.length;
+	};
+	inflator.push(data, 2);
+	if (!inflator.ended || written !== size) {
 		throw new CorruptPackError(
-			`entry inflated to ${out.length} bytes, its header says ${size}`,
+			`entry inflated to ${written} bytes, its header says ${size}`,
 		);
 	}
 	return out;

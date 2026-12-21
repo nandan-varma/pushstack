@@ -365,12 +365,16 @@ export async function listTags(repo: Repo): Promise<Tag[]> {
 	return resolveTags(repo, await tagNames(repo));
 }
 
-/** One page of the tags, by name: how many there are, and only the page's tips read. */
+/**
+ * One page of the tags, by name (`descending`: newest version first): how
+ * many there are, and only the page's tips read.
+ */
 export async function listTagPage(
 	repo: Repo,
-	page: { offset: number; limit: number },
+	page: { offset: number; limit: number; descending?: boolean },
 ): Promise<{ total: number; tags: Tag[] }> {
-	const names = await tagNames(repo);
+	const ascending = await tagNames(repo);
+	const names = page.descending ? ascending.reverse() : ascending;
 	return {
 		total: names.length,
 		tags: await resolveTags(

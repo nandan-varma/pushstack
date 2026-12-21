@@ -7,7 +7,7 @@ import { type FileView, rawFileUrl } from "@/lib/file-view";
 import { getMimeType, getPreviewKind } from "@/lib/language-detection";
 
 // Shared by the README card (tree pages, any directory) and the file blob
-// page's Preview tab — react-markdown/remark-gfm/rehype-highlight are lazy
+// page's Preview tab — react-markdown and remark-gfm are lazy
 // loaded here so neither call site pays for them unless the file is actually
 // markdown.
 const MarkdownRenderer = lazy(() => import("@/components/MarkdownRenderer"));

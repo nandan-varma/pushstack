@@ -7,11 +7,13 @@ import {
 	isNotFoundError,
 } from "git-fs-s3";
 import {
+	type AheadBehind,
 	BANNER_WALK_DEPTH,
 	BlameLimitError,
 	type BlameResult,
 	type CommitInfo,
 	type CommitSummary,
+	countAheadBehind,
 	type DiffResult,
 	type FileHistoryResult,
 	getBlob,
@@ -201,6 +203,12 @@ export interface ArchivePlan {
 	mtime: number;
 	/** Directories, files and symlinks in tree order (a directory before its contents). */
 	nodes: ArchiveNode[];
+	/**
+	 * A blob's bytes, read through the repository handle the plan was made
+	 * with: an archive streams after its request handler returns, outside the
+	 * request scope that would otherwise share one pack listing.
+	 */
+	readBlob(oid: string): Promise<Uint8Array>;
 }
 
 /**
@@ -208,7 +216,7 @@ export interface ArchivePlan {
  * trees (no blob is read): the paths and oids a streamed archive then reads
  * one at a time. Bounded by entry count and by the blobs' packed sizes before
  * anything is built; a blob whose size is unknown is counted as it is read
- * ({@link readArchiveBlob}). Submodule pointers become empty directories, as
+ * (`ArchivePlan.readBlob`). Submodule pointers become empty directories, as
  * in `git archive`, and nothing is fetched for them.
  */
 export async function planArchive(
@@ -287,24 +295,19 @@ export async function planArchive(
 			);
 		}
 	}
-	return { commitSha, mtime: commit.committer.timestamp, nodes };
-}
-
-/** A blob's bytes for an archive; `budget.remaining` shrinks and bounds blobs whose size was unknown. */
-export async function readArchiveBlob(
-	ownerKey: string,
-	repoName: string,
-	oid: string,
-	budget: { remaining: number },
-): Promise<Uint8Array> {
-	const bytes = await getBlob(repoFor(ownerKey, repoName), oid);
-	budget.remaining -= bytes.byteLength;
-	if (bytes.byteLength > MAX_RAW_BYTES || budget.remaining < 0) {
-		throw new ArchiveLimitError(
-			"Archive exceeds its size limit. Use git clone.",
-		);
-	}
-	return bytes;
+	// Bounds blobs whose size was unknown while planning.
+	let remaining = MAX_ARCHIVE_BYTES;
+	const readBlob = async (oid: string): Promise<Uint8Array> => {
+		const bytes = await getBlob(repo, oid);
+		remaining -= bytes.byteLength;
+		if (bytes.byteLength > MAX_RAW_BYTES || remaining < 0) {
+			throw new ArchiveLimitError(
+				"Archive exceeds its size limit. Use git clone.",
+			);
+		}
+		return bytes;
+	};
+	return { commitSha, mtime: commit.committer.timestamp, nodes, readBlob };
 }
 
 /**
@@ -411,9 +414,87 @@ export function getBranchPage(
 export function getTagPage(
 	ownerKey: string,
 	repoName: string,
-	page: { offset: number; limit: number },
+	page: { offset: number; limit: number; descending?: boolean },
 ) {
 	return listTagPage(repoFor(ownerKey, repoName), page);
+}
+
+/** Commits read per branch when counting it against the default branch. */
+const AHEAD_BEHIND_LIMIT = 500;
+
+export interface BranchRow {
+	name: string;
+	isDefault: boolean;
+	commit: CommitSummary;
+	/** Against the default branch; null for the default branch itself. */
+	aheadBehind: AheadBehind | null;
+}
+
+/**
+ * The web branches page: the default branch first, then the rest by name,
+ * filtered by a case-insensitive substring. Every tip comes from the one ref
+ * snapshot; only the page's commits are read and counted.
+ */
+export async function getBranchRows(
+	ownerKey: string,
+	repoName: string,
+	page: { offset: number; limit: number; query: string },
+): Promise<{ total: number; rows: BranchRow[] }> {
+	const repo = repoFor(ownerKey, repoName);
+	const hooks = opsHooksFor(ownerKey, repoName);
+	const all = await listBranches(repo);
+	const defaultBranch = all.find((branch) => branch.isDefault);
+	const query = page.query.toLowerCase();
+	const matching = all
+		.filter((branch) => branch.name.toLowerCase().includes(query))
+		.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
+	const rows = await Promise.all(
+		matching
+			.slice(page.offset, page.offset + page.limit)
+			.map(async (branch): Promise<BranchRow> => {
+				const [info, aheadBehind] = await Promise.all([
+					opsGetCommit(repo, branch.commit),
+					defaultBranch && !branch.isDefault
+						? countAheadBehind(repo, defaultBranch.commit, branch.commit, {
+								limit: AHEAD_BEHIND_LIMIT,
+								hooks,
+							})
+						: null,
+				]);
+				return {
+					name: branch.name,
+					isDefault: branch.isDefault,
+					commit: summarizeCommit(info),
+					aheadBehind,
+				};
+			}),
+	);
+	return { total: matching.length, rows };
+}
+
+export interface TagRow {
+	name: string;
+	commit: CommitSummary;
+}
+
+/** The web tags page: newest version first, only the page's commits read. */
+export async function getTagRows(
+	ownerKey: string,
+	repoName: string,
+	page: { offset: number; limit: number },
+): Promise<{ total: number; rows: TagRow[] }> {
+	const repo = repoFor(ownerKey, repoName);
+	const { total, tags } = await listTagPage(repo, {
+		...page,
+		descending: true,
+	});
+	const rows = await Promise.all(
+		tags.map(async (tag) => ({
+			name: tag.name,
+			commit: summarizeCommit(await opsGetCommit(repo, tag.commit)),
+		})),
+	);
+	return { total, rows };
 }
 
 export function getTags(ownerKey: string, repoName: string) {

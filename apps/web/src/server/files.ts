@@ -4,6 +4,7 @@ import { z } from "zod";
 import { base64ToBytes } from "#/lib/bytes";
 import {
 	MAX_COMMIT_MESSAGE_CHARS,
+	MAX_FINDER_PATHS,
 	MAX_LIST_SKIP,
 	MAX_WEB_UPLOAD_BYTES,
 	maxBase64CharsForBytes,
@@ -141,6 +142,28 @@ export const getBlame = createServerFn({ method: "GET" })
 			(owner, name) =>
 				gitRead.getBlame(owner, name, data.branchName, data.path),
 		),
+	);
+
+/** Every file path at `rev`, for the file finder; at most `MAX_FINDER_PATHS`. */
+export const getFilePaths = createServerFn({ method: "GET" })
+	.validator(
+		readInput(z.object({ repoId: z.number(), rev: safeCommitRevSchema })),
+	)
+	.handler(({ data }) =>
+		readGit(`getFilePaths ${data.rev}`, data.repoId, async (owner, name) => {
+			const { oid } = await gitRead.getCommit(owner, name, data.rev);
+			const listing = await gitRead.getTreeByOid(owner, name, oid, {
+				recursive: true,
+				limit: MAX_FINDER_PATHS,
+			});
+			return {
+				sha: oid,
+				paths: listing.entries
+					.filter((entry) => entry.type === "blob")
+					.map((entry) => entry.path),
+				truncated: listing.truncated,
+			};
+		}),
 	);
 
 export const getBranches = createServerFn({ method: "GET" })

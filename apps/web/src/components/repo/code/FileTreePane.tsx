@@ -1,11 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, GitFork } from "lucide-react";
+import { ChevronRight, GitBranch, GitFork, Tag } from "lucide-react";
 import { useEffect, useState } from "react";
 import { RefSelect } from "@/components/repo/RefSelect";
 import { FileIcon, FolderIcon } from "@/components/repo/tree/FileIcon";
 import { Skeleton } from "@/components/ui/skeleton";
-import { repositoryTreeEntriesQueryOptions } from "@/lib/query-options";
+import {
+	repositoryBranchesQueryOptions,
+	repositoryTagsQueryOptions,
+	repositoryTreeEntriesQueryOptions,
+} from "@/lib/query-options";
 import { cn } from "@/lib/utils";
 
 interface TreeContext {
@@ -233,6 +237,7 @@ export function FileTreePane({
 						}
 					/>
 				)}
+				<RefCounts owner={owner} name={name} repoId={repoId} />
 			</div>
 			<nav aria-label="Files" className="min-h-0 flex-1 overflow-y-auto p-1.5">
 				<Link
@@ -248,6 +253,43 @@ export function FileTreePane({
 				</Link>
 				<TreeLevel path="" depth={0} ctx={ctx} />
 			</nav>
+		</div>
+	);
+}
+
+/** "N branches · M tags", from the lists the ref picker already loaded. */
+function RefCounts({
+	owner,
+	name,
+	repoId,
+}: {
+	owner: string;
+	name: string;
+	repoId: number;
+}) {
+	const { data: branches } = useQuery(repositoryBranchesQueryOptions(repoId));
+	const { data: tags } = useQuery(repositoryTagsQueryOptions(repoId));
+	const linkClassName =
+		"inline-flex items-center gap-1 rounded-[6px] px-1.5 py-0.5 hover:bg-bjork-surface-hover hover:text-bjork-text";
+	return (
+		<div className="mt-1.5 flex h-6 items-center gap-1 px-0.5 text-xs text-bjork-text-muted tabular-nums">
+			<Link
+				to="/$owner/$name/branches"
+				params={{ owner, name }}
+				className={linkClassName}
+			>
+				<GitBranch className="size-3.5" aria-hidden="true" />
+				{branches ? branches.length : "–"}{" "}
+				{branches?.length === 1 ? "branch" : "branches"}
+			</Link>
+			<Link
+				to="/$owner/$name/tags"
+				params={{ owner, name }}
+				className={linkClassName}
+			>
+				<Tag className="size-3.5" aria-hidden="true" />
+				{tags ? tags.length : "–"} {tags?.length === 1 ? "tag" : "tags"}
+			</Link>
 		</div>
 	);
 }

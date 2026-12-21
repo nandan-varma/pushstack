@@ -379,6 +379,18 @@ pre code {
   color: var(--bjork-text-medium);
 }
 
+/* A `#L12-L20` line link's lines. */
+.code-viewer-html.with-line-numbers pre.shiki .line[data-selected] {
+  display: inline-block;
+  min-width: 100%;
+  background: color-mix(in oklab, var(--bjork-accent) 12%, transparent);
+}
+
+.code-viewer-html.with-line-numbers pre.shiki .line[data-selected]::before {
+  color: var(--bjork-text);
+  background: color-mix(in oklab, var(--bjork-accent) 12%, var(--bjork-surface));
+}
+
 .diff-patch {
   margin: 0;
   padding: 0.25rem 0;
@@ -508,119 +520,13 @@ pre code {
   color: var(--destructive);
 }
 
-/* rehype-highlight (highlight.js) tokens in rendered markdown, on GitHub's
-   light and dark palettes so fenced code follows the theme. */
-:root {
-  --hl-keyword: #cf222e;
-  --hl-title: #8250df;
-  --hl-constant: #0550ae;
-  --hl-string: #0a3069;
-  --hl-builtin: #953800;
-  --hl-comment: #6e7781;
-  --hl-tag: #116329;
-  --hl-section: #0550ae;
-  --hl-bullet: #953800;
-  --hl-addition: #116329;
-  --hl-addition-bg: #dafbe1;
-  --hl-deletion: #82071e;
-  --hl-deletion-bg: #ffebe9;
+/* Shiki tokens in rendered markdown's fenced code, on the theme's palette. */
+.markdown-body pre code span {
+  color: var(--shiki-light);
 }
 
-.dark {
-  --hl-keyword: #ff7b72;
-  --hl-title: #d2a8ff;
-  --hl-constant: #79c0ff;
-  --hl-string: #a5d6ff;
-  --hl-builtin: #ffa657;
-  --hl-comment: #8b949e;
-  --hl-tag: #7ee787;
-  --hl-section: #1f6feb;
-  --hl-bullet: #f2cc60;
-  --hl-addition: #aff5b4;
-  --hl-addition-bg: #033a16;
-  --hl-deletion: #ffdcd7;
-  --hl-deletion-bg: #67060c;
-}
-
-.hljs-doctag,
-.hljs-keyword,
-.hljs-meta .hljs-keyword,
-.hljs-template-tag,
-.hljs-template-variable,
-.hljs-type,
-.hljs-variable.language_ {
-  color: var(--hl-keyword);
-}
-
-.hljs-title,
-.hljs-title.class_,
-.hljs-title.class_.inherited__,
-.hljs-title.function_ {
-  color: var(--hl-title);
-}
-
-.hljs-attr,
-.hljs-attribute,
-.hljs-literal,
-.hljs-meta,
-.hljs-number,
-.hljs-operator,
-.hljs-variable,
-.hljs-selector-attr,
-.hljs-selector-class,
-.hljs-selector-id {
-  color: var(--hl-constant);
-}
-
-.hljs-regexp,
-.hljs-string,
-.hljs-meta .hljs-string {
-  color: var(--hl-string);
-}
-
-.hljs-built_in,
-.hljs-symbol {
-  color: var(--hl-builtin);
-}
-
-.hljs-comment,
-.hljs-code,
-.hljs-formula {
-  color: var(--hl-comment);
-}
-
-.hljs-name,
-.hljs-quote,
-.hljs-selector-tag,
-.hljs-selector-pseudo {
-  color: var(--hl-tag);
-}
-
-.hljs-section {
-  color: var(--hl-section);
-  font-weight: 600;
-}
-
-.hljs-bullet {
-  color: var(--hl-bullet);
-}
-
-.hljs-emphasis {
-  font-style: italic;
-}
-
-.hljs-strong {
-  font-weight: 600;
-}
-
-.hljs-addition {
-  color: var(--hl-addition);
-  background-color: var(--hl-addition-bg);
-}
-
-.hljs-deletion {
-  color: var(--hl-deletion);
-  background-color: var(--hl-deletion-bg);
+.dark .markdown-body pre code span {
+  color: var(--shiki-dark, var(--shiki-light));
 }
 
 .page-wrap {
