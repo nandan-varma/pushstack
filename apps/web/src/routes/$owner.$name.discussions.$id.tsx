@@ -4,14 +4,11 @@ import { DetailHeader } from "@/components/DetailHeader";
 import { DiscussionMenu } from "@/components/discussions/DiscussionMenu";
 import { DiscussionThread } from "@/components/discussions/DiscussionThread";
 import { NotFoundCard } from "@/components/NotFoundCard";
-import { contentQuery } from "@/lib/prefetch";
 import {
 	discussionByNumberQueryOptions,
 	discussionCommentsQueryOptions,
 	issueByNumberQueryOptions,
 	repositoryByNameQueryOptions,
-	repositoryIssueNumbersQueryOptions,
-	repositoryPullRequestNumbersQueryOptions,
 } from "@/lib/query-options";
 import { ensureThreadNumberRedirect } from "@/lib/thread-number-redirect";
 
@@ -46,18 +43,11 @@ export const Route = createFileRoute("/$owner/$name/discussions/$id")({
 					},
 				]),
 			);
-		await Promise.all([
-			queryClient
-				.ensureInfiniteQueryData(
-					discussionCommentsQueryOptions(discussion.discussion.id),
-				)
-				.catch(() => {}),
-			contentQuery(queryClient, repositoryIssueNumbersQueryOptions(repo.id)),
-			contentQuery(
-				queryClient,
-				repositoryPullRequestNumbersQueryOptions(repo.id),
-			),
-		]);
+		await queryClient
+			.ensureInfiniteQueryData(
+				discussionCommentsQueryOptions(discussion.discussion.id),
+			)
+			.catch(() => {});
 		return discussion;
 	},
 	component: DiscussionPage,

@@ -23,9 +23,7 @@ import { contentQuery } from "@/lib/prefetch";
 import {
 	repositoryByNameQueryOptions,
 	repositoryFileQueryOptions,
-	repositoryIssueNumbersQueryOptions,
 	repositoryLastCommitsQueryOptions,
-	repositoryPullRequestNumbersQueryOptions,
 	repositoryTreePageQueryOptions,
 } from "@/lib/query-options";
 import { SITE_URL } from "@/lib/site";
@@ -72,19 +70,6 @@ export const Route = createFileRoute("/$owner/$name/tree/$branch/$")({
 						),
 				);
 
-				// MarkdownRenderer (which renders the README below) needs these to
-				// resolve `#123` references to issue/PR links.
-				const numbers = Promise.all([
-					contentQuery(
-						queryClient,
-						repositoryIssueNumbersQueryOptions(repo.id),
-					),
-					contentQuery(
-						queryClient,
-						repositoryPullRequestNumbersQueryOptions(repo.id),
-					),
-				]);
-
 				// Awaited: it's the existence check for the branch and path — a
 				// missing one throws notFound() (a 404) before the page commits —
 				// and server-rendering the listing beats a skeleton. The README
@@ -103,18 +88,16 @@ export const Route = createFileRoute("/$owner/$name/tree/$branch/$")({
 					throw redirect({ to: "/$owner/$name/blob/$branch/$", params });
 				}
 				const readmeFile = findReadmeFile(files);
-				await Promise.all([
-					numbers,
-					readmeFile &&
-						contentQuery(
-							queryClient,
-							repositoryFileQueryOptions({
-								repoId: repo.id,
-								branchName: params.branch,
-								path: readmeFile.path,
-							}),
-						),
-				]);
+				if (readmeFile) {
+					await contentQuery(
+						queryClient,
+						repositoryFileQueryOptions({
+							repoId: repo.id,
+							branchName: params.branch,
+							path: readmeFile.path,
+						}),
+					);
+				}
 			},
 		),
 	head: ({ params }) => {

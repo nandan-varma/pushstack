@@ -164,8 +164,7 @@ export async function getBlame(
 	const maxLines = options.maxLines ?? MAX_BLAME_LINES;
 	const maxBytes = options.maxBytes ?? MAX_BLAME_BYTES;
 
-	if (hooks?.prefetch) await runStep(hooks, "prefetch", hooks.prefetch);
-	const headSha = await resolveCommitOid(repo, ref);
+	const headSha = await resolveCommitOid(repo, ref, hooks);
 	const maxDiffWork = options.maxDiffWork ?? MAX_BLAME_DIFF_WORK;
 	const cacheKey = `blame:${repo.gitdir}:${headSha}:${filePath}:${maxDepth}:${maxFileBytes}:${maxLines}:${maxBytes}:${maxDiffWork}`;
 	const diffBudget = { remaining: maxDiffWork };
@@ -175,6 +174,7 @@ export async function getBlame(
 		return cached;
 	}
 	hooks?.onNote?.("getBlame: result-cache MISS, walking history");
+	if (hooks?.prefetch) await runStep(hooks, "prefetch", hooks.prefetch);
 
 	const commits = await runStep(hooks, `getCommitLog depth=${maxDepth}`, () =>
 		getCommitLog(repo, { ref, depth: maxDepth, knownHeadSha: headSha }, hooks),

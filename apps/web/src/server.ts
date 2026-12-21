@@ -35,7 +35,7 @@ const SECURITY_HEADERS: Record<string, string> = {
 	"X-Content-Type-Options": "nosniff",
 	"X-Frame-Options": "DENY",
 	"Referrer-Policy": "strict-origin-when-cross-origin",
-	"X-Robots-Tag": "noindex, nofollow, noarchive, noimageai, noai",
+	"X-Robots-Tag": "noindex, nofollow, noarchive",
 };
 
 function withSecurityHeaders(request: Request, response: Response): Response {

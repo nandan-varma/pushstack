@@ -366,3 +366,6 @@ export const MAX_SIGNING_KEYS_PER_USER = 50;
 
 /** Commits whose verification one process remembers; key changes clear it. */
 export const MAX_VERIFICATION_CACHE_ENTRIES = 5_000;
+
+/** Bound the work of autolinking thread references in one rendered text. */
+export const MAX_THREAD_REFERENCES = 64;

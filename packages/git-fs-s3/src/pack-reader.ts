@@ -355,8 +355,8 @@ export class PackReader {
 	}
 
 	/** List the packs now, replacing the listing this reader remembered. */
-	refresh(): Promise<PackInfo[]> {
-		const listing = this.listOnceMore();
+	refresh(entries?: readonly string[]): Promise<PackInfo[]> {
+		const listing = this.listOnceMore(entries);
 		this.listing = listing;
 		// A failed listing is not remembered: the next read lists again.
 		listing.catch(() => {
@@ -365,14 +365,14 @@ export class PackReader {
 		return listing;
 	}
 
-	packs(): Promise<PackInfo[]> {
-		return this.listing ?? this.refresh();
+	packs(entries?: readonly string[]): Promise<PackInfo[]> {
+		return this.listing ?? this.refresh(entries);
 	}
 
 	/** A pack removed between the LIST and its reads (a repack) costs one more LIST. */
-	private async listOnceMore(): Promise<PackInfo[]> {
+	private async listOnceMore(entries?: readonly string[]): Promise<PackInfo[]> {
 		try {
-			return await this.list();
+			return await this.list(entries);
 		} catch (error) {
 			if ((error as { code?: string } | null)?.code !== "ENOENT") throw error;
 			return this.list();
@@ -384,12 +384,14 @@ export class PackReader {
 		this.listing = null;
 	}
 
-	private async list(): Promise<PackInfo[]> {
+	private async list(directory?: readonly string[]): Promise<PackInfo[]> {
 		const fsp = rawFs(this.repo);
-		const entries = await fsp.readdir(this.packDir).catch((error: unknown) => {
-			if ((error as { code?: string } | null)?.code === "ENOENT") return [];
-			throw error;
-		});
+		const entries =
+			directory ??
+			(await fsp.readdir(this.packDir).catch((error: unknown) => {
+				if ((error as { code?: string } | null)?.code === "ENOENT") return [];
+				throw error;
+			}));
 		const files = parsePackDirectory(entries);
 		const packBases = new Set(
 			files.filter((file) => file.kind === "pack").map((file) => file.base),

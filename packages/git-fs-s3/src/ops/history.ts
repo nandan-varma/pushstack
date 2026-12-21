@@ -81,7 +81,11 @@ function wrapMissingObject<T>(
  * commit they point at, so every read accepts a tag wherever it accepts a
  * branch.
  */
-async function resolveRefOid(repo: Repo, ref: string): Promise<string> {
+async function resolveRefOid(
+	repo: Repo,
+	ref: string,
+	hooks?: OpsHooks,
+): Promise<string> {
 	const qualified = qualifyBranchRef(ref);
 	const candidates =
 		qualified === `refs/heads/${ref}`
@@ -92,6 +96,7 @@ async function resolveRefOid(repo: Repo, ref: string): Promise<string> {
 			return await peelToCommit(
 				repo,
 				await git.resolveRef({ ...repo, ref: candidate }),
+				hooks,
 			);
 		} catch (err) {
 			if (!isNotFound(err)) throw err;
@@ -101,7 +106,14 @@ async function resolveRefOid(repo: Repo, ref: string): Promise<string> {
 }
 
 /** Follow annotated tags (possibly nested) down to the object they name. */
-export async function peelToCommit(repo: Repo, oid: string): Promise<string> {
+export async function peelToCommit(
+	repo: Repo,
+	oid: string,
+	hooks?: OpsHooks,
+): Promise<string> {
+	const key = `peeled:${repo.gitdir}:${oid}`;
+	const cached = hooks?.resultCache?.get<{ oid: string }>(key);
+	if (cached) return cached.oid;
 	let current = oid;
 	for (let depth = 0; depth < 10; depth++) {
 		const { type, object } = await git.readObject({
@@ -109,7 +121,10 @@ export async function peelToCommit(repo: Repo, oid: string): Promise<string> {
 			oid: current,
 			format: "parsed",
 		});
-		if (type !== "tag") return current;
+		if (type !== "tag") {
+			if (type === "commit") hooks?.resultCache?.set(key, { oid: current });
+			return current;
+		}
 		current = (object as { object: string }).object;
 	}
 	throw new GitRefNotFoundError(`Tag chain at ${oid} is too deep`);
@@ -127,12 +142,15 @@ const HEX_SHA_RE = /^[0-9a-f]{4,40}$/i;
 export async function resolveCommitOid(
 	repo: Repo,
 	rev: string,
+	hooks?: OpsHooks,
 ): Promise<string> {
-	const oid = await lookupCommitOid(repo, rev);
+	const oid = await lookupCommitOid(repo, rev, hooks);
+	if (hooks?.resultCache?.get(`commit:${repo.gitdir}:${oid}`)) return oid;
 	// A sha (or abbreviation) may name a tree or blob; only a commit counts.
 	// The parse lands in the repo cache, so the caller's read of it is free.
 	try {
 		await git.readCommit({ ...repo, oid });
+		hooks?.resultCache?.set(`commit:${repo.gitdir}:${oid}`, { oid });
 	} catch (err) {
 		if (
 			isNotFound(err) ||
@@ -145,9 +163,13 @@ export async function resolveCommitOid(
 	return oid;
 }
 
-async function lookupCommitOid(repo: Repo, rev: string): Promise<string> {
+async function lookupCommitOid(
+	repo: Repo,
+	rev: string,
+	hooks?: OpsHooks,
+): Promise<string> {
 	try {
-		return await resolveRefOid(repo, rev);
+		return await resolveRefOid(repo, rev, hooks);
 	} catch (err) {
 		if (!(err instanceof GitRefNotFoundError) || !HEX_SHA_RE.test(rev)) {
 			throw err;
@@ -156,10 +178,10 @@ async function lookupCommitOid(repo: Repo, rev: string): Promise<string> {
 	// Refs are case-sensitive, shas are not: fall back to the lowercase sha.
 	const sha = rev.toLowerCase();
 	if (sha.length === 40)
-		return peelToCommit(repo, sha).catch(notFoundAsRef(rev));
+		return peelToCommit(repo, sha, hooks).catch(notFoundAsRef(rev));
 	return git
 		.expandOid({ ...repo, oid: sha })
-		.then((full) => peelToCommit(repo, full))
+		.then((full) => peelToCommit(repo, full, hooks))
 		.catch(notFoundAsRef(rev));
 }
 
@@ -268,7 +290,7 @@ export async function getCommitLog(
 	let headSha = options.knownHeadSha;
 	if (headSha === undefined) {
 		try {
-			headSha = await resolveRefOid(repo, ref);
+			headSha = await resolveRefOid(repo, ref, hooks);
 		} catch (err) {
 			if (err instanceof GitRefNotFoundError) return [];
 			throw err;
@@ -314,7 +336,7 @@ export async function getTreeFromRef(
 ): Promise<TreeEntry[]> {
 	const { ref } = options;
 	const treePath = options.treePath ?? "";
-	const { commit, oid: headSha } = await resolveCommit(repo, ref);
+	const headSha = await resolveRefOid(repo, ref, hooks);
 
 	const cacheKey = `tree:${repo.gitdir}:${headSha}:${treePath}`;
 	const cached = hooks?.resultCache?.get<TreeEntry[]>(cacheKey);
@@ -326,6 +348,7 @@ export async function getTreeFromRef(
 	if (hooks?.prefetch) await runStep(hooks, "prefetch", hooks.prefetch);
 
 	const context = `${repo.gitdir}@${ref}:${treePath || "/"}`;
+	const { commit } = await getCommit(repo, headSha);
 	const dir = treePath
 		? await wrapMissingObject(
 				runStep(hooks, `findTreeEntry ${treePath}`, () =>

@@ -1,10 +1,7 @@
 import { inputs } from "@pushstack/api-contract";
 import { notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
-import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "#/db";
-import { issues } from "#/db/app-schema";
 import {
 	MAX_BODY_CHARS,
 	MAX_COMMIT_MESSAGE_CHARS,
@@ -186,20 +183,6 @@ export const getPullRequests = createServerFn({ method: "GET" })
 			},
 		);
 	});
-
-export const getPullRequestNumbers = createServerFn({ method: "GET" })
-	.validator(z.object({ repoId: z.number() }))
-	.handler(({ data }) =>
-		readWithAccess("getPullRequestNumbers", data.repoId, async () => {
-			const rows = await db
-				.select({ number: issues.number })
-				.from(issues)
-				.where(
-					and(eq(issues.repoId, data.repoId), eq(issues.kind, "pull_request")),
-				);
-			return rows.map((row) => row.number);
-		}),
-	);
 
 export const getPullRequestByNumber = createServerFn({ method: "GET" })
 	.validator(

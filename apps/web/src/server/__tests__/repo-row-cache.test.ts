@@ -29,7 +29,6 @@ const { createUsers, signIn } = await import("../../test/app-harness");
 const repositories = await import("../repositories");
 const files = await import("../files");
 const issues = await import("../issues");
-const pulls = await import("../pull-requests");
 const { perfContext } = await import("../perf-log");
 const { evictRepositoryById, invalidateRepositoryAccess } = await import(
 	"../repo-access"
@@ -65,8 +64,7 @@ describe("repository row per page fan-out", () => {
 					data: { repoId, branchName: "main", path: "" },
 				}),
 				files.getBranches({ data: { repoId } }),
-				issues.getIssueNumbers({ data: { repoId } }),
-				pulls.getPullRequestNumbers({ data: { repoId } }),
+				issues.getThreadReferences({ data: { repoId, numbers: [1] } }),
 			]),
 		);
 		// One for the access decision, one for the row with its owner.

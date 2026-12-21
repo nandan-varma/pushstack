@@ -1,7 +1,7 @@
 import { notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { and, count, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { GitInvalidRequestError } from "git-fs-s3";
 import { z } from "zod";
 import { db } from "#/db";
@@ -123,7 +123,13 @@ async function openThreadCounts(repoId: number) {
 	const rows = await db
 		.select({ kind: issues.kind, n: count() })
 		.from(issues)
-		.where(and(eq(issues.repoId, repoId), eq(issues.status, "open")))
+		.where(
+			and(
+				eq(issues.repoId, repoId),
+				eq(issues.status, "open"),
+				inArray(issues.kind, ["issue", "pull_request"]),
+			),
+		)
 		.groupBy(issues.kind);
 	return {
 		openIssueCount: rows.find((row) => row.kind === "issue")?.n ?? 0,

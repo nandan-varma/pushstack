@@ -174,8 +174,11 @@ describe("ops end-to-end over MemoryObjectStore", () => {
 
 		const shallow = await getCommitLog(repo, { ref: "main", depth: 1 }, hooks);
 		expect(shallow).toHaveLength(1);
-		expect([...resultCache.store.keys()][0]).toMatch(
-			/^commitlog:repos\/alice\/blog\/git:/,
+		expect([...resultCache.store.keys()]).toEqual(
+			expect.arrayContaining([
+				expect.stringMatching(/^commitlog:repos\/alice\/blog\/git:/),
+				expect.stringMatching(/^peeled:repos\/alice\/blog\/git:/),
+			]),
 		);
 
 		const page = await getCommitHistory(
@@ -493,7 +496,9 @@ describe("ops end-to-end over MemoryObjectStore", () => {
 
 	it("resultKeyPrefixes covers every cache kind ops write to", async () => {
 		const prefixes = resultKeyPrefixes(repo.gitdir);
-		expect(prefixes).toHaveLength(5);
+		expect(prefixes).toHaveLength(7);
+		expect(prefixes).toContain(`peeled:${repo.gitdir}:`);
+		expect(prefixes).toContain(`commit:${repo.gitdir}:`);
 		for (const prefix of prefixes) {
 			expect(prefix.endsWith(":")).toBe(true);
 			expect(prefix).toContain(repo.gitdir);

@@ -36,7 +36,6 @@ export function SyncFork({
 				queryKeys.repoFilesRoot(repoId),
 				queryKeys.repoCommitsRoot(repoId),
 				queryKeys.repoBranches(repoId),
-				queryKeys.repoPullRequestNumbers(repoId),
 				queryKeys.repositoryByName(owner, name),
 			]) {
 				queryClient.invalidateQueries({ queryKey });

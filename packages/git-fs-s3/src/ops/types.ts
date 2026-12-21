@@ -59,6 +59,8 @@ export const runStep = <T>(
  */
 export function resultKeyPrefixes(gitdir: string): string[] {
 	return [
+		`peeled:${gitdir}:`,
+		`commit:${gitdir}:`,
 		`commitlog:${gitdir}:`,
 		`tree:${gitdir}:`,
 		`last-commits:${gitdir}:`,

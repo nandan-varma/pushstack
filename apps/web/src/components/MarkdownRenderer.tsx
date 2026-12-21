@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, Copy } from "lucide-react";
 import { type ComponentPropsWithoutRef, useMemo, useRef } from "react";
@@ -8,13 +7,8 @@ import rehypeHighlight from "rehype-highlight";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { useThreadReferenceResolver } from "@/hooks/use-thread-reference-resolver";
 import { rawFileUrl } from "@/lib/file-view";
-import {
-	repositoryIssueNumbersQueryOptions,
-	repositoryPullRequestNumbersQueryOptions,
-} from "@/lib/query-options";
-import type { ResolveReference } from "@/lib/reference-patterns";
-import { createReferenceResolver } from "@/lib/reference-patterns";
 import { createAutolinkReferencesPlugin } from "@/lib/remark-autolink-references";
 import { createWikiLinksPlugin } from "@/lib/remark-wiki-links";
 import { resolveRepoRelativePath } from "@/lib/repo-path";
@@ -327,19 +321,12 @@ export default function MarkdownRenderer({
 		[owner, name, branch, filePath, linkBase],
 	);
 
-	const { data: issueNumbers } = useQuery({
-		...repositoryIssueNumbersQueryOptions(repoId ?? 0),
-		enabled: !!repoId,
-	});
-	const { data: prNumbers } = useQuery({
-		...repositoryPullRequestNumbersQueryOptions(repoId ?? 0),
-		enabled: !!repoId,
-	});
-
-	const resolveReference: ResolveReference | undefined = useMemo(() => {
-		if (!issueNumbers && !prNumbers) return undefined;
-		return createReferenceResolver(issueNumbers ?? [], prNumbers ?? []);
-	}, [issueNumbers, prNumbers]);
+	const resolveReference = useThreadReferenceResolver(
+		content,
+		repoId,
+		owner,
+		name,
+	);
 
 	const remarkPlugins = useMemo(
 		() => [

@@ -45,7 +45,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useOptimisticUpdate } from "@/hooks/use-optimistic-update";
 import { splitPatchSuffix } from "@/lib/compare-spec";
-import { backgroundQuery, contentQuery } from "@/lib/prefetch";
+import { backgroundQuery } from "@/lib/prefetch";
 import {
 	authSessionQueryOptions,
 	issueByNumberQueryOptions,
@@ -55,8 +55,6 @@ import {
 	pullRequestDiffQueryOptions,
 	queryKeys,
 	repositoryByNameQueryOptions,
-	repositoryIssueNumbersQueryOptions,
-	repositoryPullRequestNumbersQueryOptions,
 	threadReactionsQueryOptions,
 } from "@/lib/query-options";
 import { ensureThreadNumberRedirect } from "@/lib/thread-number-redirect";
@@ -150,19 +148,6 @@ export const Route = createFileRoute("/$owner/$name/_pulls/pull/$id/{-$tab}")({
 				queryClient
 					.ensureQueryData(threadReactionsQueryOptions(pr.repoId, pr.number))
 					.catch(() => {}),
-			]);
-		}
-
-		// MarkdownRenderer (PR body + comments) resolves `#123` references using
-		// these — fire-and-forget so the extra round trip doesn't land after the
-		// body has already rendered.
-		if (repo) {
-			await Promise.all([
-				contentQuery(queryClient, repositoryIssueNumbersQueryOptions(repo.id)),
-				contentQuery(
-					queryClient,
-					repositoryPullRequestNumbersQueryOptions(repo.id),
-				),
 			]);
 		}
 

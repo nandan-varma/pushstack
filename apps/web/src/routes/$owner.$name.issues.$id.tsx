@@ -25,7 +25,6 @@ import { ThreadMilestone } from "@/components/ThreadMilestone";
 import { ThreadSubscriptionButton } from "@/components/ThreadSubscriptionButton";
 import { LoadingButton } from "@/components/ui/loading-button";
 import { useOptimisticUpdate } from "@/hooks/use-optimistic-update";
-import { contentQuery } from "@/lib/prefetch";
 import {
 	authSessionQueryOptions,
 	discussionByNumberQueryOptions,
@@ -34,8 +33,6 @@ import {
 	pullRequestByNumberQueryOptions,
 	queryKeys,
 	repositoryByNameQueryOptions,
-	repositoryIssueNumbersQueryOptions,
-	repositoryPullRequestNumbersQueryOptions,
 	threadReactionsQueryOptions,
 } from "@/lib/query-options";
 import { ensureThreadNumberRedirect } from "@/lib/thread-number-redirect";
@@ -47,7 +44,7 @@ export const Route = createFileRoute("/$owner/$name/issues/$id")({
 		if (!Number.isInteger(issueNumber) || issueNumber < 1) throw notFound();
 		// getIssueByNumber resolves the repo server-side, so this can still run
 		// in parallel with the repo query below rather than waiting on it.
-		const [repo, issue] = await Promise.all([
+		const [, issue] = await Promise.all([
 			queryClient.ensureQueryData(
 				repositoryByNameQueryOptions({
 					owner: params.owner,
@@ -102,19 +99,6 @@ export const Route = createFileRoute("/$owner/$name/issues/$id")({
 						threadReactionsQueryOptions(issue.repoId, issue.number),
 					)
 					.catch(() => {}),
-			]);
-		}
-
-		// MarkdownRenderer (issue body + comments) resolves `#123` references
-		// using these — fire-and-forget so the extra round trip doesn't land
-		// after the body has already rendered.
-		if (repo) {
-			await Promise.all([
-				contentQuery(queryClient, repositoryIssueNumbersQueryOptions(repo.id)),
-				contentQuery(
-					queryClient,
-					repositoryPullRequestNumbersQueryOptions(repo.id),
-				),
 			]);
 		}
 	},

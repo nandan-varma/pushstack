@@ -35,7 +35,11 @@ import {
 } from "@/server/files";
 import { listProfileConnections } from "@/server/follows";
 import { getGistIndex, getGistPage } from "@/server/gists";
-import { getIssueByNumber, getIssueNumbers, getIssues } from "@/server/issues";
+import {
+	getIssueByNumber,
+	getIssues,
+	getThreadReferences,
+} from "@/server/issues";
 import { getLabels } from "@/server/labels";
 import {
 	getMilestoneByNumber,
@@ -57,7 +61,6 @@ import {
 import {
 	getPullRequestByNumber,
 	getPullRequestCommits,
-	getPullRequestNumbers,
 	getPullRequests,
 } from "@/server/pull-requests";
 import { getThreadReactions } from "@/server/reactions";
@@ -247,10 +250,8 @@ export const queryKeys = {
 		["repos", repoId, "discussions", category] as const,
 	repoDiscussionCategories: (repoId: number) =>
 		["repos", repoId, "discussion-categories"] as const,
-	repoIssueNumbers: (repoId: number) =>
-		["repos", repoId, "issue-numbers"] as const,
-	repoPullRequestNumbers: (repoId: number) =>
-		["repos", repoId, "pull-request-numbers"] as const,
+	repoThreadReferences: (repoId: number, numbers: number[]) =>
+		["repos", repoId, "thread-references", numbers] as const,
 	/**
 	 * Two key families live under `["repos", …]`: the list and detail reads
 	 * addressed by `repoId`, and the URL-addressed single-resource reads keyed by
@@ -811,10 +812,14 @@ export function repositoryLastCommitsQueryOptions({
 	});
 }
 
-export function repositoryIssueNumbersQueryOptions(repoId: number) {
+export function repositoryThreadReferencesQueryOptions(
+	repoId: number,
+	numbers: number[],
+) {
 	return queryOptions({
-		queryKey: queryKeys.repoIssueNumbers(repoId),
-		queryFn: () => getIssueNumbers({ data: { repoId } }),
+		queryKey: queryKeys.repoThreadReferences(repoId, numbers),
+		queryFn: () => getThreadReferences({ data: { repoId, numbers } }),
+		enabled: repoId > 0 && numbers.length > 0,
 		staleTime: DEFAULT_STALE_TIME,
 	});
 }
@@ -847,14 +852,6 @@ export function assignableUsersQueryOptions(repoId: number) {
 	return queryOptions({
 		queryKey: queryKeys.repoAssignable(repoId),
 		queryFn: () => getAssignableUsers({ data: { repoId } }),
-		staleTime: DEFAULT_STALE_TIME,
-	});
-}
-
-export function repositoryPullRequestNumbersQueryOptions(repoId: number) {
-	return queryOptions({
-		queryKey: queryKeys.repoPullRequestNumbers(repoId),
-		queryFn: () => getPullRequestNumbers({ data: { repoId } }),
 		staleTime: DEFAULT_STALE_TIME,
 	});
 }

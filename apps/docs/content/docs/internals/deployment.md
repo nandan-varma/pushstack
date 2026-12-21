@@ -64,10 +64,10 @@ Workers Builds does not run migrations.
 ## Crawler traffic
 
 Repo views render in the Worker per request (per-request CSP nonce,
-session-dependent content), so their HTML is not CDN-cacheable. `robots.txt`,
-`public/_headers` and the Worker response header send `X-Robots-Tag noindex`
-for well-behaved crawlers; Workers Rate Limiting bindings cap anonymous git,
-API, archive and device-flow traffic (ceilings in
+session-dependent content), so their HTML is not CDN-cacheable. Both sites
+disallow crawling in `robots.txt` and send `X-Robots-Tag: noindex, nofollow,
+noarchive` on static asset and Worker responses. Workers Rate Limiting
+bindings cap anonymous git, API, archive and device-flow traffic (ceilings in
 `src/server/rate-limit-config.ts`). Generic HTTP-client agents are deliberately
 allowed: scripts use them against the REST API. `raw` and `archive` set their
 own `Cache-Control` (immutable for commit-pinned URLs, 60-second `s-maxage`

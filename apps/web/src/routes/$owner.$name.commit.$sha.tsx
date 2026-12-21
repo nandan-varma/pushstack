@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { FolderTree } from "lucide-react";
-import { useMemo } from "react";
 import { CopyField } from "@/components/CopyField";
 import { FileDiffViewer } from "@/components/FileDiffViewer";
 import { NotFoundCard } from "@/components/NotFoundCard";
@@ -13,16 +12,14 @@ import { RepoResourceNotFound } from "@/components/repo/RepoResourceNotFound";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useThreadReferenceResolver } from "@/hooks/use-thread-reference-resolver";
 import { splitPatchSuffix } from "@/lib/compare-spec";
-import { backgroundQuery, contentQuery } from "@/lib/prefetch";
+import { backgroundQuery } from "@/lib/prefetch";
 import {
 	repositoryByNameQueryOptions,
 	repositoryCommitDiffQueryOptions,
 	repositoryCommitQueryOptions,
-	repositoryIssueNumbersQueryOptions,
-	repositoryPullRequestNumbersQueryOptions,
 } from "@/lib/query-options";
-import { createReferenceResolver } from "@/lib/reference-patterns";
 import { getInitials } from "@/lib/utils/avatar";
 
 const FULL_SHA_RE = /^[0-9a-f]{40}$/i;
@@ -49,14 +46,6 @@ export const Route = createFileRoute("/$owner/$name/commit/$sha")({
 			repositoryByNameQueryOptions({ owner: params.owner, name: params.name }),
 		);
 		if (repo) {
-			const numbers = Promise.all([
-				contentQuery(queryClient, repositoryIssueNumbersQueryOptions(repo.id)),
-				contentQuery(
-					queryClient,
-					repositoryPullRequestNumbersQueryOptions(repo.id),
-				),
-			]);
-
 			// Diff computation is comparatively expensive and not needed for the
 			// header — fetch it client-side (own loading state below) instead of
 			// blocking the route transition on it. A full sha already names the
@@ -70,7 +59,6 @@ export const Route = createFileRoute("/$owner/$name/commit/$sha")({
 					}),
 				);
 			}
-			await numbers;
 			await queryClient.ensureQueryData(
 				repositoryCommitQueryOptions({
 					repoId: repo.id,
@@ -115,18 +103,12 @@ function CommitDetailPage() {
 		enabled: !!repo && !!diffSha,
 	});
 
-	const { data: issueNumbers } = useQuery({
-		...repositoryIssueNumbersQueryOptions(repo?.id ?? 0),
-		enabled: !!repo,
-	});
-	const { data: prNumbers } = useQuery({
-		...repositoryPullRequestNumbersQueryOptions(repo?.id ?? 0),
-		enabled: !!repo,
-	});
-
-	const resolveReference = useMemo(() => {
-		return createReferenceResolver(issueNumbers ?? [], prNumbers ?? []);
-	}, [issueNumbers, prNumbers]);
+	const resolveReference = useThreadReferenceResolver(
+		commit?.message ?? "",
+		repo?.id,
+		owner,
+		name,
+	);
 
 	if (commitLoading) {
 		return (

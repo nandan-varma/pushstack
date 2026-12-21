@@ -1,7 +1,7 @@
 import { inputs } from "@pushstack/api-contract";
 import { notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "#/db";
 import { issues } from "#/db/app-schema";
@@ -11,6 +11,7 @@ import {
 	MAX_LIST_SKIP,
 	MAX_SEARCH_QUERY_CHARS,
 	MAX_TEMPLATE_FILENAME_CHARS,
+	MAX_THREAD_REFERENCES,
 } from "#/lib/limits";
 import { parseSearchQuery } from "#/lib/search-query";
 import {
@@ -130,16 +131,26 @@ export const getIssues = createServerFn({ method: "GET" })
 		});
 	});
 
-export const getIssueNumbers = createServerFn({ method: "GET" })
-	.validator(z.object({ repoId: z.number() }))
-	.handler(({ data }) =>
-		readWithAccess("getIssueNumbers", data.repoId, async () => {
-			const rows = await db
-				.select({ number: issues.number })
-				.from(issues)
-				.where(and(eq(issues.repoId, data.repoId), eq(issues.kind, "issue")));
-			return rows.map((row) => row.number);
+export const getThreadReferences = createServerFn({ method: "GET" })
+	.validator(
+		z.object({
+			repoId: z.number().int().positive(),
+			numbers: z.array(threadNumberSchema).min(1).max(MAX_THREAD_REFERENCES),
 		}),
+	)
+	.handler(({ data }) =>
+		readWithAccess("getThreadReferences", data.repoId, () =>
+			db
+				.select({ number: issues.number, kind: issues.kind })
+				.from(issues)
+				.where(
+					and(
+						eq(issues.repoId, data.repoId),
+						inArray(issues.number, data.numbers),
+						inArray(issues.kind, ["issue", "pull_request"]),
+					),
+				),
+		),
 	);
 
 export const getIssueByNumber = createServerFn({ method: "GET" })

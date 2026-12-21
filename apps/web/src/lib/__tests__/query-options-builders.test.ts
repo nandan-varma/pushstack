@@ -22,8 +22,7 @@ const serverFnMocks = {
 	getCommit: vi.fn(() => "commit"),
 	getCommitDiff: vi.fn(() => "commit-diff"),
 	getLastCommits: vi.fn(() => "last-commits"),
-	getIssueNumbers: vi.fn(() => "issue-numbers"),
-	getPullRequestNumbers: vi.fn(() => "pr-numbers"),
+	getThreadReferences: vi.fn(() => "issue-numbers"),
 	getIssues: vi.fn(() => "issues"),
 	getComments: vi.fn(() => "comments"),
 	getPullRequests: vi.fn(() => "prs"),
@@ -55,14 +54,13 @@ vi.mock("@/server/files", () => ({
 	getBranchDiff: serverFnMocks.getBranchDiff,
 }));
 vi.mock("@/server/issues", () => ({
-	getIssueNumbers: serverFnMocks.getIssueNumbers,
+	getThreadReferences: serverFnMocks.getThreadReferences,
 	getIssues: serverFnMocks.getIssues,
 }));
 vi.mock("@/server/comments", () => ({
 	getComments: serverFnMocks.getComments,
 }));
 vi.mock("@/server/pull-requests", () => ({
-	getPullRequestNumbers: serverFnMocks.getPullRequestNumbers,
 	getPullRequests: serverFnMocks.getPullRequests,
 }));
 
@@ -82,8 +80,7 @@ const {
 	repositoryCommitQueryOptions,
 	repositoryCommitDiffQueryOptions,
 	repositoryLastCommitsQueryOptions,
-	repositoryIssueNumbersQueryOptions,
-	repositoryPullRequestNumbersQueryOptions,
+	repositoryThreadReferencesQueryOptions,
 	repositoryIssueSearchQueryOptions,
 	addPostedComment,
 	issueCommentsQueryOptions,
@@ -271,19 +268,18 @@ describe("commit query options", () => {
 	});
 });
 
-describe("issue/PR number query options", () => {
-	it("repositoryIssueNumbersQueryOptions calls getIssueNumbers", async () => {
-		await repositoryIssueNumbersQueryOptions(1).queryFn?.({} as never);
-		expect(serverFnMocks.getIssueNumbers).toHaveBeenCalledWith({
-			data: { repoId: 1 },
+describe("thread reference query options", () => {
+	it("only queries the requested thread numbers", async () => {
+		await repositoryThreadReferencesQueryOptions(1, [7, 9]).queryFn?.(
+			{} as never,
+		);
+		expect(serverFnMocks.getThreadReferences).toHaveBeenCalledWith({
+			data: { repoId: 1, numbers: [7, 9] },
 		});
 	});
 
-	it("repositoryPullRequestNumbersQueryOptions calls getPullRequestNumbers", async () => {
-		await repositoryPullRequestNumbersQueryOptions(1).queryFn?.({} as never);
-		expect(serverFnMocks.getPullRequestNumbers).toHaveBeenCalledWith({
-			data: { repoId: 1 },
-		});
+	it("does not fetch without numbers to resolve", () => {
+		expect(repositoryThreadReferencesQueryOptions(1, []).enabled).toBe(false);
 	});
 });
 

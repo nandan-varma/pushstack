@@ -1,4 +1,5 @@
 import { concat } from "../edge-utils.js";
+import { isAbsentError } from "../git-errors.js";
 import { parseCommitLinks } from "../object-parse.js";
 import { listPullHeadRefNames } from "../ops/branch.js";
 import type { Repo } from "../ops/types.js";
@@ -108,27 +109,31 @@ async function servableSinglePack(
 ): Promise<string | null> {
 	const fsp = rawFs(repo);
 	const objectsDir = `${repo.gitdir}/objects`;
+	const readdir = async (path: string): Promise<string[]> => {
+		try {
+			return await fsp.readdir(path);
+		} catch (error) {
+			if (isAbsentError(error)) return [];
+			throw error;
+		}
+	};
 	const [objectEntries, packEntries] = await runStep(
 		hooks,
 		"readdir objects + objects/pack",
-		() =>
-			Promise.all([
-				fsp.readdir(objectsDir).catch(() => [] as string[]),
-				fsp.readdir(`${objectsDir}/pack`).catch(() => [] as string[]),
-			]),
+		() => Promise.all([readdir(objectsDir), readdir(`${objectsDir}/pack`)]),
 	);
+	const reader = getPackReader(repo);
+	// The graph walk needs these indexes too if the fast path is unavailable.
+	const [pack] = await reader.packs(packEntries);
 	if (objectEntries.some((name) => LOOSE_FANOUT_RE.test(name))) return null;
 	const listed = parsePackDirectory(packEntries);
 	if (listed.some((file) => file.kind === "keep")) return null;
 	if (listed.filter((file) => file.kind === "pack").length !== 1) return null;
 	if ((await listPullHeadRefNames(repo)).length > 0) return null;
-	const [pack] = await getPackReader(repo).packs();
 	if (!pack) return null;
 	const complete = (
 		await Promise.all(
-			wants.map(
-				async (oid) => (await getPackReader(repo).locate(oid)) !== null,
-			),
+			wants.map(async (oid) => (await reader.locate(oid)) !== null),
 		)
 	).every(Boolean);
 	return complete ? pack.key : null;

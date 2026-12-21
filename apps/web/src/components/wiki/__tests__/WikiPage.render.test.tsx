@@ -56,8 +56,6 @@ function renderWiki(page?: string, data = wikiData()) {
 		id: REPO_ID,
 		hasWiki: true,
 	});
-	queryClient.setQueryData(queryKeys.repoIssueNumbers(REPO_ID), []);
-	queryClient.setQueryData(queryKeys.repoPullRequestNumbers(REPO_ID), []);
 	queryClient.setQueryData(
 		page ? queryKeys.repoWikiPage(REPO_ID, page) : queryKeys.repoWiki(REPO_ID),
 		data,

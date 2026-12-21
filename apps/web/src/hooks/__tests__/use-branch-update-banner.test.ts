@@ -50,12 +50,7 @@ describe("useBranchUpdateBanner", () => {
 		expect(result.current.isReloading).toBe(false);
 	});
 
-	// Regression guard: nothing else exercises these values (useQuery itself
-	// is mocked above), so a future edit dropping refetchInterval or
-	// refetchIntervalInBackground — silently turning this into a hook that
-	// only ever checks for updates on mount/window-focus — would otherwise
-	// pass every other test in this file.
-	it("polls every 60s while visible and refetches on focus", () => {
+	it("refetches on focus without an idle poll", () => {
 		mockUseQuery.mockReturnValue({ data: undefined } as never);
 		setupQueryClient();
 
@@ -63,13 +58,12 @@ describe("useBranchUpdateBanner", () => {
 
 		expect(mockUseQuery).toHaveBeenCalledWith(
 			expect.objectContaining({
-				refetchInterval: 60_000,
 				refetchOnWindowFocus: true,
 				enabled: true,
 			}),
 		);
 		expect(mockUseQuery.mock.calls[0]?.[0]).not.toHaveProperty(
-			"refetchIntervalInBackground",
+			"refetchInterval",
 		);
 	});
 

@@ -10,32 +10,14 @@ import {
  * (possibly long-cached) tree/commit data for it, without ever blocking the
  * initial render on a live check.
  *
- * Polls `repositoryLatestCommitQueryOptions` — the exact same query
- * CommitSummaryBar reads for its own display — via `refetchInterval` rather
- * than a separate minimal endpoint, so there is exactly one cache entry for
- * "what's the tip commit of this branch" and the banner can never disagree
- * with what the summary bar is showing. Because it's the same query, that
- * live 60s poll also keeps CommitSummaryBar's display fresh for free, with
- * zero extra requests — only the heavier structural data (file tree,
- * per-file last-commit, branches) waits for an explicit `reload()`.
- * Polling pauses while the tab is hidden: each poll is a billed function
- * invocation (session + R2 ref read), and an idle background tab would
- * otherwise cost one per minute indefinitely. `refetchOnWindowFocus` checks
- * immediately when the user comes back, so the banner is still current the
- * moment it can be seen.
- *
- * The first successful poll establishes the "baseline" sha (not the page's
- * already-rendered data — this hook doesn't need to know what's on screen,
- * only whether the *server* has moved since it started watching). Any later
- * poll returning a different sha flips `hasUpdate`; `reload()` invalidates
- * everything scoped to this repo (tree, commits, last-commits, branches, ...
- * — all keyed under ["repos", repoId, ...]) and re-baselines.
+ * Checks the shared latest-commit query on focus. An idle open tab makes no
+ * recurring requests. The first result establishes the baseline; a later SHA
+ * change shows the banner. Reload refreshes the repository and re-baselines.
  */
 export function useBranchUpdateBanner(repoId: number, branchName: string) {
 	const queryClient = useQueryClient();
 	const { data } = useQuery({
 		...repositoryLatestCommitQueryOptions({ repoId, branchName }),
-		refetchInterval: 60_000,
 		refetchOnWindowFocus: true,
 		enabled: Boolean(repoId && branchName),
 	});
@@ -71,7 +53,7 @@ export function useBranchUpdateBanner(repoId: number, branchName: string) {
 		try {
 			// invalidateQueries' returned promise resolves only once every matched
 			// *active* query (tree, commits, last-commits, branches, this hook's own
-			// polling query, ... all nested under ["repos", repoId, ...] — see
+			// latest-commit query, ... all nested under ["repos", repoId, ...] — see
 			// query-options.ts) has finished refetching. Awaiting it (instead of
 			// firing-and-forgetting) is what guarantees the banner never dismisses
 			// itself before every one of those queries — including the shared

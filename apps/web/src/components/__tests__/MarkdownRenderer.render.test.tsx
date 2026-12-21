@@ -286,8 +286,9 @@ describe("MarkdownRenderer references", () => {
 		const queryClient = new QueryClient({
 			defaultOptions: { queries: { retry: false } },
 		});
-		queryClient.setQueryData(queryKeys.repoIssueNumbers(1), [7]);
-		queryClient.setQueryData(queryKeys.repoPullRequestNumbers(1), []);
+		queryClient.setQueryData(queryKeys.repoThreadReferences(1, [7]), [
+			{ number: 7, kind: "issue" },
+		]);
 		render(
 			<QueryClientProvider client={queryClient}>
 				<MarkdownRenderer
