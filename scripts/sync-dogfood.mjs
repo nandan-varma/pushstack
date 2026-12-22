@@ -82,9 +82,10 @@ async function main() {
 		);
 	const sourceRepo = source.pathname.slice(1).replace(/\.git$/, "");
 	const destinationRepo = destination.pathname.slice(1).replace(/\.git$/, "");
+	// Migrated as is: the dogfood repository keeps its GitHub owner and name.
 	if (
 		sourceRepo !== "nandan-varma/pushstack" ||
-		destinationRepo !== "nandan/pushstack"
+		destinationRepo !== sourceRepo
 	) {
 		throw new Error("Run this workflow in the PushStack project checkout");
 	}
