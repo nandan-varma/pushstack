@@ -49,6 +49,15 @@ describe("RequestScopedAsyncLock", () => {
 		await expect(first).resolves.toBe("a");
 	});
 
+	it("runs once when the same key is passed twice", async () => {
+		const lock = new RequestScopedAsyncLock();
+		await perfContext("request", async () => {
+			await expect(
+				lock.acquire(["refs/heads/main", "refs/heads/main"], () => "ran"),
+			).resolves.toBe("ran");
+		});
+	});
+
 	it("releases the lock when the callback throws", async () => {
 		const lock = new RequestScopedAsyncLock();
 		await perfContext("request", async () => {

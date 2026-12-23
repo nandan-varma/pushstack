@@ -16,7 +16,10 @@ export default class RequestScopedAsyncLock {
 	constructor(_options?: unknown) {}
 
 	acquire<T>(key: string | readonly string[], callback: Callback<T>) {
-		const keys = (Array.isArray(key) ? [...key] : [key as string]).sort();
+		// Deduplicated: a repeated key would wait on its own gate forever.
+		const keys = [
+			...new Set(Array.isArray(key) ? key : [key as string]),
+		].sort();
 		return this.withKeys(keys, 0, callback);
 	}
 
