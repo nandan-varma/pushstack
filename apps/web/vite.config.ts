@@ -17,9 +17,9 @@ export default defineConfig(({ command }) => {
 	return {
 		resolve: {
 			tsconfigPaths: true,
-			...(localNode
-				? {
-						alias: [
+			alias: [
+				...(localNode
+					? [
 							{
 								find: /^cloudflare:workers$/,
 								replacement: path.resolve(
@@ -27,9 +27,19 @@ export default defineConfig(({ command }) => {
 									"src/test/cloudflare-workers.ts",
 								),
 							},
-						],
-					}
-				: {}),
+						]
+					: [
+							// isomorphic-git's process-wide lock hands promises between requests;
+							// the Worker build scopes it per request instead.
+							{
+								find: /^async-lock$/,
+								replacement: path.resolve(
+									import.meta.dirname,
+									"src/server/request-scoped-async-lock.ts",
+								),
+							},
+						]),
+			],
 		},
 		plugins: [
 			...(localNode ? [] : [cloudflare({ viteEnvironment: { name: "ssr" } })]),
