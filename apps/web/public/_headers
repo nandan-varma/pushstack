@@ -6,6 +6,10 @@
 
 /robots.txt
   Cache-Control: public, max-age=3600, s-maxage=86400
+  ! X-Robots-Tag
+
+/sitemap.xml
+  ! X-Robots-Tag
 
 # Vite names every built file by its content hash, so a file under /assets/
 # never changes: browsers keep it for a year instead of revalidating it on

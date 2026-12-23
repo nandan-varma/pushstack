@@ -1,4 +1,5 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+import { isIndexablePath } from "#/lib/seo";
 
 /**
  * A gist's clone URL (`/{id}.git/…`, or `/gist/{id}.git/…` as gh asks for on
@@ -28,22 +29,26 @@ const baseFetch = (request: Request): Promise<Response> => {
 
 /**
  * The Worker entry applies these security headers to all responses it returns,
- * including gist git responses that bypass TanStack Start.
+ * including gist git responses that bypass TanStack Start. Only the landing
+ * page and crawler files are indexable; everything else is noindex.
  * CSP itself is per-request middleware (src/server/csp.ts).
  */
 const SECURITY_HEADERS: Record<string, string> = {
 	"X-Content-Type-Options": "nosniff",
 	"X-Frame-Options": "DENY",
 	"Referrer-Policy": "strict-origin-when-cross-origin",
-	"X-Robots-Tag": "noindex, nofollow, noarchive",
 };
 
 function withSecurityHeaders(request: Request, response: Response): Response {
+	const pathname = new URL(request.url).pathname;
 	const headers = new Headers(response.headers);
 	for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
 		headers.set(name, value);
 	}
-	if (new URL(request.url).pathname === "/robots.txt") {
+	if (!isIndexablePath(pathname)) {
+		headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+	}
+	if (pathname === "/robots.txt") {
 		headers.set("Cache-Control", "public, max-age=3600, s-maxage=86400");
 	}
 	return new Response(response.body, {

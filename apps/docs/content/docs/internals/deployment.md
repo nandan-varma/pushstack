@@ -20,7 +20,7 @@ compatibility and `process.env` population are on by default, so there is no
 and `limits.cpuMs = 30000`.
 
 - `src/server.ts` is the Worker entry. It routes gist `.git` URLs and applies
-  the security/`X-Robots-Tag` headers.
+  security headers (`X-Robots-Tag: noindex` outside the landing page).
 - `RepoStore` (`src/server/repo-store.ts`) is the per-repository SQLite Durable
   Object exported from the Worker entry and declared in `cloudflare.config.ts`;
   it owns refs/HEAD for the repository and wiki, the pack manifest, publish
@@ -64,10 +64,13 @@ Workers Builds does not run migrations.
 ## Crawler traffic
 
 Repo views render in the Worker per request (per-request CSP nonce,
-session-dependent content), so their HTML is not CDN-cacheable. Both sites
-disallow crawling in `robots.txt` and send `X-Robots-Tag: noindex, nofollow,
-noarchive` on static asset and Worker responses. Workers Rate Limiting
-bindings cap anonymous git, API, archive and device-flow traffic (ceilings in
+session-dependent content), so their HTML is not CDN-cacheable and stays
+`noindex`: only the landing page `/` is indexable, `robots.txt` allows just
+`/`, `/assets/`, `robots.txt` and `sitemap.xml`, and every other path sends
+`X-Robots-Tag: noindex, nofollow, noarchive` and is blocked for crawlers by
+the WAF. The prerendered docs site at docs.git.nandan.fyi is open to all
+crawlers and publishes a sitemap. Workers Rate Limiting bindings cap anonymous
+git, API, archive and device-flow traffic (ceilings in
 `src/server/rate-limit-config.ts`). Generic HTTP-client agents are deliberately
 allowed: scripts use them against the REST API. `raw` and `archive` set their
 own `Cache-Control` (immutable for commit-pinned URLs, 60-second `s-maxage`

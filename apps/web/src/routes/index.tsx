@@ -2,13 +2,36 @@ import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { ArrowRight } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { authSessionQueryOptions } from "@/lib/query-options";
+import {
+	HOME_CANONICAL,
+	HOME_DESCRIPTION,
+	HOME_STRUCTURED_DATA,
+	HOME_TITLE,
+	OG_IMAGE,
+} from "@/lib/seo";
 import { SITE_URL } from "@/lib/site";
 import { getSiteStats } from "@/server/site-stats";
 
 const HOST = new URL(SITE_URL).host;
 
 export const Route = createFileRoute("/")({
-	head: () => ({ links: [{ rel: "canonical", href: SITE_URL }] }),
+	head: () => ({
+		meta: [
+			{ title: HOME_TITLE },
+			{ name: "description", content: HOME_DESCRIPTION },
+			{ property: "og:type", content: "website" },
+			{ property: "og:title", content: HOME_TITLE },
+			{ property: "og:description", content: HOME_DESCRIPTION },
+			{ property: "og:url", content: HOME_CANONICAL },
+			{ property: "og:image", content: OG_IMAGE },
+			{ name: "twitter:card", content: "summary_large_image" },
+			{ name: "twitter:title", content: HOME_TITLE },
+			{ name: "twitter:description", content: HOME_DESCRIPTION },
+			{ name: "twitter:image", content: OG_IMAGE },
+			{ "script:ld+json": HOME_STRUCTURED_DATA },
+		],
+		links: [{ rel: "canonical", href: HOME_CANONICAL }],
+	}),
 	beforeLoad: async ({ context: { queryClient } }) => {
 		// Signed in, `/` is the dashboard, as on GitHub.
 		const session = await queryClient.ensureQueryData(
@@ -73,7 +96,21 @@ function LandingPage() {
 							className="font-medium text-bjork-text-muted hover:text-bjork-text hover:underline"
 						>
 							About PushStack
-						</Link>
+						</Link>{" "}
+						·{" "}
+						<a
+							href="https://docs.git.nandan.fyi/docs"
+							className="font-medium text-bjork-text-muted hover:text-bjork-text hover:underline"
+						>
+							Docs
+						</a>{" "}
+						·{" "}
+						<a
+							href="https://www.nandan.fyi/projects/pushstack"
+							className="font-medium text-bjork-text-muted hover:text-bjork-text hover:underline"
+						>
+							Portfolio
+						</a>
 					</p>
 				</div>
 				<figure

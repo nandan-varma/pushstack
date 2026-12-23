@@ -17,6 +17,7 @@ import { RouteLoadingBar } from "../components/RouteLoadingBar";
 import { ToastProvider } from "../components/toast-provider";
 import { Button } from "../components/ui/button";
 import TanStackQueryDevtools from "../integrations/tanstack-query/devtools";
+import { OG_IMAGE } from "../lib/seo";
 import { SITE_DESCRIPTION, SITE_TITLE, SITE_URL } from "../lib/site";
 import { THEME_INIT_SCRIPT } from "../lib/theme";
 import appCss from "../styles.css?url";
@@ -24,8 +25,6 @@ import appCss from "../styles.css?url";
 interface MyRouterContext {
 	queryClient: QueryClient;
 }
-
-const OG_IMAGE = `${SITE_URL}/og-image.png`;
 
 export const Route = createRootRouteWithContext<MyRouterContext>()({
 	// The sidebar's navigation depends on who is signed in. Resolving the

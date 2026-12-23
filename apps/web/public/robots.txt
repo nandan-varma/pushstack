@@ -1,2 +1,6 @@
 User-agent: *
+Allow: /$
+Allow: /assets/
 Disallow: /
+
+Sitemap: https://git.nandan.fyi/sitemap.xml
